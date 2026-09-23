@@ -24,6 +24,8 @@ outputs/                 模型、报告和日志，不提交 Git
 
 目前这些目录只是项目骨架，功能会逐步加入。
 
+整体模块关系、数据流与开发顺序见[架构设计](docs/architecture.md)。
+
 ## Python 环境
 
 使用项目根目录现有的 Python 3.12 环境：`E:\quantumn\.venv\Scripts\python.exe`。在 PyCharm 中为 **quantumn** 项目选择此解释器。
