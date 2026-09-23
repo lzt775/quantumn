@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quantumn"
+version = "0.1.0"
+description = "Personal A-share daily quantitative research"
+requires-python = ">=3.11,<3.13"
+dependencies = ["pyqlib==0.9.7"]
+
+[project.scripts]
+quantumn-research = "quantumn.workflows.research:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -2,6 +2,7 @@
 .idea/
 __pycache__/
 *.py[cod]
+*.egg-info/
 qlib_bin.tar.gz
 qlib_bin.manifest.json
 qlib_data/

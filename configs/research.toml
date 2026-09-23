@@ -1,0 +1,28 @@
+[research]
+name = "csi300_momentum_baseline"
+start = "2024-01-01"
+end = "2024-12-31"
+evaluation_start = "2024-07-01"
+universe = "csi300"
+benchmark = "SH000300"
+lookback_days = 20
+top_n = 10
+invested_fraction = 0.95
+max_single_weight = 0.10
+initial_cash = 1000000.0
+rebalance = "monthly"
+
+# These are simulation assumptions; replace them with your own fee schedule.
+[execution]
+buy_cost = 0.0005
+sell_cost = 0.0015
+min_cost = 5.0
+impact_cost = 0.0005
+limit_threshold = 0.095
+trade_unit = 100
+deal_price = "open"
+
+[paths]
+data_dir = "qlib_data/cn_data"
+output_dir = "outputs"
+data_release = "2026-09-23"

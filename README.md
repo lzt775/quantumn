@@ -1,6 +1,6 @@
 # Qlib A 股日频研究项目
 
-本项目使用 [Microsoft Qlib](https://github.com/microsoft/qlib) 做 A 股日频数据分析和因子研究。当前示例只读取数据、计算因子，不连接银河证券，也不会下单。
+本项目使用 [Microsoft Qlib](https://github.com/microsoft/qlib) 做 A 股日频数据分析、因子研究和历史模拟回测。首版研究闭环为“数据 → 动量因子 → 目标持仓 → Qlib 回测 → 报告”，不连接银河证券，也不会下单。
 
 ## 项目目录
 
@@ -22,7 +22,7 @@ qlib_data/               本地行情数据，不提交 Git
 outputs/                 模型、报告和日志，不提交 Git
 ```
 
-目前这些目录只是项目骨架，功能会逐步加入。
+`data/`、`factors/`、`strategies/`、`portfolio/`、`risk/`、`backtest/` 和 `workflows/` 已包含首版流程；`models/` 与 `execution/` 暂为后续扩展预留。
 
 整体模块关系、数据流与开发顺序见[架构设计](docs/architecture.md)。
 
@@ -32,6 +32,7 @@ outputs/                 模型、报告和日志，不提交 Git
 
 ```powershell
 uv pip install --python .venv\Scripts\python.exe -r requirements-qlib.txt
+uv pip install --python .venv\Scripts\python.exe -e . --no-deps
 ```
 
 若下载依赖时要走 Clash（当前本机端口为 `7897`），先在终端设置：
@@ -66,3 +67,21 @@ Qlib 官方预制数据暂时停用。本项目使用[社区 A 股日频数据�
 ```
 
 数据包由社区维护。用于正式回测前，应检查复权、停牌、退市股票和历史成分股数据。
+
+## 运行研究闭环
+
+在项目根目录运行：
+
+```powershell
+.\.venv\Scripts\python.exe -m quantumn.workflows.research --config configs/research.toml
+```
+
+默认配置用沪深 300 历史成分股，计算 20 日动量，每月收盘后选择前 10 只，下一交易日模拟开盘成交。股票目标仓位合计 95%，其余为现金。2024 年前半年为研究段，下半年为检验段；这只是流程示例，未训练或调参。
+
+每次运行会在 `outputs/` 下生成独立目录，包含 `report.md`、`summary.json`、逐日净值 `daily.csv`、原始评分 `scores.csv`、目标仓位 `targets.csv`、模拟成交 `trades.csv` 和每日持仓 `holdings.csv`。报告记录数据发布日期、配置哈希、Qlib 版本和当前 Git 提交。参数在 `configs/research.toml` 修改。
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+费用、涨跌停阈值和模拟成交均为研究假设；Qlib 数据中的价格、数量可能经过复权处理，`trades.csv` 的数量不是券商可直接下单的股数。接入真实账户前需要用未复权行情、实际交易规则和银河证券接口重新核对。
