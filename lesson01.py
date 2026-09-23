@@ -1,80 +1,96 @@
-"""Lesson 1: follow one simulated trade using bundled historical data."""
+"""运行均线策略，查看交易日志与回测统计。"""
 
-from pathlib import Path
-from datetime import datetime
 import backtrader as bt
 
+from lesson_config import (
+    COMMISSION, DATA_PATH, END_DATE, SMA_PERIOD, START_DATE,
+    STARTING_CASH, TRADE_SIZE,
+)
 
-STARTING_CASH = 10000.0
-BUY_DAY = 1
-SELL_DAY = 5
-SIZE = 1
 
 
 class FirstTrade(bt.Strategy):
+    params = dict(sma_period=SMA_PERIOD, trade_size=TRADE_SIZE)
+
     def __init__(self):
-        self.sma = bt.ind.SMA(self.data.close, period=10)
+        self.sma = bt.ind.SMA(self.data.close, period=self.p.sma_period)
+        self.pending_order = None
+
     def log(self, message):
         print(f"{self.data.datetime.date(0)} | {message}")
 
     def next(self):
         price = self.data.close[0]  # 今天的收盘价
-        average = self.sma[0]       # 今天的5日均线值
+        average = self.sma[0]       # 今天的均线值
 
         self.log(f"收盘价={price:.2f}，均线={average:.2f}")
+
+        if self.pending_order is not None:
+            return  # 上一笔订单尚未有最终结果，先不提交新订单
 
         if not self.position:
             # 空仓，并且价格高于均线：买入
             if price > average:
                 self.log("价格高于均线，提交买单")
-                self.buy(size=SIZE)
+                self.pending_order = self.buy(size=self.p.trade_size)
 
         else:
             # 有持仓，并且价格低于均线：全部卖出
             if price < average:
                 self.log("价格低于均线，提交卖单")
-                self.close()
+                self.pending_order = self.close()
 
     def notify_order(self, order):
+        if order.status in (order.Submitted, order.Accepted, order.Partial):
+            self.log(f"ORDER {order.getstatusname()} | ref={order.ref}")
+            return
+
         if order.status == order.Completed:
             side = "BUY" if order.isbuy() else "SELL"
             self.log(
                 f"FILLED {side} | price={order.executed.price:.2f} "
                 f"size={abs(order.executed.size)} fee={order.executed.comm:.2f}"
             )
-        elif order.status in (order.Canceled, order.Margin, order.Rejected):
+        elif order.status in (order.Canceled, order.Margin, order.Rejected,
+                              order.Expired):
             self.log(f"ORDER FAILED | {order.getstatusname()}")
+
+        if self.pending_order is not None and order.ref == self.pending_order.ref:
+            self.pending_order = None
 
     def notify_trade(self, trade):
         if trade.isclosed:
             self.log(f"TRADE CLOSED | net_profit={trade.pnlcomm:.2f}")
 
+    def stop(self):
+        if self.pending_order is not None:
+            side = "BUY" if self.pending_order.isbuy() else "SELL"
+            self.log(
+                f"END PENDING | {side} ref={self.pending_order.ref} "
+                f"status={self.pending_order.getstatusname()}"
+            )
+
 class BuyAndHold(bt.Strategy):
+    params = dict(trade_size=TRADE_SIZE)
+
     def next(self):
         # 只在第一根K线提交一次买单
         if len(self) == 1:
-            self.buy(size=SIZE)
+            self.buy(size=self.p.trade_size)
 
 def main():
     cerebro = bt.Cerebro()
-    data_path = (
-            Path(__file__).resolve().parent
-            / "datas"
-            / "2005-2006-day-001.txt"
-    )
-
     data = bt.feeds.BacktraderCSVData(
-        dataname=str(data_path),
-        fromdate=datetime(2005, 1, 1),
-        todate=datetime(2005, 12, 31),
+        dataname=str(DATA_PATH),
+        fromdate=START_DATE,
+        todate=END_DATE,
     )
 
     cerebro.adddata(data)
     cerebro.addstrategy(FirstTrade)
-    # cerebro.addstrategy(BuyAndHold)
     cerebro.broker.setcash(STARTING_CASH)
-    cerebro.broker.setcommission(commission=0.001)
-    print(f"START | cash={STARTING_CASH:.2f} | commission=0.1% per side")
+    cerebro.broker.setcommission(commission=COMMISSION)
+    print(f"START | cash={STARTING_CASH:.2f} | commission={COMMISSION * 100:g}% per side")
     # 添加一个统计最大回撤的分析器
     cerebro.addanalyzer(bt.analyzers.DrawDown, _name="drawdown")
     cerebro.addanalyzer(bt.analyzers.TradeAnalyzer, _name="trades")

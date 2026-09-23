@@ -1,6 +1,5 @@
 """记录每天的账户资产，对比两套策略。运行后在脚本旁生成图片。"""
 
-from datetime import datetime
 from pathlib import Path
 
 import backtrader as bt
@@ -11,17 +10,15 @@ import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 
 from lesson01 import FirstTrade, BuyAndHold
+from lesson_config import COMMISSION, DATA_PATH, END_DATE, START_DATE, STARTING_CASH
 
 
 class EquityRecorder(bt.Analyzer):
-    """独立记录账户资产，包括均线还在积累数据的前几天。"""
+    """记录账户每天的总资产。"""
 
     def start(self):
         self.dates = []
         self.values = []
-
-    def prenext(self):
-        self.next()
 
     def next(self):
         self.dates.append(self.strategy.data.datetime.date(0))
@@ -34,15 +31,14 @@ class EquityRecorder(bt.Analyzer):
 def run_strategy(strategy_class):
     # 每个策略单独创建账户，资金和数据设置相同。
     cerebro = bt.Cerebro()
-    data_path = Path(__file__).resolve().parent / "datas" / "2005-2006-day-001.txt"
     cerebro.adddata(bt.feeds.BacktraderCSVData(
-        dataname=str(data_path),
-        fromdate=datetime(2005, 1, 1),
-        todate=datetime(2005, 12, 31),
+        dataname=str(DATA_PATH),
+        fromdate=START_DATE,
+        todate=END_DATE,
     ))
     cerebro.addstrategy(strategy_class)
-    cerebro.broker.setcash(10000)
-    cerebro.broker.setcommission(commission=0.001)
+    cerebro.broker.setcash(STARTING_CASH)
+    cerebro.broker.setcommission(commission=COMMISSION)
     cerebro.addanalyzer(EquityRecorder, _name="equity")
     result = cerebro.run()[0]
     return result.analyzers.equity.get_analysis()
@@ -58,7 +54,7 @@ def main():
         (BuyAndHold, "Buy and hold", "#d97706"),
     ]:
         history = run_strategy(strategy_class)
-        peak = 10000
+        peak = STARTING_CASH
         drawdowns = []
         for value in history["values"]:
             peak = max(peak, value)
@@ -68,8 +64,11 @@ def main():
         print(f"{label}: final={history['values'][-1]:.2f}, "
               f"max_drawdown={max(drawdowns):.2f}%, days={len(history['dates'])}")
 
-    equity_ax.axhline(10000, color="gray", linestyle="--", linewidth=1, label="Starting capital")
-    equity_ax.set_title("2005 | Account equity comparison")
+    equity_ax.axhline(STARTING_CASH, color="gray", linestyle="--", linewidth=1,
+                      label="Starting capital")
+    years = (str(START_DATE.year) if START_DATE.year == END_DATE.year
+             else f"{START_DATE.year}-{END_DATE.year}")
+    equity_ax.set_title(f"{years} | Account equity comparison")
     equity_ax.set_ylabel("Account value")
     equity_ax.legend()
     drawdown_ax.set_ylabel("Drawdown (%)")
