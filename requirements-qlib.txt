@@ -1,0 +1,2 @@
+# Qlib's published Windows wheel supports Python 3.11.
+pyqlib==0.9.7
