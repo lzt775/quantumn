@@ -6,3 +6,5 @@ qlib_bin.tar.gz
 qlib_bin.manifest.json
 qlib_data/
 mlruns/
+outputs/*
+!outputs/.gitkeep
