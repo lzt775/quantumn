@@ -24,18 +24,19 @@ outputs/                 模型、报告和日志，不提交 Git
 
 `data/`、`factors/`、`strategies/`、`portfolio/`、`risk/`、`backtest/` 和 `workflows/` 已包含首版流程；`models/` 与 `execution/` 暂为后续扩展预留。
 
-整体模块关系、数据流与开发顺序见[架构设计](docs/architecture.md)。
+当前已实现内容、验证结果和待办见[项目进度](docs/progress.md)；整体模块关系、数据流与开发顺序见[架构设计](docs/architecture.md)。
 
 ## Python 环境
 
-使用项目根目录现有的 Python 3.12 环境：`E:\quantumn\.venv\Scripts\python.exe`。在 PyCharm 中为 **quantumn** 项目选择此解释器。
+使用 Python 3.11，在当前项目目录创建虚拟环境；也可以选用本机已有的兼容环境。在 PyCharm 中选择对应的解释器。以下命令均在项目根目录运行：
 
 ```powershell
+py -3.11 -m venv .venv
 uv pip install --python .venv\Scripts\python.exe -r requirements-qlib.txt
 uv pip install --python .venv\Scripts\python.exe -e . --no-deps
 ```
 
-若下载依赖时要走 Clash（当前本机端口为 `7897`），先在终端设置：
+若本机下载依赖需要代理，按本机代理地址设置，例如：
 
 ```powershell
 $env:HTTPS_PROXY = 'http://127.0.0.1:7897'
@@ -44,15 +45,15 @@ $env:HTTP_PROXY = 'http://127.0.0.1:7897'
 
 ## 数据
 
-Qlib 官方预制数据暂时停用。本项目使用[社区 A 股日频数据包](https://github.com/chenditc/investment_data/releases/tag/2026-09-23)，固定为 `2026-09-23` 发布版。下载 `qlib_bin.tar.gz`（约 540 MiB）放在项目根目录，即 `E:\quantumn\qlib_bin.tar.gz`。压缩包和解压后的数据均被 Git 忽略。
+Qlib 官方预制数据暂时停用。本项目使用[社区 A 股日频数据包](https://github.com/chenditc/investment_data/releases/tag/2026-09-23)，固定为 `2026-09-23` 发布版。下载 `qlib_bin.tar.gz`（约 540 MiB）放在项目根目录。压缩包和解压后的数据均被 Git 忽略。
 
-运行校验和解压脚本，默认解压到 `E:\quantumn\qlib_data\cn_data`：
+运行校验和解压脚本，默认解压到项目根目录下的 `qlib_data\cn_data`：
 
 ```powershell
-.\setup_qlib_data.ps1 -ProxyUrl http://127.0.0.1:7897
+.\setup_qlib_data.ps1
 ```
 
-脚本从同一发布版本获取校验文件，核对压缩包大小和 SHA256 后才解压。它不会覆盖已有数据。若 PowerShell 阻止本地脚本，可用 `powershell -ExecutionPolicy Bypass -File .\setup_qlib_data.ps1 -ProxyUrl http://127.0.0.1:7897`。
+脚本从同一发布版本获取校验文件，核对压缩包大小和 SHA256 后才解压。它不会覆盖已有数据。若需要代理，可加 `-ProxyUrl` 并填写本机代理地址。若 PowerShell 阻止本地脚本，可用 `powershell -ExecutionPolicy Bypass -File .\setup_qlib_data.ps1`。
 
 ## 因子示例
 
