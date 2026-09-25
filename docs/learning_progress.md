@@ -18,14 +18,14 @@
 
 当前 Qlib 项目已有可运行的研究原型：读取沪深 300 历史成分，按 20 日动量评分，月度选前 10 只并生成目标权重，使用 Qlib 回测，输出报告。**这是项目已实现的状态，不等于学习者已经掌握了每个模块。** 当前尚未接银河证券，也没有每日模拟账户。
 
-PyCharm 的 `run_research` 运行配置已讲解：项目模块选 `quantumn@1`，解释器用 `E:\quantumn\.venv\Scripts\python.exe`，脚本为 `E:\quantumn\scripts\run_research.py`，参数为 `--config configs/research.toml`，工作目录为 `E:\quantumn`。学习者现已调试到 `research.py` 调用 `run_qlib_backtest(...)` 之前；**回测完成和新报告生成仍待确认**。
+PyCharm 的 `run_research` 运行配置已讲解：项目模块选 `quantumn@1`，解释器用 `E:\quantumn\.venv\Scripts\python.exe`，脚本为 `E:\quantumn\scripts\run_research.py`，参数为 `--config configs/research.toml`，工作目录为 `E:\quantumn`。学习者现已在 PyCharm 中调试到 Qlib `backtest(...)` 返回结果；**本次新报告生成仍待确认**。
 
 ## 学习路线，与项目任务同步
 
 | 顺序 | 要理解的内容 | 对应项目任务与完成证据 | 当前状态 |
 | --- | --- | --- | --- |
-| 1 | Python 环境、项目模块、脚本参数和工作目录分别做什么 | 在 PyCharm 运行研究入口，找到本次新生成的 `report.md` 和 `summary.json` | 已调试到回测入口；报告待确认 |
-| 2 | 数据、因子、策略、目标仓位、回测各管哪一步 | 沿[主流程](../src/quantumn/workflows/research.py)找到每一步调用，并在一份报告目录里辨认 `scores.csv`、`targets.csv`、`trades.csv` | 已讲解回测函数、执行器与主要参数；其余待学习和实践 |
+| 1 | Python 环境、项目模块、脚本参数和工作目录分别做什么 | 在 PyCharm 运行研究入口，找到本次新生成的 `report.md` 和 `summary.json` | Qlib 回测已在 PyCharm 完成；报告待确认 |
+| 2 | 数据、因子、策略、目标仓位、回测各管哪一步 | 沿[主流程](../src/quantumn/workflows/research.py)找到每一步调用，并在一份报告目录里辨认 `scores.csv`、`targets.csv`、`trades.csv` | 已观察 Qlib 回测返回结构；其余待学习和实践 |
 | 3 | 20 日动量分数、前 10 名、95% 股票仓位及 5% 现金是什么意思 | 挑一个调仓日，对照[配置](../configs/research.toml)、评分表和目标仓位表解释一行结果 | 待学习 |
 | 4 | 信号日、交易日、目标仓位与实际模拟成交的区别 | 在 `targets.csv` 与 `trades.csv` 中找到同一次调仓，确认收盘后决策、下一交易日模拟执行 | 已讲解目标仓位与买卖单的区别；待亲自查看成交表 |
 | 5 | 收益、基准、回撤、换手与费用怎样读 | 用报告说明策略与沪深 300 基准的差异，并指出费用和成交是模拟假设 | 待学习；旧课程讲过相近概念 |
@@ -46,9 +46,10 @@ PyCharm 的 `run_research` 运行配置已讲解：项目模块选 `quantumn@1`�
 - 学习者继续询问 `run_qlib_backtest()` 的职责。本次讲解该函数如何把已有评分和配置交给目标权重策略及 Qlib 日频模拟器，取回逐日账户、持仓和成交指标，并从统计结果中排除只用于产生首次信号的日期。该函数是历史模拟入口；学习者尚未在调试器中核对其返回值。
 - 学习者询问 `SimulatorExecutor(time_per_step="day", generate_portfolio_metrics=True, verbose=False)`。已结合 Qlib 文档与本机 0.9.7 实现解释：执行器负责按交易日处理模拟订单；`day` 是每步一个交易日，`True` 开启组合绩效记录，`False` 关闭逐笔交易的详细打印。创建对象本身尚未执行回测，下一行 `backtest(...)` 才开始运行。参数含义已讲解，待学习者在 Debug 中观察执行前后变化。
 - 学习者询问 `backtest(...)` 的流程与参数。已对照当前配置、Qlib 文档和本机实现讲解：传入起止日、选股策略、日频执行器、基准、初始现金及交易所模拟参数；逐日生成交易决定、模拟成交并更新账户，返回组合统计与成交指标。`impact_cost` 在本机版本中作为额外交易成本率计算，`limit_threshold` 是简化的涨跌停过滤假设。参数含义已讲解，待学习者在 Debug 中核对返回数据。
+- 学习者随后展示 PyCharm Debug 截图：`backtest(...)` 已返回 `portfolios`；其中 `"1day"` 对应一个二元组，第一项是 242 行、9 列的逐日账户表，第二项是 242 个日期的持仓字典。项目随后排除仅供首次信号使用的 2024-01-02，因此报告统计 241 个交易日。这证明本次回测执行到了返回结果，但尚未看到本次新生成的报告文件。当前讲解九列含义与组合返回结构，待学习者亲自查看某一天的行与持仓。
 
 ## 下次从这里开始
 
-在当前 Debug 断点先看 `len(targets)`、`targets[0].decision_date`、`targets[0].effective_date`，理解首次信号日和模拟执行日；然后进入 `run_qlib_backtest`，让 Qlib 历史回测跑完，再查看 `result.daily`。若成功，打开终端输出的 `report.md`，确认数据时段、选股规则和结果目录；若报错，先记录完整报错和所在代码行。
+在当前 Debug 位置展开 `portfolios["1day"][0]` 查看逐日账户表，再查看 `portfolios["1day"][1]` 中某日的持仓；之后继续运行到 `write_report(...)` 完成，打开终端输出的 `report.md`，确认数据时段、选股规则和结果目录。若报错，先记录完整报错和所在代码行。
 
 之后每次学习在本文件追加日期、学到的概念、亲手做过的操作、运行结果或疑问、下一步；项目实现和验证结果仍更新到[项目进度](progress.md)。
