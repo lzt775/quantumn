@@ -24,7 +24,7 @@ outputs/                 模型、报告和日志，不提交 Git
 
 `data/`、`factors/`、`strategies/`、`portfolio/`、`risk/`、`backtest/` 和 `workflows/` 已包含首版流程；`models/` 与 `execution/` 暂为后续扩展预留。
 
-当前已实现内容、验证结果和待办见[项目进度](docs/progress.md)；整体模块关系、数据流与开发顺序见[架构设计](docs/architecture.md)。
+当前已实现内容、验证结果和待办见[项目进度](docs/progress.md)；个人学习状态与下一课见[学习进度](docs/learning_progress.md)；整体模块关系、数据流与开发顺序见[架构设计](docs/architecture.md)。
 
 ## Python 环境
 
