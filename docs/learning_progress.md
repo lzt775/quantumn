@@ -18,13 +18,13 @@
 
 当前 Qlib 项目已有可运行的研究原型：读取沪深 300 历史成分，按 20 日动量评分，月度选前 10 只并生成目标权重，使用 Qlib 回测，输出报告。**这是项目已实现的状态，不等于学习者已经掌握了每个模块。** 当前尚未接银河证券，也没有每日模拟账户。
 
-最近一次对话在设置 PyCharm 的 `run_research` 运行配置：项目模块选 `quantumn@1`，解释器用 `E:\quantumn\.venv\Scripts\python.exe`，脚本为 `E:\quantumn\scripts\run_research.py`，参数为 `--config configs/research.toml`，工作目录为 `E:\quantumn`。这些设置已说明；**尚未收到学习者在 PyCharm 中运行成功的结果**。本轮先从这里继续。
+PyCharm 的 `run_research` 运行配置已讲解：项目模块选 `quantumn@1`，解释器用 `E:\quantumn\.venv\Scripts\python.exe`，脚本为 `E:\quantumn\scripts\run_research.py`，参数为 `--config configs/research.toml`，工作目录为 `E:\quantumn`。学习者现已调试到 `research.py` 调用 `run_qlib_backtest(...)` 之前；**回测完成和新报告生成仍待确认**。
 
 ## 学习路线，与项目任务同步
 
 | 顺序 | 要理解的内容 | 对应项目任务与完成证据 | 当前状态 |
 | --- | --- | --- | --- |
-| 1 | Python 环境、项目模块、脚本参数和工作目录分别做什么 | 在 PyCharm 运行研究入口，找到本次新生成的 `report.md` 和 `summary.json` | 配置中；运行待确认 |
+| 1 | Python 环境、项目模块、脚本参数和工作目录分别做什么 | 在 PyCharm 运行研究入口，找到本次新生成的 `report.md` 和 `summary.json` | 已调试到回测入口；报告待确认 |
 | 2 | 数据、因子、策略、目标仓位、回测各管哪一步 | 沿[主流程](../src/quantumn/workflows/research.py)找到每一步调用，并在一份报告目录里辨认 `scores.csv`、`targets.csv`、`trades.csv` | 待学习 |
 | 3 | 20 日动量分数、前 10 名、95% 股票仓位及 5% 现金是什么意思 | 挑一个调仓日，对照[配置](../configs/research.toml)、评分表和目标仓位表解释一行结果 | 待学习 |
 | 4 | 信号日、交易日、目标仓位与实际模拟成交的区别 | 在 `targets.csv` 与 `trades.csv` 中找到同一次调仓，确认收盘后决策、下一交易日模拟执行 | 待学习；旧课程讲过相近概念 |
@@ -40,10 +40,11 @@
 - 认识了 PyCharm 运行配置中的两个项目模块：当前选择 `quantumn@1`，它来自 `pyproject.toml` 导入，并把 `src` 设为源码目录。
 - 明确了运行脚本时工作目录应是项目根目录 `E:\quantumn`，配置文件参数是 `--config configs/research.toml`。
 - 用户决定新建本学习记录，以后学习概念时继续推进项目；当前先确认能在 PyCharm 运行研究入口。
-- 尚待确认：点击运行后是否成功，以及新报告实际保存在哪里。不要把“已给出配置方法”记录为“已亲自运行通过”。
+- 尚待确认：本次回测是否运行到结束，以及新报告实际保存在哪里。不要把“已到达断点”记录为“整条流程已在 PyCharm 运行通过”。
+- 后续截图显示程序已在 PyCharm Debug 中停到 `src/quantumn/workflows/research.py` 的 `run_qlib_backtest(...)` 调用前。`config`、交易日历、评分和 `targets` 已生成；尚未执行此行的 Qlib 回测，也尚未看到本次新报告。此时循环变量 `decision_date` 等显示的是最后一次迭代，第一次调仓应查看 `targets[0]`。当前指导先核对首次决策日与执行日，再单步进入自己的回测封装。
 
 ## 下次从这里开始
 
-在 PyCharm 运行 `run_research`。若成功，打开终端输出的 `report.md`，先回答一个实际问题：**这次回测用哪段数据、选股规则是什么、结果保存在哪个目录？** 若报错，先记录完整报错与当时的运行配置，修好后再进入第 2 步。
+在当前 Debug 断点先看 `len(targets)`、`targets[0].decision_date`、`targets[0].effective_date`，理解首次信号日和模拟执行日；然后进入 `run_qlib_backtest`，让 Qlib 历史回测跑完，再查看 `result.daily`。若成功，打开终端输出的 `report.md`，确认数据时段、选股规则和结果目录；若报错，先记录完整报错和所在代码行。
 
 之后每次学习在本文件追加日期、学到的概念、亲手做过的操作、运行结果或疑问、下一步；项目实现和验证结果仍更新到[项目进度](progress.md)。
