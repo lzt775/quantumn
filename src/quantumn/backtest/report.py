@@ -10,6 +10,7 @@ import pandas as pd
 
 from quantumn.backtest.qlib_runner import BacktestResult
 from quantumn.config import ResearchConfig
+from quantumn.data.health import DataHealthReport
 from quantumn.portfolio.weights import TargetPortfolio
 
 
@@ -118,8 +119,9 @@ def write_report(
     targets: list[TargetPortfolio],
     result: BacktestResult,
     metadata: dict,
+    health: DataHealthReport,
 ) -> dict:
-    output_dir.mkdir(parents=True, exist_ok=False)
+    output_dir.mkdir(parents=True, exist_ok=True)
     score_table = scores.rename("score").reset_index().rename(
         columns={"instrument": "symbol", "datetime": "asof_date"}
     )
@@ -167,11 +169,13 @@ def write_report(
         "research": calculate_metrics(daily.loc[daily.index < evaluation_start]),
         "evaluation": calculate_metrics(daily.loc[daily.index >= evaluation_start]),
     }
+    health_summary = health.summary()
     summary = {
         "metadata": metadata,
         "config": config.to_manifest(),
         "decision_count": len(targets),
         "filled_trade_count": len(trades),
+        "data_health": health_summary,
         "periods": {name: vars(metrics) for name, metrics in periods.items()},
     }
     (output_dir / "summary.json").write_text(
@@ -183,8 +187,10 @@ def write_report(
         "",
         f"数据版本：{config.data_release}；代码提交：{metadata['git_commit']}"
         f"（{'有未提交修改' if metadata['git_dirty'] else '工作区干净'}）；配置 SHA256：{config.config_hash}。",
-        f"股票池：{config.universe}；基准：{config.benchmark}；月度调仓；信号在收盘后计算，次交易日按模拟开盘价执行。",
+        f"因子：{config.factor_name}（窗口 {config.lookback_days} 个交易日）；股票池：{config.universe}；基准：{config.benchmark}；月度调仓；信号在收盘后计算，次交易日按模拟开盘价执行。",
         f"研究段：{config.start} 至 {config.evaluation_start} 前；检验段：{config.evaluation_start} 至 {config.end}。",
+        f"数据体检：关键错误 {health_summary['error_count']} 项、其他异常 "
+        f"{health_summary['warning_count']} 项；明细见 [data_health.md](data_health.md) 和 `data_health.csv`。",
         "",
         "| 时段 | 交易日 | 净收益 | 基准收益 | 年化收益 | 最大回撤 | 换手率合计 | 模拟费用 |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",

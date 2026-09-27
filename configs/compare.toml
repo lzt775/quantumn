@@ -1,0 +1,18 @@
+[comparison]
+name = "factor_comparison_2024"
+base_config = "research.toml"
+
+[[variants]]
+name = "momentum_20"
+factor = "momentum"
+lookback_days = 20
+
+[[variants]]
+name = "momentum_60"
+factor = "momentum"
+lookback_days = 60
+
+[[variants]]
+name = "low_volatility_20"
+factor = "low_volatility"
+lookback_days = 20

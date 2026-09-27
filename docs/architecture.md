@@ -41,6 +41,10 @@ flowchart LR
 
 Qlib 已提供目标权重策略和模拟执行接口，因此回测阶段优先利用它的能力，再针对 A 股规则核验结果。[Qlib 策略文档](https://github.com/microsoft/qlib/blob/main/docs/component/strategy.rst)
 
+当前因子扩展使用 `factors/factory.py` 的显式工厂表：配置选择因子及窗口，工厂产生包含评分表达式、历史数据表达式和有效性规则的 `FactorSpec`；`workflows/research.py` 把它交给数据适配器和体检模块。组合构建与 Qlib 回测器只接收标准评分表，不依赖具体因子。`workflows/compare.py` 在同一个基础配置上覆盖因子、窗口和方案名，逐次运行原研究流程并汇总报告，不复制回测逻辑。
+
+本地网页位于 `web/`：静态页面只负责参数输入和图表/表格呈现，FastAPI 接口验证输入、顺序排队研究任务并读取 `outputs/` 中的报告文件。网页服务只监听 `127.0.0.1`；研究服务仍以 `workflows/research.py` 为唯一单次回测入口。因子列表从工厂读取，页面无需在新增因子时硬编码选项。
+
 ## 各模块之间传什么
 
 先固定四种结果，避免模块直接读取彼此的内部状态：

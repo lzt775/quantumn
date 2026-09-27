@@ -9,8 +9,15 @@ description = "Personal A-share daily quantitative research"
 requires-python = ">=3.11,<3.13"
 dependencies = ["pyqlib==0.9.7"]
 
+[project.optional-dependencies]
+web = ["fastapi==0.141.1", "uvicorn==0.53.0", "httpx>=0.27"]
+
 [project.scripts]
 quantumn-research = "quantumn.workflows.research:main"
+quantumn-web = "quantumn.web.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"quantumn.web" = ["static/*"]

@@ -5,14 +5,18 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import date
 from hashlib import sha256
+import json
 import math
 from pathlib import Path
 import tomllib
+
+from quantumn.factors.factory import make_factor
 
 
 @dataclass(frozen=True)
 class ResearchConfig:
     name: str
+    factor_name: str
     start: date
     end: date
     evaluation_start: date
@@ -45,17 +49,26 @@ class ResearchConfig:
         return result
 
 
-def load_config(path: Path) -> ResearchConfig:
+def load_config(path: Path, overrides: dict | None = None) -> ResearchConfig:
     path = path.resolve()
     raw = path.read_bytes()
     settings = tomllib.loads(raw.decode("utf-8"))
-    research = settings["research"]
+    research = dict(settings["research"])
+    if overrides:
+        allowed = {
+            "name", "factor", "lookback_days", "start", "end", "evaluation_start",
+        }
+        unexpected = set(overrides) - allowed
+        if unexpected:
+            raise ValueError(f"unsupported research overrides: {sorted(unexpected)}")
+        research.update(overrides)
     execution = settings["execution"]
     paths = settings["paths"]
     project_root = path.parent.parent
 
     config = ResearchConfig(
         name=str(research["name"]),
+        factor_name=str(research.get("factor", "momentum")),
         start=date.fromisoformat(research["start"]),
         end=date.fromisoformat(research["end"]),
         evaluation_start=date.fromisoformat(research["evaluation_start"]),
@@ -77,7 +90,12 @@ def load_config(path: Path) -> ResearchConfig:
         data_dir=(project_root / paths["data_dir"]).resolve(),
         output_dir=(project_root / paths["output_dir"]).resolve(),
         data_release=str(paths["data_release"]),
-        config_hash=sha256(raw).hexdigest(),
+        config_hash=sha256(
+            raw + (
+                json.dumps(overrides, sort_keys=True, ensure_ascii=False).encode("utf-8")
+                if overrides else b""
+            )
+        ).hexdigest(),
     )
     if not config.start < config.evaluation_start <= config.end:
         raise ValueError("evaluation_start must fall after start and on or before end")
@@ -85,6 +103,7 @@ def load_config(path: Path) -> ResearchConfig:
         raise ValueError("only monthly rebalancing is implemented")
     if config.lookback_days < 2 or config.top_n < 1:
         raise ValueError("lookback_days must be >= 2 and top_n must be >= 1")
+    make_factor(config.factor_name, config.lookback_days)
     if not 0 < config.invested_fraction <= 1:
         raise ValueError("invested_fraction must be in (0, 1]")
     if not 0 < config.max_single_weight <= 1:

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#09121d">
+  <title>Quantumn · 因子实验台</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <div><strong>QUANTUMN</strong><small>RESEARCH LAB</small></div>
+      </div>
+
+      <div class="sidebar-scroll">
+        <div class="sidebar-heading">
+          <div><span class="eyebrow">EXPERIMENT SETUP</span><h2>新建实验</h2></div>
+          <span class="step-badge">01 / 03</span>
+        </div>
+        <p class="sidebar-intro">选择时间与因子，系统会用相同的交易规则逐一回测。</p>
+
+        <form id="experiment-form">
+          <div class="form-section">
+            <div class="section-title"><span class="section-number">01</span><span>时间范围</span></div>
+            <label class="field-label" for="start-date">起始日期</label>
+            <input id="start-date" name="start" type="date" required>
+            <label class="field-label" for="end-date">结束日期</label>
+            <input id="end-date" name="end" type="date" required>
+            <label class="field-label" for="split-date">研究 / 检验分界</label>
+            <input id="split-date" name="evaluation_start" type="date" required>
+            <p class="field-help">分界日前为研究段，之后为检验段。看过结果后再次调参，该段便不再是未见样本。</p>
+          </div>
+
+          <div class="form-section variants-section">
+            <div class="section-title"><span class="section-number">02</span><span>比较方案</span><span id="variant-count" class="count-badge">3</span></div>
+            <div id="variants-list" class="variants-list"></div>
+            <button id="add-variant" class="add-button" type="button"><span aria-hidden="true">＋</span> 添加一个方案</button>
+            <p class="field-help">同一因子可使用不同窗口；每次选择 2–8 个方案。</p>
+          </div>
+
+          <div class="form-section shared-section">
+            <div class="section-title"><span class="section-number">03</span><span>统一交易假设</span></div>
+            <div id="shared-settings" class="shared-settings"><span class="skeleton skeleton-line"></span></div>
+          </div>
+
+          <button id="run-button" class="run-button" type="submit"><span class="run-glyph">▶</span><span>开始比较实验</span><span class="run-arrow">↗</span></button>
+          <p class="run-note">只运行本地历史模拟，不连接券商或发送订单。</p>
+        </form>
+
+        <div id="job-panel" class="job-panel" hidden>
+          <div class="job-top"><span class="pulse-dot"></span><strong id="job-title">实验排队中</strong></div>
+          <p id="job-detail">等待运行…</p>
+          <div class="progress-track"><div id="job-progress" class="progress-fill"></div></div>
+        </div>
+
+        <div class="history-heading"><span class="eyebrow">RECENT RUNS</span><button id="refresh-history" type="button" title="刷新历史">↻</button></div>
+        <div id="history-list" class="history-list"><p class="muted">正在读取历史实验…</p></div>
+      </div>
+      <div class="sidebar-footer"><span class="online-dot"></span> LOCAL ONLY <span id="data-version">数据加载中</span></div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar"><div><span class="topbar-slash">/</span> RESEARCH <span class="topbar-slash">/</span> FACTOR COMPARISON</div><div class="topbar-right"><span class="live-indicator"><span></span> 本地研究环境</span><span id="clock" class="clock"></span></div></header>
+
+      <div class="page-content">
+        <div class="page-heading"><div><span class="eyebrow">STRATEGY ANALYTICS</span><h1>因子实验台<span class="title-dot">.</span></h1><p>在同一组交易假设下测试因子、比较曲线，并追到每笔模拟成交。</p></div><div class="heading-decoration" aria-hidden="true"><span>Q</span><i></i></div></div>
+
+        <div id="notice" class="notice" role="status" hidden></div>
+
+        <section id="empty-state" class="empty-state"><div class="empty-graphic" aria-hidden="true"><span class="empty-line line-a"></span><span class="empty-line line-b"></span><span class="empty-line line-c"></span></div><span class="eyebrow">READY TO EXPLORE</span><h2>从一组可比较的实验开始</h2><p>在左侧选日期和因子，或打开已有实验。结果会显示净值、关键指标与部分原始明细。</p></section>
+
+        <section id="workspace" hidden>
+          <div class="result-header"><div><span class="eyebrow">EXPERIMENT RESULT</span><h2 id="result-title">比较结果</h2><p id="result-subtitle">—</p></div><div class="result-actions"><span id="result-tag" class="tag">探索性回测</span><button id="refresh-result" class="ghost-button" type="button">↻ 刷新</button></div></div>
+
+          <div id="key-metrics" class="metrics-grid"></div>
+
+          <div class="content-grid">
+            <section class="panel chart-panel"><div class="panel-heading"><div><span class="eyebrow">PERFORMANCE</span><h3>收益路径</h3></div><div class="segmented"><button class="chart-mode active" data-mode="equity" type="button">累计收益</button><button class="chart-mode" data-mode="drawdown" type="button">回撤</button></div></div><div id="chart-legend" class="chart-legend"></div><div id="chart-wrap" class="chart-wrap"><svg id="performance-chart" viewBox="0 0 960 330" role="img" aria-label="策略与基准的逐日曲线"></svg><div id="chart-tooltip" class="chart-tooltip" hidden></div></div><p class="chart-footnote">按日模拟；净收益已扣除回测费用。鼠标移到曲线上可查看具体日期。</p></section>
+
+            <section class="panel insight-panel"><div class="panel-heading"><div><span class="eyebrow">QUICK READ</span><h3>快速解读</h3></div><span class="insight-icon">↗</span></div><div id="insight-content" class="insight-content"></div></section>
+          </div>
+
+          <section class="panel comparison-panel"><div class="panel-heading"><div><span class="eyebrow">SIDE BY SIDE</span><h3>关键指标对比</h3></div><div class="segmented period-selector"><button class="period-button active" data-period="all" type="button">全区间</button><button class="period-button" data-period="research" type="button">研究段</button><button class="period-button" data-period="evaluation" type="button">检验段</button></div></div><div class="table-scroll"><table class="data-table comparison-table"><thead><tr><th>方案</th><th>净收益</th><th>相对基准</th><th>最大回撤</th><th>换手合计</th><th>模拟费用</th><th>数据警告</th></tr></thead><tbody id="comparison-body"></tbody></table></div><p class="panel-footnote">“相对基准”是同期收益差，单位为百分点。警告可在下方查看，并不都代表回测失败。</p></section>
+
+          <section class="panel detail-panel"><div class="panel-heading detail-heading"><div><span class="eyebrow">UNDER THE HOOD</span><h3>查看部分结果</h3></div><div class="detail-controls"><label for="run-select">方案</label><select id="run-select"></select></div></div><div id="run-mini-stats" class="run-mini-stats"></div><div class="detail-toolbar"><div id="table-tabs" class="table-tabs"><button data-kind="scores" class="active" type="button">因子评分</button><button data-kind="targets" type="button">目标持仓</button><button data-kind="trades" type="button">模拟成交</button><button data-kind="holdings" type="button">每日持仓</button><button data-kind="daily" type="button">逐日账户</button><button data-kind="data_health" type="button">数据异常</button></div><div class="table-filters"><label for="preview-date">日期筛选</label><input id="preview-date" type="date"><button id="clear-preview-date" type="button" title="清除日期筛选">×</button><a id="download-table" href="#" download>↓ CSV</a></div></div><div id="preview-container" class="table-scroll preview-scroll"><table class="data-table preview-table"><thead id="preview-head"></thead><tbody id="preview-body"></tbody></table></div><div class="pagination"><span id="preview-count">—</span><div><button id="prev-page" type="button">← 上一页</button><button id="next-page" type="button">下一页 →</button></div></div></section>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

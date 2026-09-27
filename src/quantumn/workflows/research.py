@@ -13,19 +13,33 @@ import pandas as pd
 from quantumn.backtest.qlib_runner import run_qlib_backtest
 from quantumn.backtest.report import write_report
 from quantumn.config import load_config
+from quantumn.data.health import inspect_execution_prices, inspect_market_data
 from quantumn.data.qlib_provider import QlibMarketData
+from quantumn.factors.factory import make_factor
 from quantumn.portfolio.weights import make_target
 from quantumn.risk.checks import validate_target
 from quantumn.strategies.rebalance import monthly_decisions
 
 
-def run(config_path: Path) -> tuple[Path, dict]:
-    config = load_config(config_path)
-    market = QlibMarketData(config)
+def run(config_path: Path, overrides: dict | None = None) -> tuple[Path, dict]:
+    config = load_config(config_path, overrides)
+    factor = make_factor(config.factor_name, config.lookback_days)
+    market = QlibMarketData(config, factor)
     calendar = market.calendar()
     decisions = monthly_decisions(calendar)
-    scores = market.decision_scores(list(decisions))
-    market.check_benchmark()
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "_" + uuid4().hex[:8]
+    output_dir = config.output_dir / f"{config.name}_{run_id}"
+    output_dir.mkdir(parents=True, exist_ok=False)
+    features = market.universe_features()
+    benchmark = market.benchmark_prices()
+    health = inspect_market_data(
+        calendar, decisions, features, benchmark,
+        top_n=config.top_n, factor=market.factor, benchmark_symbol=config.benchmark,
+    )
+    if health.has_errors:
+        health.write(output_dir)
+        raise ValueError(f"数据体检未通过，详见 {output_dir / 'data_health.md'}")
+    scores = market.decision_scores(list(decisions), features)
 
     targets = []
     for decision_date, trade_date in decisions.items():
@@ -38,6 +52,13 @@ def run(config_path: Path) -> tuple[Path, dict]:
         )
         validate_target(target, config.max_single_weight, config.top_n)
         targets.append(target)
+
+    inspect_execution_prices(
+        health, {target.effective_date: list(target.weights) for target in targets}, features
+    )
+    health.write(output_dir)
+    if health.has_errors:
+        raise ValueError(f"数据体检未通过，详见 {output_dir / 'data_health.md'}")
 
     result = run_qlib_backtest(
         config, scores, targets[0].decision_date, targets[0].effective_date
@@ -58,9 +79,7 @@ def run(config_path: Path) -> tuple[Path, dict]:
         "first_trade_date": targets[0].effective_date.date().isoformat(),
         "last_trade_date": pd.Timestamp(result.daily.index[-1]).date().isoformat(),
     }
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "_" + uuid4().hex[:8]
-    output_dir = config.output_dir / f"{config.name}_{run_id}"
-    return output_dir, write_report(output_dir, config, scores, targets, result, metadata)
+    return output_dir, write_report(output_dir, config, scores, targets, result, metadata, health)
 
 
 def main() -> None:
@@ -69,6 +88,7 @@ def main() -> None:
     args = parser.parse_args()
     output_dir, summary = run(args.config)
     print(f"报告：{output_dir / 'report.md'}")
+    print(f"数据体检：{output_dir / 'data_health.md'}")
     print(f"目标调仓：{summary['decision_count']} 次；模拟成交：{summary['filled_trade_count']} 笔")
 
 
