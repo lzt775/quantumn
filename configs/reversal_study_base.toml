@@ -1,0 +1,30 @@
+[research]
+name = "reversal_study"
+factor = "volume_weighted_reversal"
+start = "2018-01-01"
+end = "2024-12-31"
+evaluation_start = "2024-01-01"
+universe = "csi300"
+benchmark = "SH000300"
+lookback_days = 5
+top_n = 10
+invested_fraction = 0.95
+max_single_weight = 0.10
+initial_cash = 1000000.0
+rebalance = "every_5"
+
+[execution]
+buy_cost = 0.0005
+sell_cost = 0.0015
+min_cost = 5.0
+impact_cost = 0.0005
+limit_threshold = 0.095
+trade_unit = 100
+deal_price = "open"
+# Research assumption: unavailable quotes leave orders unfilled. Audit holdings.
+missing_price_policy = "skip_missing"
+
+[paths]
+data_dir = "qlib_data/cn_data"
+output_dir = "outputs"
+data_release = "2026-09-23"

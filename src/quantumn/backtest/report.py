@@ -166,9 +166,11 @@ def write_report(
     evaluation_start = pd.Timestamp(config.evaluation_start)
     periods = {
         "all": calculate_metrics(daily),
-        "research": calculate_metrics(daily.loc[daily.index < evaluation_start]),
-        "evaluation": calculate_metrics(daily.loc[daily.index >= evaluation_start]),
     }
+    for name, mask in (("research", daily.index < evaluation_start),
+                       ("evaluation", daily.index >= evaluation_start)):
+        if mask.any():
+            periods[name] = calculate_metrics(daily.loc[mask])
     health_summary = health.summary()
     summary = {
         "metadata": metadata,
@@ -187,7 +189,7 @@ def write_report(
         "",
         f"数据版本：{config.data_release}；代码提交：{metadata['git_commit']}"
         f"（{'有未提交修改' if metadata['git_dirty'] else '工作区干净'}）；配置 SHA256：{config.config_hash}。",
-        f"因子：{config.factor_name}（窗口 {config.lookback_days} 个交易日）；股票池：{config.universe}；基准：{config.benchmark}；月度调仓；信号在收盘后计算，次交易日按模拟开盘价执行。",
+        f"因子：{config.factor_name}（窗口 {config.lookback_days} 个交易日）；股票池：{config.universe}；基准：{config.benchmark}；调仓频率：{config.rebalance}；信号在收盘后计算，次交易日按模拟开盘价执行。",
         f"研究段：{config.start} 至 {config.evaluation_start} 前；检验段：{config.evaluation_start} 至 {config.end}。",
         f"数据体检：关键错误 {health_summary['error_count']} 项、其他异常 "
         f"{health_summary['warning_count']} 项；明细见 [data_health.md](data_health.md) 和 `data_health.csv`。",
@@ -206,6 +208,7 @@ def write_report(
         f"目标持仓次数：{len(targets)}；实际模拟成交：{len(trades)} 笔。",
         "",
         "本报告使用示例费用和统一涨跌停阈值；不同股票及日期的真实交易限制、实际成交价格和银河证券费用需要另行核对。",
+        f"缺失执行行情策略：{config.missing_execution_price_policy}；skip_missing 允许模拟器跳过无法成交的订单，异常保留在体检报告中。",
         "逐日净值、股票评分、目标持仓、实际模拟成交和每日持仓见同目录 CSV。",
     ]
     (output_dir / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

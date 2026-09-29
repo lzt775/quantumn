@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 import subprocess
@@ -14,32 +15,38 @@ from quantumn.backtest.qlib_runner import run_qlib_backtest
 from quantumn.backtest.report import write_report
 from quantumn.config import load_config
 from quantumn.data.health import inspect_execution_prices, inspect_market_data
-from quantumn.data.qlib_provider import QlibMarketData
-from quantumn.factors.factory import make_factor
+from quantumn.data.snapshots import write_factor_snapshot
 from quantumn.portfolio.weights import make_target
 from quantumn.risk.checks import validate_target
-from quantumn.strategies.rebalance import monthly_decisions
+from quantumn.strategies.rebalance import decision_schedule
+from quantumn.workflows.scoring import ScoredMarket, prepare, restrict_candidates
 
 
 def run(config_path: Path, overrides: dict | None = None) -> tuple[Path, dict]:
     config = load_config(config_path, overrides)
-    factor = make_factor(config.factor_name, config.lookback_days)
-    market = QlibMarketData(config, factor)
-    calendar = market.calendar()
-    decisions = monthly_decisions(calendar)
+    return run_from_market(prepare(config, config.rebalance), project_root=config_path.resolve().parent.parent)
+
+
+def run_from_market(data: ScoredMarket, output_dir: Path | None = None,
+                    candidate_index: pd.MultiIndex | None = None,
+                    project_root: Path | None = None) -> tuple[Path, dict]:
+    """Backtest prepared signals; selection may use only signal-date candidates."""
+    config, factor, calendar = data.config, data.factor, data.calendar
+    decisions = decision_schedule(calendar, config.rebalance)
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "_" + uuid4().hex[:8]
-    output_dir = config.output_dir / f"{config.name}_{run_id}"
+    output_dir = output_dir or config.output_dir / f"{config.name}_{run_id}"
     output_dir.mkdir(parents=True, exist_ok=False)
-    features = market.universe_features()
-    benchmark = market.benchmark_prices()
+    scores, features = restrict_candidates(data, candidate_index)
+    scores = scores.loc[scores.index.get_level_values("datetime").isin(decisions)]
+    benchmark = data.benchmark
     health = inspect_market_data(
         calendar, decisions, features, benchmark,
-        top_n=config.top_n, factor=market.factor, benchmark_symbol=config.benchmark,
+        top_n=config.top_n, factor=factor, benchmark_symbol=config.benchmark,
     )
     if health.has_errors:
         health.write(output_dir)
         raise ValueError(f"数据体检未通过，详见 {output_dir / 'data_health.md'}")
-    scores = market.decision_scores(list(decisions), features)
+    write_factor_snapshot(output_dir, features, decisions, factor)
 
     targets = []
     for decision_date, trade_date in decisions.items():
@@ -54,7 +61,8 @@ def run(config_path: Path, overrides: dict | None = None) -> tuple[Path, dict]:
         targets.append(target)
 
     inspect_execution_prices(
-        health, {target.effective_date: list(target.weights) for target in targets}, features
+        health, {target.effective_date: list(target.weights) for target in targets}, features,
+        missing_policy=config.missing_execution_price_policy,
     )
     health.write(output_dir)
     if health.has_errors:
@@ -63,7 +71,7 @@ def run(config_path: Path, overrides: dict | None = None) -> tuple[Path, dict]:
     result = run_qlib_backtest(
         config, scores, targets[0].decision_date, targets[0].effective_date
     )
-    project_root = config_path.resolve().parent.parent
+    project_root = project_root or Path.cwd()
     commit = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=project_root, capture_output=True, text=True, check=False
     )
@@ -74,8 +82,11 @@ def run(config_path: Path, overrides: dict | None = None) -> tuple[Path, dict]:
         "run_at_utc": datetime.now(timezone.utc).isoformat(),
         "git_commit": commit.stdout.strip() if commit.returncode == 0 else "unknown",
         "git_dirty": git_status.returncode != 0 or bool(git_status.stdout.strip()),
-        "qlib_version": market.qlib_version,
-        "last_data_date": market.last_data_date.date().isoformat(),
+        "qlib_version": data.qlib_version,
+        "factor_spec": asdict(factor),
+        "last_data_date": data.last_data_date.date().isoformat(),
+        "candidate_policy": "signal-date intersection" if candidate_index is not None else "native",
+        "score_frequency": data.score_frequency,
         "first_trade_date": targets[0].effective_date.date().isoformat(),
         "last_trade_date": pd.Timestamp(result.daily.index[-1]).date().isoformat(),
     }

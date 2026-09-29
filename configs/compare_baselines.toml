@@ -1,0 +1,15 @@
+[comparison]
+name = "factor_baselines_2024"
+base_config = "research.toml"
+
+# Keep the existing 20-day definitions fixed while checking predictive value.
+# Universe, dates, portfolio construction and execution use research.toml.
+[[variants]]
+name = "baseline_momentum_20"
+factor = "momentum"
+lookback_days = 20
+
+[[variants]]
+name = "baseline_low_volatility_20"
+factor = "low_volatility"
+lookback_days = 20

@@ -10,6 +10,7 @@ from qlib.backtest.executor import SimulatorExecutor
 from qlib.contrib.strategy import WeightStrategyBase
 
 from quantumn.config import ResearchConfig
+from quantumn.backtest.exchange import ValidQuoteExchange
 from quantumn.portfolio.weights import ranked_equal_weights
 
 
@@ -46,6 +47,18 @@ def run_qlib_backtest(
         risk_degree=config.invested_fraction,
     )
     executor = SimulatorExecutor(time_per_step="day", generate_portfolio_metrics=True, verbose=False)
+    exchange_kwargs = {
+        "freq": "day", "codes": config.universe, "deal_price": config.deal_price,
+        "open_cost": config.buy_cost, "close_cost": config.sell_cost, "min_cost": config.min_cost,
+        "impact_cost": config.impact_cost, "limit_threshold": config.limit_threshold,
+        "trade_unit": config.trade_unit,
+    }
+    if config.missing_execution_price_policy == "skip_missing":
+        # Membership determines signals, not availability of quotes for a
+        # position already bought. Departed constituents must remain sellable.
+        exchange_kwargs["codes"] = sorted(set(scores.index.get_level_values("instrument")))
+        exchange_kwargs = {"exchange": ValidQuoteExchange(
+            start_time=first_decision_date, end_time=config.end.isoformat(), **exchange_kwargs)}
     portfolios, indicators = backtest(
         # Include the first decision day so Qlib can shift one day back for
         # the first execution day.
@@ -55,17 +68,7 @@ def run_qlib_backtest(
         executor=executor,
         benchmark=config.benchmark,
         account=config.initial_cash,
-        exchange_kwargs={
-            "freq": "day",
-            "codes": config.universe,
-            "deal_price": config.deal_price,
-            "open_cost": config.buy_cost,
-            "close_cost": config.sell_cost,
-            "min_cost": config.min_cost,
-            "impact_cost": config.impact_cost,
-            "limit_threshold": config.limit_threshold,
-            "trade_unit": config.trade_unit,
-        },
+        exchange_kwargs=exchange_kwargs,
     )
     daily, positions = portfolios["1day"]
     _, indicator = indicators["1day"]

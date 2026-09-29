@@ -42,6 +42,14 @@ class DataHealthTest(unittest.TestCase):
         self.assertEqual(report.candidate_counts[0]["valid"], 1)
         self.assertIn("insufficient_history", report.summary()["issue_counts"])
 
+    def test_cutoff_ties_are_visible_without_failing_valid_research(self):
+        self.features["score"] = 0.0
+        report = self.inspect(top_n=1)
+        self.assertFalse(report.has_errors)
+        self.assertEqual(report.candidate_counts[0]["zero_scores"], 2)
+        self.assertEqual(report.candidate_counts[0]["cutoff_ties"], 2)
+        self.assertIn("score_cutoff_tie", report.summary()["issue_counts"])
+
     def test_selected_execution_price_is_fatal_and_writes_diagnostics(self):
         self.features.loc[("SH1", self.calendar[1]), "open"] = float("nan")
         report = self.inspect()

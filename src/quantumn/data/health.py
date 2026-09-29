@@ -76,12 +76,13 @@ class DataHealthReport:
             lines.append(f"| {code} | {count} |")
         lines.extend([
             "",
-            "| 决策日 | 候选记录 | 因子历史充足 | 有效评分 |",
-            "| --- | ---: | ---: | ---: |",
+            "| 决策日 | 候选记录 | 因子历史充足 | 有效评分 | 零分 | 入选边界同分 |",
+            "| --- | ---: | ---: | ---: | ---: | ---: |",
         ])
         for item in self.candidate_counts:
             lines.append(
-                f"| {item['date']} | {item['total']} | {item['with_history']} | {item['valid']} |"
+                f"| {item['date']} | {item['total']} | {item['with_history']} | {item['valid']} | "
+                f"{item.get('zero_scores', 0)} | {item.get('cutoff_ties', 0)} |"
             )
         lines.extend(["", "完整异常明细见 `data_health.csv`。", ""])
         if self.issues:
@@ -124,7 +125,7 @@ def inspect_market_data(
     factor: FactorSpec,
     benchmark_symbol: str,
 ) -> DataHealthReport:
-    report = DataHealthReport(len(features), len(calendar), factor.window)
+    report = DataHealthReport(len(features), len(calendar), factor.required_history_days)
     for field_name in ("open", "close"):
         valid = _positive_finite(features[field_name])
         for symbol, date in features.index[~valid]:
@@ -143,11 +144,25 @@ def inspect_market_data(
         valid = valid_candidate_mask(frame, factor)
         with_history = int(history_ok.sum())
         valid_count = int(valid.sum())
+        valid_scores = pd.to_numeric(frame.loc[valid, "score"], errors="coerce")
+        zero_scores = int((valid_scores == 0).sum())
+        cutoff_ties = 0
+        if valid_count > top_n:
+            cutoff = valid_scores.nlargest(top_n).iloc[-1]
+            tied = int((valid_scores == cutoff).sum())
+            if int((valid_scores > cutoff).sum()) + tied > top_n:
+                cutoff_ties = tied
+                report.add(
+                    "warning", "score_cutoff_tie", decision_date, "", "score",
+                    f"入选边界有 {tied} 只股票同分；同分按股票代码排序，不能据此区分预测强弱",
+                )
         report.candidate_counts.append({
             "date": decision_date.date().isoformat(),
             "total": len(frame),
             "with_history": with_history,
             "valid": valid_count,
+            "zero_scores": zero_scores,
+            "cutoff_ties": cutoff_ties,
         })
         for symbol, date in frame.index[~history_ok]:
             report.add(
@@ -167,18 +182,22 @@ def inspect_execution_prices(
     report: DataHealthReport,
     selected_by_date: Mapping[pd.Timestamp, Sequence[str]],
     features: pd.DataFrame,
+    *, missing_policy: str = "error",
 ) -> None:
+    if missing_policy not in {"error", "skip_missing"}:
+        raise ValueError("invalid missing execution price policy")
+    severity = "error" if missing_policy == "error" else "warning"
     for date, symbols in selected_by_date.items():
         for symbol in symbols:
             report.selected_execution_rows_checked += 1
             key = (symbol, pd.Timestamp(date))
             if key not in features.index:
-                report.add("error", "missing_execution_quote", date, symbol, "open/close", "执行日无行情记录")
+                report.add(severity, "missing_execution_quote", date, symbol, "open/close", "执行日无行情记录")
                 continue
             row = features.loc[key]
             for field_name in ("open", "close"):
                 if not _positive_finite(pd.Series([row[field_name]])).iloc[0]:
                     report.add(
-                        "error", f"invalid_execution_{field_name}", date, symbol, field_name,
+                        severity, f"invalid_execution_{field_name}", date, symbol, field_name,
                         "目标股票执行日价格缺失或无效",
                     )

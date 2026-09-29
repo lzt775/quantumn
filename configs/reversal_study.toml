@@ -1,0 +1,28 @@
+[comparison]
+name = "reversal_study"
+base_config = "reversal_study_base.toml"
+
+[evaluation]
+horizons = [1, 5, 20]
+primary_horizon = 5
+groups = 5
+bootstrap_block = 20
+bootstrap_trials = 2000
+bootstrap_seed = 20260929
+holdout_start = "2025-01-01"
+holdout_end = "2025-12-31"
+
+[[variants]]
+name = "volume_reversal_5"
+factor = "volume_weighted_reversal"
+lookback_days = 5
+
+[[variants]]
+name = "simple_reversal_5"
+factor = "short_term_reversal"
+lookback_days = 5
+
+[[variants]]
+name = "low_volatility_20"
+factor = "low_volatility"
+lookback_days = 20

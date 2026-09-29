@@ -9,6 +9,7 @@ import pandas as pd
 
 from quantumn.config import ResearchConfig
 from quantumn.data.health import valid_candidate_mask
+from quantumn.data.queries import BASE_QUOTE_FEATURES, merge_feature_queries
 from quantumn.factors.base import FactorSpec
 
 
@@ -43,18 +44,15 @@ class QlibMarketData:
         return calendar
 
     def universe_features(self) -> pd.DataFrame:
-        fields = [
-            "$open", "$close", "$volume",
-            self.factor.history_expression, self.factor.score_expression,
-        ]
+        queries = merge_feature_queries(BASE_QUOTE_FEATURES, self.factor.query_features)
         frame = self._data.features(
             self._data.instruments(self.config.universe),
-            fields,
+            [feature.expression for feature in queries],
             start_time=self.config.start.isoformat(),
             end_time=self.config.end.isoformat(),
             freq="day",
         )
-        frame.columns = ["open", "close", "volume", self.factor.history_field, "score"]
+        frame.columns = [feature.name for feature in queries]
         return frame
 
     def decision_scores(self, decision_dates: list[pd.Timestamp], frame: pd.DataFrame) -> pd.Series:

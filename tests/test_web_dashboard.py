@@ -70,6 +70,11 @@ class WebDashboardTest(unittest.TestCase):
                 writer.writerow(["trade_date", "symbol", "side"])
                 for day in range(2, 6):
                     writer.writerow([f"2024-01-{day:02d}", "SH600000", "buy"])
+            if name == "low_volatility_20":
+                (run / "factor_values.csv").write_text(
+                    "symbol,asof_date,score,valid_candidate\nSH600000,2024-01-02,-0.1,True\n"
+                    "SH600001,2024-01-03,-0.2,False\n", encoding="utf-8",
+                )
             variants.append({"name": name, "output_dir": str(run), "config": config})
             for period in ("all", "research", "evaluation"):
                 rows.append({"variant": name, "period": period, "net_return": .1,
@@ -92,6 +97,8 @@ class WebDashboardTest(unittest.TestCase):
         meta = self.client.get("/api/meta").json()
         self.assertIn("momentum", {item["name"] for item in meta["factors"]})
         self.assertIn("low_volatility", {item["name"] for item in meta["factors"]})
+        pressure = next(item for item in meta["factors"] if item["name"] == "upper_shadow_pressure")
+        self.assertEqual(pressure["default_window"], 5)
         self.assertEqual(meta["data_max"], "2024-12-31")
 
     def test_existing_comparison_and_preview_pagination(self):
@@ -108,6 +115,21 @@ class WebDashboardTest(unittest.TestCase):
         self.assertGreater(preview["total"], 2)
         self.assertIn("side", preview["columns"])
         self.assertEqual(self.client.get(f"/api/runs/{run_id}/download/trades").status_code, 200)
+
+    def test_optional_factor_diagnostics_are_available_only_when_saved(self):
+        identifier = self.client.get("/api/comparisons").json()[0]["id"]
+        runs = self.client.get(f"/api/comparisons/{identifier}").json()["runs"]
+        by_name = {run["summary"]["config"]["name"]: run for run in runs}
+        with_values = by_name["low_volatility_20"]
+        self.assertIn("factor_values", with_values["tables"])
+        self.assertNotIn("factor_values", by_name["momentum_20"]["tables"])
+        run_id = with_values["id"]
+        preview = self.client.get(
+            f"/api/runs/{run_id}/tables/factor_values?day=2024-01-03"
+        ).json()
+        self.assertEqual(preview["total"], 1)
+        self.assertEqual(preview["rows"][0]["symbol"], "SH600001")
+        self.assertEqual(self.client.get(f"/api/runs/{run_id}/download/factor_values").status_code, 200)
 
     def test_invalid_paths_and_input_are_rejected(self):
         self.assertEqual(self.client.get("/api/runs/does_not_exist").status_code, 404)

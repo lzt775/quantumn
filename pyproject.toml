@@ -11,6 +11,7 @@ dependencies = ["pyqlib==0.9.7"]
 
 [project.optional-dependencies]
 web = ["fastapi==0.141.1", "uvicorn==0.53.0", "httpx>=0.27"]
+research = ["matplotlib>=3.7", "scipy>=1.10"]
 
 [project.scripts]
 quantumn-research = "quantumn.workflows.research:main"

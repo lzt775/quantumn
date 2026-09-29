@@ -39,6 +39,7 @@ class ResearchConfig:
     output_dir: Path
     data_release: str
     config_hash: str
+    missing_execution_price_policy: str = "error"
 
     def to_manifest(self) -> dict:
         result = asdict(self)
@@ -56,7 +57,7 @@ def load_config(path: Path, overrides: dict | None = None) -> ResearchConfig:
     research = dict(settings["research"])
     if overrides:
         allowed = {
-            "name", "factor", "lookback_days", "start", "end", "evaluation_start",
+            "name", "factor", "lookback_days", "start", "end", "evaluation_start", "rebalance",
         }
         unexpected = set(overrides) - allowed
         if unexpected:
@@ -96,11 +97,14 @@ def load_config(path: Path, overrides: dict | None = None) -> ResearchConfig:
                 if overrides else b""
             )
         ).hexdigest(),
+        missing_execution_price_policy=str(execution.get("missing_price_policy", "error")),
     )
     if not config.start < config.evaluation_start <= config.end:
         raise ValueError("evaluation_start must fall after start and on or before end")
-    if config.rebalance != "monthly":
-        raise ValueError("only monthly rebalancing is implemented")
+    if config.rebalance not in {"monthly", "every_5"}:
+        raise ValueError("rebalance must be monthly or every_5")
+    if config.missing_execution_price_policy not in {"error", "skip_missing"}:
+        raise ValueError("missing_price_policy must be error or skip_missing")
     if config.lookback_days < 2 or config.top_n < 1:
         raise ValueError("lookback_days must be >= 2 and top_n must be >= 1")
     make_factor(config.factor_name, config.lookback_days)

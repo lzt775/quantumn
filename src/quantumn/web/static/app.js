@@ -16,6 +16,11 @@ const FIELD_LABELS = {
   net_equity_index: "净值指数", cash: "现金", turnover: "换手", total_cost: "累计费用",
   total_turnover: "累计换手", account: "账户总额", value: "持仓市值",
   severity: "级别", code: "异常类型", field: "字段", detail: "说明",
+  open: "开盘价", high: "最高价", low: "最低价", close: "收盘价", volume: "成交量",
+  valid_bar_count: "有效历史天数", volume_mean: "成交量均值", upper_shadow_ratio: "上影线比例",
+  excess_volume: "异常放量程度", relative_volume: "相对成交量", daily_pressure: "当日压力", valid_candidate: "可参与选股",
+  previous_close: "前日收盘价", daily_return: "当日涨跌幅", weighted_return: "量能加权涨跌幅",
+  valid_price_volume_count: "有效价量历史日数", native_score: "原生评分",
 };
 
 async function api(path, options = {}) {
@@ -56,7 +61,12 @@ function renderVariants() {
     const description = card.querySelector(".variant-desc");
     const showDescription = () => { description.textContent = state.meta.factors.find((item) => item.name === variant.factor)?.description || ""; };
     showDescription();
-    select.addEventListener("change", () => { variant.factor = select.value; showDescription(); });
+    select.addEventListener("change", () => {
+      variant.factor = select.value;
+      variant.window = state.meta.factors.find((item) => item.name === variant.factor).default_window;
+      windowInput.value = variant.window;
+      showDescription();
+    });
     windowInput.addEventListener("input", () => { variant.window = Number(windowInput.value); });
     card.querySelector(".variant-remove").addEventListener("click", () => {
       state.variants.splice(index, 1);
@@ -314,6 +324,15 @@ function selectedRun() { return state.comparison?.runs.find((run) => run.id === 
 function renderRunMiniStats() {
   const run = selectedRun(); if (!run) return;
   const summary = run.summary;
+  const diagnosticsTab = $("#factor-values-tab");
+  diagnosticsTab.hidden = !run.tables?.includes("factor_values");
+  if (diagnosticsTab.hidden && state.tableKind === "factor_values") {
+    state.tableKind = "scores";
+    state.offset = 0;
+    document.querySelectorAll("#table-tabs button").forEach((button) => {
+      button.classList.toggle("active", button.dataset.kind === state.tableKind);
+    });
+  }
   $("#run-mini-stats").innerHTML = [
     `目标调仓 <strong>${summary.decision_count}</strong> 次`,
     `模拟成交 <strong>${summary.filled_trade_count}</strong> 笔`,
@@ -325,9 +344,11 @@ function renderRunMiniStats() {
 function formatCell(key, value) {
   if (value === null || value === undefined || value === "") return "—";
   if (key === "side") return value === "buy" ? "买入" : value === "sell" ? "卖出" : escapeHtml(value);
+  if (key === "valid_candidate") return value ? "是" : "否";
   if (typeof value === "number") {
     if (["return", "net_return", "bench", "cost", "weight", "target_weight"].includes(key)) return pct(value, 3);
     if (key === "score") return Number(value).toFixed(5);
+    if (["upper_shadow_ratio", "excess_volume", "relative_volume", "daily_pressure", "daily_return", "weighted_return", "native_score"].includes(key)) return Number(value).toFixed(6);
     if (Number.isInteger(value)) return value.toLocaleString("zh-CN");
     return Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 3 });
   }
@@ -353,10 +374,17 @@ async function loadPreview() {
 }
 
 function attachEvents() {
+  const diagnosticsTab = document.createElement("button");
+  diagnosticsTab.id = "factor-values-tab";
+  diagnosticsTab.type = "button";
+  diagnosticsTab.dataset.kind = "factor_values";
+  diagnosticsTab.textContent = "计算过程";
+  diagnosticsTab.hidden = true;
+  $("#table-tabs").insertBefore(diagnosticsTab, $("#table-tabs").children[1]);
   $("#experiment-form").addEventListener("submit", submitExperiment);
   $("#add-variant").addEventListener("click", () => {
     if (state.variants.length >= 8) return;
-    const candidates = state.meta.factors.flatMap((factor) => [10, 20, 30, 60, 120].map((window) => ({ factor: factor.name, window })));
+    const candidates = state.meta.factors.flatMap((factor) => [...new Set([factor.default_window, 10, 20, 30, 60, 120])].map((window) => ({ factor: factor.name, window })));
     const used = new Set(state.variants.map((item) => `${item.factor}_${item.window}`));
     state.variants.push(candidates.find((item) => !used.has(`${item.factor}_${item.window}`)) || { factor: state.meta.factors[0].name, window: 10 });
     renderVariants();

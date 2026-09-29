@@ -22,6 +22,7 @@ from quantumn.workflows.compare import run_variants
 
 TABLE_FILES = {
     "scores": ("scores.csv", "asof_date"),
+    "factor_values": ("factor_values.csv", "asof_date"),
     "targets": ("targets.csv", "decision_date"),
     "trades": ("trades.csv", "trade_date"),
     "holdings": ("holdings.csv", "date"),
@@ -180,7 +181,10 @@ class ArtifactStore:
             }
             for day, equity, bench, high in zip(daily["datetime"], net, benchmark, peak)
         ]
-        return {"id": identifier, "summary": summary, "series": series}
+        return {
+            "id": identifier, "summary": summary, "series": series,
+            "tables": [kind for kind, (filename, _) in TABLE_FILES.items() if (directory / filename).is_file()],
+        }
 
     def table(self, identifier: str, kind: str, *, limit: int, offset: int, day: str | None = None) -> dict:
         if kind not in TABLE_FILES:
