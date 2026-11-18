@@ -61,9 +61,11 @@ def write_evaluation(run_dir: Path, source: dict, quotes: EvaluationQuotes,
         "summary": json.loads(summary.to_json(orient="records")),
     }
     (output_dir / "summary.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    window = (f"{config['lookback_months']} 个自然月" if "lookback_months" in config
+              else f"{config['lookback_days']} 个交易日")
     lines = [
         "# 因子预测作用检测", "",
-        f"来源：`{run_dir.name}`；因子：`{config['factor_name']}`；评分窗口：{config['lookback_days']}。",
+        f"来源：`{run_dir.name}`；因子：`{config['factor_name']}`；评分窗口：{window}。",
         f"评分日期范围：{config['start']} 至 {config['end']}；分段边界：{config['evaluation_start']}。",
         "标签从决策后的下一交易日开盘开始，持有指定交易日后按开盘价观察收益；不含费用及真实成交限制。",
         "分组在决策日确定，从第 1 组（最低分）到最高组；同分使用平均排名，不按代码拆开同分股票。",

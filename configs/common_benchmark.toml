@@ -1,0 +1,43 @@
+[research]
+name = "common_benchmark"
+factor = "low_volatility"
+start = "2018-01-01"
+end = "2026-09-23"
+evaluation_start = "2026-01-01"
+universe = "csi300"
+benchmark = "SH000300"
+lookback_days = 20
+top_n = 30
+invested_fraction = 0.95
+max_single_weight = 0.10
+initial_cash = 1000000.0
+rebalance = "monthly"
+
+[execution]
+buy_cost = 0.0005
+sell_cost = 0.0015
+min_cost = 5.0
+impact_cost = 0.0005
+limit_threshold = 0.095
+trade_unit = 100
+deal_price = "open"
+missing_price_policy = "skip_missing"
+
+[paths]
+data_dir = "qlib_data/cn_data_2026-11-16"
+output_dir = "outputs"
+data_release = "2026-11-16"
+
+[factor_parameters]
+formation_days = 126
+skip_days = 20
+volatility_days = 20
+jump_days = 5
+extreme_return = 0.50
+
+[comparison]
+horizon = 20
+groups = 5
+bootstrap_block = 3
+bootstrap_trials = 5000
+seed = 20261117

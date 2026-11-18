@@ -49,15 +49,17 @@ $env:HTTP_PROXY = 'http://127.0.0.1:7897'
 
 ## 数据
 
-Qlib 官方预制数据暂时停用。本项目使用[社区 A 股日频数据包](https://github.com/chenditc/investment_data/releases/tag/2026-09-23)，固定为 `2026-09-23` 发布版。下载 `qlib_bin.tar.gz`（约 540 MiB）放在项目根目录。压缩包和解压后的数据均被 Git 忽略。
+默认研究配置使用[社区 A 股日频数据包 2026-11-16 版](https://github.com/chenditc/investment_data/releases/tag/2026-11-16)，历史交易日历截至 **2026-11-16**。新电脑可按版本下载 `qlib_bin.tar.gz`（约 545 MiB），放到项目下的 `qlib_data\archives\2026-11-16\qlib_bin.tar.gz`。压缩包和解压后的数据均被 Git 忽略。
 
-运行校验和解压脚本，默认解压到项目根目录下的 `qlib_data\cn_data`：
+运行校验和解压脚本，默认解压到项目根目录下的 `qlib_data\cn_data_2026-11-16`：
 
 ```powershell
 .\setup_qlib_data.ps1
 ```
 
 脚本从同一发布版本获取校验文件，核对压缩包大小和 SHA256 后才解压。它不会覆盖已有数据。若需要代理，可加 `-ProxyUrl` 并填写本机代理地址。若 PowerShell 阻止本地脚本，可用 `powershell -ExecutionPolicy Bypass -File .\setup_qlib_data.ps1`。
+
+默认回测、普通因子比较和本地网页复用 `configs/research.toml` 的数据路径；因子示例也从该配置读取默认数据目录。已完成的专题研究仍以其配置和报告标明的旧版数据为准。若本地的旧版目录无法读取，需要使用对应版本的压缩包另行恢复再复现。
 
 ## 因子示例
 
@@ -142,6 +144,12 @@ python -m quantumn.web.app
 ## 固定反转因子的跨年研究
 
 `configs/reversal_study.toml` 比较量价反转、普通反转和低波动：每日共同候选、未来 1/5/20 日标签、每 5 个交易日调仓。2018—2024 研究结束并锁定结论之后运行 2025 预留检验，自动生成中文图表、HTML、Markdown 和数据 CSV。方法与可复用模块见[研究说明](docs/reversal_study.md)。入口是 `scripts/run_factor_study.py`，继续使用 Conda；本轮结果由 Codex 直接运行并汇报。
+
+隔夜自然月研究已通过独立入口`scripts/run_overnight_study.py`实际完成2018—2025预测检测，配置为`configs/overnight_study.toml`。自然月边界、收益拆分、完整历史、控制项与报告分开；隔夜分有部分排序信息，固定剔除最弱20%的方案未通过筛选，暂不推进该方案回测。具体结果、模块和Debug入口见[隔夜正式研究](docs/overnight_study.md)，它尚未注册到网页因子菜单。
+
+限定候选的市场调整强势研究入口为`scripts/run_relative_strength_study.py`，配置`configs/relative_strength_study.toml`。已完成3候选/3对照开发与锁定后的首次2026检查，复合评分保留为研究线索，未通过全部风险条件；没有把它注册成网页可交易因子。方法、计算组件、真实结果和验证范围见[平稳相对强势研究](docs/relative_strength_study.md)。
+
+后续候选可参考已完成的[沪深300统一基准](docs/common_benchmark.md)：同池等权、20日低波动、稳定强势和指数在相同日期比较；执行入口`scripts/run_common_benchmark.py`，图表与逐年费用已保存。
 
 页面不会请求任意 Qlib 公式；新增因子需先写入因子模块并在工厂登记。运行中的任务按顺序排队，关闭网页后服务继续运行；关闭服务后任务进度状态会清空，已经完成的报告仍在 `outputs/`。研究与检验日期可以自由选择，但若曾用某段结果挑选因子或参数，该段就不能再当作未见过的最终检验。
 

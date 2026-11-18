@@ -1,7 +1,7 @@
 param(
-    [string]$ReleaseTag = '2026-09-23',
-    [string]$ArchivePath = (Join-Path $PSScriptRoot 'qlib_bin.tar.gz'),
-    [string]$TargetDir = (Join-Path $PSScriptRoot 'qlib_data\cn_data'),
+    [string]$ReleaseTag = '2026-11-16',
+    [string]$ArchivePath = (Join-Path $PSScriptRoot "qlib_data\archives\$ReleaseTag\qlib_bin.tar.gz"),
+    [string]$TargetDir = (Join-Path $PSScriptRoot "qlib_data\cn_data_$ReleaseTag"),
     [string]$ProxyUrl
 )
 

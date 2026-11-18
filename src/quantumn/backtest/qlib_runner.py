@@ -12,6 +12,7 @@ from qlib.contrib.strategy import WeightStrategyBase
 from quantumn.config import ResearchConfig
 from quantumn.backtest.exchange import ValidQuoteExchange
 from quantumn.portfolio.weights import ranked_equal_weights
+from quantumn.portfolio.weights import TargetPortfolio
 
 
 class RankedWeightStrategy(WeightStrategyBase):
@@ -28,6 +29,29 @@ class RankedWeightStrategy(WeightStrategyBase):
         return ranked_equal_weights(score, self.top_n)
 
 
+class ScheduledWeightStrategy(WeightStrategyBase):
+    """Execute validated account weights on their prescribed next-day dates."""
+
+    def __init__(self, *, targets: list[TargetPortfolio], **kwargs):
+        super().__init__(risk_degree=1., **kwargs)
+        self.weights_by_date = {}
+        for target in targets:
+            if target.effective_date <= target.decision_date or target.effective_date in self.weights_by_date:
+                raise ValueError('invalid or duplicate target execution date')
+            values = list(target.weights.values()) + [target.cash_weight]
+            if any(not pd.notna(v) or v < 0 or v > 1 for v in values):
+                raise ValueError('target weights must be finite long-only fractions')
+            if abs(sum(values)-1.) > 1e-8:
+                raise ValueError('stock and cash weights must sum to one')
+            self.weights_by_date[pd.Timestamp(target.effective_date)] = dict(target.weights)
+
+    def generate_target_weight_position(self, score, current, trade_start_time, trade_end_time):
+        date = pd.Timestamp(trade_start_time).normalize()
+        if date not in self.weights_by_date:
+            raise ValueError(f'no prescribed target on signal execution date {date}')
+        return dict(self.weights_by_date[date])
+
+
 @dataclass
 class BacktestResult:
     daily: pd.DataFrame
@@ -40,12 +64,10 @@ def run_qlib_backtest(
     scores: pd.Series,
     first_decision_date: pd.Timestamp,
     first_trade_date: pd.Timestamp,
+    *, targets: list[TargetPortfolio] | None = None,
 ) -> BacktestResult:
-    strategy = RankedWeightStrategy(
-        signal=scores,
-        top_n=config.top_n,
-        risk_degree=config.invested_fraction,
-    )
+    strategy = (RankedWeightStrategy(signal=scores, top_n=config.top_n, risk_degree=config.invested_fraction)
+                if targets is None else ScheduledWeightStrategy(signal=scores, targets=targets))
     executor = SimulatorExecutor(time_per_step="day", generate_portfolio_metrics=True, verbose=False)
     exchange_kwargs = {
         "freq": "day", "codes": config.universe, "deal_price": config.deal_price,

@@ -2,23 +2,27 @@
 
 import argparse
 from pathlib import Path
+import tomllib
 
 
-DEFAULT_DATA_DIR = Path(__file__).resolve().parent / "qlib_data" / "cn_data"
+PROJECT_ROOT = Path(__file__).resolve().parent
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
+    parser.add_argument("--data-dir", type=Path, help="Defaults to the data path in configs/research.toml")
     parser.add_argument("--symbol", default="SH600000")
     parser.add_argument("--start", default="2025-01-01")
     parser.add_argument("--end", default="2025-03-31")
     args = parser.parse_args()
 
+    if args.data_dir is None:
+        with (PROJECT_ROOT / "configs" / "research.toml").open("rb") as handle:
+            args.data_dir = PROJECT_ROOT / tomllib.load(handle)["paths"]["data_dir"]
     data_dir = args.data_dir.expanduser().resolve()
     if not (data_dir / "calendars").is_dir() or not (data_dir / "features").is_dir():
         parser.error(
-            f"未找到 Qlib 数据目录：{data_dir}。先按 QLIB_QUICKSTART.md 下载并解压 A 股数据。"
+            f"未找到 Qlib 数据目录：{data_dir}。先按 README.md 下载并解压 A 股数据。"
         )
 
     import qlib
