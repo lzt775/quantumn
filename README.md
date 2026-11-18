@@ -49,6 +49,8 @@ $env:HTTP_PROXY = 'http://127.0.0.1:7897'
 
 ## 数据
 
+ETF 日线与分钟线取数、字段和成交量单位、跨源核对、小时聚合及 Qlib 数据恢复步骤见[行情数据获取与处理](docs/行情数据获取与处理.md)。
+
 默认研究配置使用[社区 A 股日频数据包 2026-11-16 版](https://github.com/chenditc/investment_data/releases/tag/2026-11-16)，历史交易日历截至 **2026-11-16**。新电脑可按版本下载 `qlib_bin.tar.gz`（约 545 MiB），放到项目下的 `qlib_data\archives\2026-11-16\qlib_bin.tar.gz`。压缩包和解压后的数据均被 Git 忽略。
 
 运行校验和解压脚本，默认解压到项目根目录下的 `qlib_data\cn_data_2026-11-16`：
