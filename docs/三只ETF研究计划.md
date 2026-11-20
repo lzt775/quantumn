@@ -4,13 +4,28 @@
 
 ## 当前进度 · 2026-11-19 收盘
 
-### 待原机器处理：补交前瞻模拟依赖
+### 前瞻模拟跨机交接
 
 2026-11-19 在另一台电脑核对了远端分支 `feature/qlib-integration` 的提交 `68b8b30`。仓库中已有 [跟踪入口](../scripts/track_etf_forward.py)，但运行 `python scripts/track_etf_forward.py` 时在导入 `trend_zone` 处报 `ModuleNotFoundError`。入口将历史实验的 `allocation_signals/` 加入了 `sys.path`，而整个实验位于 Git 忽略的 `outputs/`。请在保有原始归档的机器上完成以下交接：
 
-- [ ] **补交源码。** 从 `outputs/01a0d206-1797-72e3-a158-b2dea8197a7e/etf_core_cash_20261118/` 找出原版 `trend_zone.py`（方向判断）、`study.py`（基金代码与评分）、`simulate.py`（整手、佣金、滑点与现金不足时的缩单），并追查它们导入的其他本地模块。把运行所需实现移入受 Git 跟踪的 `src/quantumn/`，将入口改为包导入，移除指向归档的 `sys.path.insert`。请将源码和入口改动一并提交并推送到项目分支。
-- [ ] **单独交接原始数据与账本。** 备份 `outputs/etf_forward_v1/`，包含 `freeze.json`、`inputs.sha256.json`、`sessions/2026-11-19.json` 和 `orders_20261119.csv`。同时打包上述实验目录里跟踪入口读取的历史行情、11 月 18 日行情快照、周频目标表和复权核对表，注明恢复路径与 SHA-256。保留 v1 原件及其校验清单；如源码迁移涉及清单中的旧路径，请记录新旧路径对应关系。
-- [ ] **在干净检出中验收。** 安装项目后先运行 `python -c "import scripts.track_etf_forward"`，此时应能在空 `outputs/` 下导入全部策略代码。再恢复数据和账本副本，按原清单核验文件，在副本上按 11 月 19 日输入回放，逐账户核对信号日、目标权重和次日计划份额。将验证结果与源码提交号记在此处。当前机器生成的 `reconstructed_opening_plan_20261119.csv` 仅供交叉复核，原始下单时间以原机器的记录为准。
+- [x] **补交源码。** 从 `outputs/01a0d206-1797-72e3-a158-b2dea8197a7e/etf_core_cash_20261118/` 找出原版 `trend_zone.py`（方向判断）、`study.py`（基金代码与评分）、`simulate.py`（整手、佣金、滑点与现金不足时的缩单），并追查它们导入的其他本地模块。把运行所需实现移入受 Git 跟踪的 `src/quantumn/`，将入口改为包导入，移除指向归档的 `sys.path.insert`。请将源码和入口改动一并提交并推送到项目分支。
+- [x] **单独交接原始数据与账本。** 备份 `outputs/etf_forward_v1/`，包含 `freeze.json`、`inputs.sha256.json`、`sessions/2026-11-19.json` 和 `orders_20261119.csv`。同时打包上述实验目录里跟踪入口读取的历史行情、11 月 18 日行情快照、周频目标表和复权核对表，注明恢复路径与 SHA-256。保留 v1 原件及其校验清单；如源码迁移涉及清单中的旧路径，请记录新旧路径对应关系。
+- [x] **在干净检出中验收。** 安装项目后先运行 `python -c "import scripts.track_etf_forward"`，此时应能在空 `outputs/` 下导入全部策略代码。再恢复数据和账本副本，按原清单核验文件，在副本上按 11 月 19 日输入回放，逐账户核对信号日、目标权重和次日计划份额。将验证结果与源码提交号记在此处。当前机器生成的 `reconstructed_opening_plan_20261119.csv` 仅供交叉复核，原始下单时间以原机器的记录为准。
+
+**2026-11-20 原机验收。** 源码提交 `a7a520b`。前瞻入口使用 `quantumn.strategies.etf_forward_v1`；原来从 trend_zone 读取的持有方向、study 的收盘位置评分、simulate 的整手交易与费用、market_data 的三只代码均迁入该模块。历史脚本在原归档路径继续供原始清单校验。旧入口的原始字节从 `scripts/track_etf_forward.py` 备份至 `outputs/etf_forward_v1/frozen_source/track_etf_forward.py`；新入口和安装包内策略模块分别按 `configs/etf_forward_v1_runtime.json` 校验。
+
+**恢复方法。** 将原机的[独立交接包](../outputs/etf_forward_v1_handoff_20261119.zip)复制到目标电脑。ZIP 的 SHA-256 为 `8B0E02CB5BF8B3140D855F45A317396BBD7D2E0618E138BED943169CE950589E`。在空白检出的项目根目录解压以保留相对路径。包内含原始账本、订单、行情、交易日历、实验输入和原版源码，逐文件恢复路径及 SHA-256 见包内 `outputs/etf_forward_v1/handoff_sha256.json`。该备份截至 11 月 19 日，已在持续记账的目录恢复时应先另存其后日期的记录。
+
+在项目根目录用项目 Conda 环境执行：
+
+```powershell
+conda activate qutumn-qlib
+python -m pip install -e .
+python -c "import scripts.track_etf_forward"
+python scripts/track_etf_forward.py --verify-opening
+```
+
+在本机的新 Git 克隆中独立安装项目，恢复数据之前即可导入。解压后 20 个文件摘要均匹配。用当天归档报价离线回放，三组完整账户均与原账本相等；CSV 中 9 条订单的信号日、执行日、目标权重与计划份额均与账本相符。11 月 19 日日频用当日信号，两个周频均用 11 月 13 日信号，11 月 20 日计划买入依次为 14,000、12,400、16,600 份。另核对历史评分序列、周频方向与六种现金余额下的缩单。此项验收复用了原机 Conda 依赖。
 
 ### 研究与模拟进展
 
