@@ -2,13 +2,18 @@
 
 import csv
 import json
+import os
 import shutil
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from quantumn.config import load_config
 from quantumn.web.app import create_app
 
 
@@ -19,15 +24,16 @@ class WebDashboardTest(unittest.TestCase):
         cls.root = Path(cls.temporary.name)
         (cls.root / "configs").mkdir()
         (cls.root / "outputs").mkdir()
-        data = cls.root / "qlib_data" / "cn_data"
+        project = Path(__file__).resolve().parents[1]
+        config_path = cls.root / "configs" / "research.toml"
+        shutil.copy(project / "configs" / "research.toml", config_path)
+        data = load_config(config_path).data_dir
         (data / "calendars").mkdir(parents=True)
         (data / "instruments").mkdir()
         (data / "calendars" / "day.txt").write_text("2024-01-02\n2024-12-31\n", encoding="utf-8")
         (data / "instruments" / "csi300.txt").write_text(
             "SH600000\t2024-01-01\t2024-12-31\n", encoding="utf-8"
         )
-        project = Path(__file__).resolve().parents[1]
-        shutil.copy(project / "configs" / "research.toml", cls.root / "configs" / "research.toml")
         cls._make_artifacts()
         cls.client = TestClient(create_app(cls.root / "configs" / "research.toml"))
 
@@ -100,6 +106,34 @@ class WebDashboardTest(unittest.TestCase):
         pressure = next(item for item in meta["factors"] if item["name"] == "upper_shadow_pressure")
         self.assertEqual(pressure["default_window"], 5)
         self.assertEqual(meta["data_max"], "2024-12-31")
+
+    def test_etf_evidence_job_and_report_files(self):
+        self.assertIn('href="/etf"', self.client.get("/").text)
+        self.assertEqual(self.client.get("/etf").status_code, 200)
+        self.assertIn("588170", self.client.get("/api/etf/options").json()["tickers"])
+        params = {"day": "2024-01-02", "mode": "evidence", "ticker": "588170"}
+        with patch.dict(os.environ, {"ETF_RESEARCH_PYTHON": sys.executable}):
+            response = self.client.post("/api/etf/jobs", json=params)
+        self.assertEqual(response.status_code, 202, response.text)
+        job = response.json()
+        deadline = time.monotonic() + 30
+        while job["status"] in {"queued", "running"} and time.monotonic() < deadline:
+            time.sleep(0.1)
+            job = self.client.get("/api/jobs/" + job["id"]).json()
+        self.assertEqual(job["status"], "completed", job)
+        rid, = job["result"]["ids"]
+        reports = self.client.get("/api/etf/reports?ticker=588170").json()
+        self.assertIn(rid, [r["id"] for r in reports])
+        base = f"/api/etf/reports/588170/{rid}/"
+        folder = self.root / "outputs" / "etf_research" / "reports" / f"2024-01-02_588170_evidence_{rid}"
+        original_time = (folder / "报告.md").stat().st_mtime_ns
+        self.assertIn("数据检查", self.client.get(base + "preview").text)
+        self.assertIn("attachment", self.client.get(base + "markdown").headers["content-disposition"])
+        self.assertEqual((folder / "报告.md").stat().st_mtime_ns, original_time)
+        (folder / "完整记录.json").unlink()
+        self.assertEqual(self.client.get(base + "json").json()["id"], rid)
+        self.assertEqual(self.client.get(f"/api/etf/reports/515050/{rid}/preview").status_code, 404)
+        self.assertEqual(self.client.post("/api/etf/jobs", json=dict(params, feeds=["finnhub"])).status_code, 400)
 
     def test_existing_comparison_and_preview_pagination(self):
         comparisons = self.client.get("/api/comparisons").json()

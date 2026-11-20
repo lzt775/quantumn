@@ -2,6 +2,9 @@
 
 本项目使用 [Microsoft Qlib](https://github.com/microsoft/qlib) 做 A 股日频数据分析、因子研究和历史模拟回测。首版研究闭环为“数据 → 动量因子 → 目标持仓 → Qlib 回测 → 报告”，不连接银河证券，也不会下单。
 
+三只 ETF 的 PyCharm 操作步骤、数据源和报告位置见 [ETF 本地研究使用手册](docs/ETF本地分析.md)。
+用 RD-Agent 在 Windows 上生成、纠错和回放三只 ETF 的价量因子，见 [RD-Agent 部署与运行手册](docs/RD-Agent因子复现.md)。
+
 ## 项目目录
 
 ```text
@@ -133,6 +136,8 @@ python -m quantumn.workflows.compare --config configs/compare_baselines.toml
 2026-09-29 的本机检测已完成：2024 年低波动的平均 20 日 Rank IC 为 +0.1738，动量为 +0.0157；共同候选样本复核结论一致。低波动进入多年份研究候选，尚未证明未来有效。完整结果、前后段差异、数据覆盖和复现方法见[基线检测](docs/factor_baselines_2024.md)。
 
 ## 本地网页实验台
+
+网页提供因子实验台和 [ETF 研究工作台](http://127.0.0.1:8765/etf)。ETF 页面可选标的、日期和数据源，运行日报、深度归因、数据检查、观点复盘、策略对照及季报提取，也可查看和下载历史报告。启动方式与操作示例见 [ETF 本地研究使用手册](docs/ETF本地分析.md)。
 
 激活 Conda 环境后，在项目根目录安装网页依赖并启动：
 

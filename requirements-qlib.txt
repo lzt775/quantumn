@@ -1,3 +1,4 @@
 # Qlib's published Windows wheel supports Python 3.11.
 pyqlib==0.9.7
 requests>=2.28.0
+python-dotenv>=1.0.0

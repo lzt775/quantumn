@@ -247,6 +247,22 @@ class JobManager:
                 raise KeyError(job_id)
             return self.jobs[job_id].copy()
 
+    def submit_task(self, task: Callable[[], dict]) -> dict:
+        job_id = uuid4().hex[:12]
+        job = {"id": job_id, "status": "queued", "created_at": datetime.now(timezone.utc).isoformat()}
+        with self.lock:
+            self.jobs[job_id] = job.copy()
+
+        def execute():
+            self._update(job_id, status="running")
+            try:
+                self._update(job_id, result=task(), status="completed")
+            except Exception as exc:
+                self._update(job_id, error=str(exc), status="failed")
+
+        self.executor.submit(execute)
+        return job
+
     def _update(self, job_id: str, **changes: object) -> None:
         with self.lock:
             self.jobs[job_id].update(changes)
