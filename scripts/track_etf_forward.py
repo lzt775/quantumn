@@ -1,23 +1,23 @@
 """Record one closed session in the frozen, local three-ETF paper portfolio."""
+import argparse
 import hashlib
 import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-import sys
 import tempfile
 
 import numpy as np
 import pandas as pd
 import requests
+from quantumn.strategies import etf_forward_v1
+from quantumn.strategies.etf_forward_v1 import (
+    CODES, LOT, SLIPPAGE, close_location_scores, commission, fit_buys, weekly_direction,
+)
 
 PROJECT = Path(__file__).resolve().parents[1]
 ARCHIVE = PROJECT/"outputs/01a0d206-1797-72e3-a158-b2dea8197a7e/etf_core_cash_20261118"
 ROOT = PROJECT/"outputs/etf_forward_v1"
-sys.path.insert(0,str(ARCHIVE/"allocation_signals"))
-from trend_zone import conviction
-from study import CODES, scores
-from simulate import commission, fit_buys, LOT, SLIPPAGE
 
 SHANGHAI = timezone(timedelta(hours=8))
 FIRST = "2026-11-19"
@@ -105,7 +105,7 @@ def build(day,calendar,frames,quotes,prev,freeze):
     close=pd.DataFrame({c:q.close for c,q in frames.items()}).dropna()
     op=np.array([quotes[c]["open"] for c in CODES])
     price=close.loc[day].to_numpy()
-    pressure=scores(close,frames,True)["pressure"]
+    pressure=close_location_scores(frames)
     # For the weekly state, replay from the exact archived decisions until 11-13.
     historical=pd.read_csv(ARCHIVE/"allocation_signals/trend_zone/targets.csv")
     weekly=historical.query("scenario=='weekly_hold_0.02' and initial==False").signal_date.unique().tolist()
@@ -117,7 +117,7 @@ def build(day,calendar,frames,quotes,prev,freeze):
         mult=audit[audit.etf.astype(str)==c].set_index("date").multiplier
         levels[c]=(close[c]*1000).round()*mult.reindex(close.index).ffill()
     returns=levels.pct_change(20,fill_method=None)
-    states=conviction(returns.loc[sorted(set(weekly))],"hold",.02)
+    states=weekly_direction(returns.loc[sorted(set(weekly))],.02)
     results={}
     for key in freeze["cases"]:
         last=prev["accounts"][key] if prev else {}
@@ -153,22 +153,43 @@ def build(day,calendar,frames,quotes,prev,freeze):
     return results
 
 
+def verified_inputs():
+    freeze=json.loads((ROOT/"freeze.json").read_text("utf-8-sig"))
+    if digest(PROJECT/"docs/三只ETF前瞻跟踪.md") != freeze["protocol_sha256"]:
+        raise ValueError("Frozen protocol changed")
+    hashes=json.loads((ROOT/"inputs.sha256.json").read_text("utf-8-sig"))
+    for relative,expected in hashes.items():
+        original = ROOT/"frozen_source/track_etf_forward.py" if relative == "scripts/track_etf_forward.py" else PROJECT/relative
+        if digest(original)!=expected:
+            raise ValueError(f"Frozen forward input changed: {relative}")
+    runtime=json.loads((PROJECT/"configs/etf_forward_v1_runtime.json").read_text("utf8"))
+    for path in (Path(__file__), Path(etf_forward_v1.__file__)):
+        if digest(path) != runtime[path.name]:
+            raise ValueError(f"Migrated forward implementation changed: {path}")
+    cal=(PROJECT/"qlib_data/cn_data_2026-11-16/calendars/day_future.txt").read_text().split()
+    return freeze, cal
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify-opening", action="store_true", help="Replay the archived opening session offline")
+    args = parser.parse_args()
+    freeze, cal = verified_inputs()
+    folder=ROOT/"sessions"
+    if args.verify_opening:
+        record=json.loads((folder/(FIRST+".json")).read_text("utf8"))
+        replay=build(FIRST,cal,history(),record["quotes"],None,freeze)
+        if replay != record["accounts"]:
+            raise ValueError("Opening account replay differs from the original")
+        print(f"{FIRST}: all {len(replay)} accounts match the frozen record")
+        return
     now=datetime.now(SHANGHAI)
     day=now.date().isoformat()
-    folder=ROOT/"sessions"
     folder.mkdir(exist_ok=True)
     path=folder/(day+".json")
     if path.exists():
         print(f"Already recorded: {path}")
         return
-    freeze=json.loads((ROOT/"freeze.json").read_text("utf-8-sig"))
-    assert digest(PROJECT/"docs/三只ETF前瞻跟踪.md")==freeze["protocol_sha256"]
-    hashes=json.loads((ROOT/"inputs.sha256.json").read_text("utf-8-sig"))
-    for relative,expected in hashes.items():
-        if digest(PROJECT/relative)!=expected:
-            raise ValueError(f"Frozen forward input changed: {relative}")
-    cal=(PROJECT/"qlib_data/cn_data_2026-11-16/calendars/day_future.txt").read_text().split()
     previous=None
     frames=history()
     parent_hash=None
@@ -187,7 +208,8 @@ def main():
     accounts=build(day,cal,frames,quotes,previous,freeze)
     publish(path,dict(date=day,recorded_at=datetime.now(SHANGHAI).isoformat(),codes=list(CODES),quotes=quotes,
                       sources=evidence,accounts=accounts,protocol_sha256=freeze["protocol_sha256"],
-                      tracker_sha256=digest(Path(__file__)),previous_sha256=parent_hash))
+                      tracker_sha256=digest(Path(__file__)),strategy_sha256=digest(Path(etf_forward_v1.__file__)),
+                      previous_sha256=parent_hash))
     print(path)
 
 

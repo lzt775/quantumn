@@ -1,0 +1,3 @@
+scripts/track_etf_forward.py text eol=lf
+src/quantumn/strategies/etf_forward_v1.py text eol=lf
+docs/三只ETF前瞻跟踪.md text eol=lf
