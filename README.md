@@ -3,7 +3,7 @@
 本项目使用 [Microsoft Qlib](https://github.com/microsoft/qlib) 做 A 股日频数据分析、因子研究和历史模拟回测。首版研究闭环为“数据 → 动量因子 → 目标持仓 → Qlib 回测 → 报告”，不连接银河证券，也不会下单。
 
 三只 ETF 的 PyCharm 操作步骤、数据源和报告位置见 [ETF 本地研究使用手册](docs/ETF本地分析.md)。
-用 RD-Agent 在 Windows 上生成、纠错和回放三只 ETF 的价量因子，见 [RD-Agent 部署与运行手册](docs/RD-Agent因子复现.md)。
+在 Windows 上让 RD-Agent 提出三只 ETF 的价量假设、读取扣费回测并继续探索，或复现已知因子，见 [RD-Agent 部署与运行手册](docs/RD-Agent因子复现.md)。
 
 ## 项目目录
 

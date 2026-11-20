@@ -42,6 +42,8 @@ class EtfScenario:
 class Gateway:
     """Single-call completion backend for the existing ETF gateway, with provider usage capture."""
     chat_token_limit = 32000
+    call_limit = 1
+    max_tokens = 1000
     calls = []
     settings = {}
 
@@ -53,10 +55,10 @@ class Gateway:
         return len((system_prompt + user_prompt).encode("utf-8"))
 
     def build_messages_and_create_chat_completion(self, user_prompt, system_prompt, **kwargs):
-        if self.calls:
-            raise RuntimeError("单次实验只允许一次模型请求。")
+        if len(self.calls) >= self.call_limit:
+            raise RuntimeError("已达到本次实验的模型请求上限")
         settings = self.settings
-        body = {"model": settings["ETF_LLM_MODEL"], "max_tokens": 1000, "messages": [
+        body = {"model": settings["ETF_LLM_MODEL"], "max_tokens": self.max_tokens, "messages": [
             {"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]}
         if settings.get("ETF_LLM_THINKING"):
             body["thinking"] = {"type": settings["ETF_LLM_THINKING"]}

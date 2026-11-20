@@ -1,4 +1,26 @@
-# RD-Agent 三只 ETF 因子复现 · Windows 部署与运行手册
+# RD-Agent 三只 ETF 自主探索与因子复现 · Windows 使用手册
+
+## 让 Agent 自己提出和检验假设
+
+在本机 PowerShell 运行以下命令，控制台会询问研究问题，回车采用“同样近 20 日上涨约 8%，渐涨与跳涨该如何分配机动仓”。也可以用 `--question "你的问题"` 直接指定。PyCharm 可从 `qutumn` 新建 Python 配置，脚本选 `scripts/explore_etf.py`，解释器选 `rdagent-etf`，工作目录选项目根目录。
+
+```powershell
+cd E:\qutumn
+& D:\miniconda3\envs\rdagent-etf\python.exe scripts\explore_etf.py
+```
+
+1. **提案。** fork 中的 `rdagent/app/qlib_rd_loop/etf_explore.py` 使用 RD-Agent 的假设生成器和模型网关提出可计算的减仓条件。每轮先把假设、理由、公式写入 `round-N/plan.json`，再启动模拟。最多 3 个候选，`--rounds 1` 可以只跑一轮。
+2. **开发期反馈。** 回测由 `qutumn-qlib` 解释器运行，读取截至 2026-09-16 的共同交易日，核对归档日频基线的逐日账户、目标份额和模拟成交。评审根据扣费收益、最大回撤、分 ETF 盈亏、换手、费用与最差月份，选择、弃权或要求下一轮探索。新一轮能看到已完成的开发期结果。完整运行最多 6 次模型调用。
+3. **历史后段检查。** 完成提案后，先冻结开发期选择，再对全部登记公式计算截至 2026-11-17 的后段。该段结果仅供人工检查。这段历史在其他研究中用过，独立前瞻效果还需新行情验证。历史实验首日按原模拟器等权建仓；后段延续各自期初的现金和份额。
+4. **看产物。** 在打印的 `outputs/rdagent_exploration/<运行编号>/` 先开 `报告.md`，再看 `validation/comparison.png` 的全程净值、回撤与分界线。各阶段的 `metrics.json`、`*_account.csv`、`*_orders.csv`、`*_targets.csv` 给出逐基金指标与账本。缺乏触发或低于基线的候选同样记录。
+
+**本轮的可探索范围。** 走日频分配规则，每只 ETF 的 10% 目标底仓、5 个百分点调仓门槛、次日开盘及费用均沿用历史基线。把“约 8%”明确为近 20 日拆分调整收益在 6%–10% 之间；命中候选条件时，相对原目标减少一半机动仓并留现金。可以用 `--gain-low` 和 `--gain-high` 事先修改区间，以小数表示。Agent 可组合日收益、人民币成交额、滞后及向后滚动统计量。公式不支持的运算记录为失败；模型提出的文字假设与实际公式需对照阅读。
+
+**复算已登记的方案。** 使用 `--registered <原目录>\plan.json` 将原来的公式、收益区间、开发与检验分界交给模拟器，再调用模型做一次开发期评审。该模式不产生新公式；重新评审可能改变文字结论或选择。旧的 `--replay` 是下文五日已知因子对账的离线入口。
+
+**部署。** 下文的 Windows 两个仓库及模型网关配置同样适用。自主探索另需现有 `qutumn-qlib` 环境和完整历史模拟器归档。在新机器恢复整个 `outputs/01a0d206-1797-72e3-a158-b2dea8197a7e/etf_core_cash_20261118/`，包括 `simulate.py`、`frequency/`、`history/`、`breadth/`、`allocation_signals/` 和它们的依赖文件。将 qutumn 安装在回测解释器中。解释器安装在其他位置时可指定 `--simulator-python`。此探索流程通过独立子进程调用模拟器，无需启动 WSL、Docker 服务或网页。
+
+## 已知五日因子复现
 
 从 `qutumn` 启动，在 Windows 的独立 Conda 环境中调用相邻 `RD-Agent` 仓库的 `FactorMultiProcessEvolvingStrategy.implement_one_task`。它接收因子定义和允许的运算，向现有 ETF 模型网关请求一个表达式。逐日计算与核对由本项目完成。此入口只研究已登记的“近五日成交额加权收盘位置”，模拟账户继续使用原策略。
 
