@@ -34,6 +34,7 @@ class WebDashboardTest(unittest.TestCase):
         (data / "instruments" / "csi300.txt").write_text(
             "SH600000\t2024-01-01\t2024-12-31\n", encoding="utf-8"
         )
+        shutil.copy(data / "instruments/csi300.txt", data / "instruments/all.txt")
         cls._make_artifacts()
         cls.client = TestClient(create_app(cls.root / "configs" / "research.toml"))
 
@@ -168,10 +169,20 @@ class WebDashboardTest(unittest.TestCase):
     def test_rd_joint_and_independent_proposal_routing(self):
         from subprocess import CompletedProcess
 
-        for payload, mode in (({}, "joint"), ({"strategy_mode": "independent"}, "independent"),
+        self.assertEqual(self.client.post("/api/rd/jobs", json={"mode": "fin_quant", "strategy_mode": "reports"}).status_code, 422)
+        self.assertIn("csi300", self.client.get("/api/rd/markets").json())
+        self.assertEqual(self.client.post("/api/rd/jobs", json={"mode":"fin_quant","symbols":["SH588170"]}).status_code, 422)
+        with patch("quantumn.web.rd.account_sessions", return_value=["2026-09-15","2026-10-30"]):
+            self.assertEqual(self.client.get("/api/rd/calendar").json()["sessions"][-1], "2026-10-30")
+            self.assertEqual(self.client.post("/api/rd/jobs", json={"cutoff":"2026-10-30","end":"2026-09-15"}).status_code, 422)
+        for payload, mode in (({"ticker":"588170","cutoff":"2026-09-15","end":"2026-10-30"}, "joint"),
+                              ({"strategy_mode": "reports","report_as_of":"2026-11-20"}, "reports"), ({"strategy_mode": "independent"}, "independent"),
                               ({"mode": "fin_quant"}, "joint"),
+                              ({"mode": "fin_quant", "symbols":["SH600000"]}, "joint"),
+                              ({"mode": "fin_quant", "ticker":"588170"}, "joint"),
                               ({"mode": "fin_quant", "strategy_mode": "independent"}, "independent")):
-            with self.subTest(mode=mode), patch("quantumn.web.rd.interpreter", return_value=sys.executable) as lookup, \
+            with self.subTest(mode=mode), patch("quantumn.web.rd.account_sessions", return_value=["2026-09-15","2026-10-30"]), \
+                    patch("quantumn.web.rd.interpreter", return_value=sys.executable) as lookup, \
                     patch("quantumn.web.rd.subprocess.run", return_value=CompletedProcess([], 0)) as run:
                 job = self.client.post("/api/rd/jobs", json=payload).json()
                 deadline = time.monotonic() + 5
@@ -180,10 +191,18 @@ class WebDashboardTest(unittest.TestCase):
                     job = self.client.get("/api/jobs/" + job["id"]).json()
                 self.assertEqual(job["status"], "completed")
                 cmd = run.call_args.args[0]
+                if payload.get("symbols"):
+                    self.assertEqual(cmd[cmd.index("--symbols")+1], "SH600000")
                 self.assertEqual(cmd[cmd.index("--strategy-mode") + 1], mode)
-                self.assertEqual("--trading-python" in cmd, mode == "joint")
+                for k in ("ticker", "cutoff", "end", "report_as_of"):
+                    if k in payload:
+                        flag = "--etf" if k == "ticker" and payload.get("mode") == "fin_quant" else "--" + k.replace("_", "-")
+                        self.assertEqual(cmd[cmd.index(flag) + 1], payload[k])
+                partner = mode in ("joint", "reports")
+                self.assertEqual("--trading-python" in cmd, partner)
+                self.assertEqual("--reports-db" in cmd, partner)
                 self.assertNotIn("--trading-review", cmd)
-                self.assertEqual(lookup.call_count, 2 if mode == "joint" else 1)
+                self.assertEqual(lookup.call_count, 2 if partner else 1)
 
     def test_official_rd_job_and_saved_trace(self):
         from subprocess import CompletedProcess

@@ -1,4 +1,5 @@
 import os
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -35,17 +36,27 @@ class NativeInputCacheTest(unittest.TestCase):
             (source / "README.md").touch()
             os.environ["RD_QLIB_PYTHON"] = str(source / "generate.py")
 
-            def build(cmd, cwd, check):
+            attempts = []
+            def build(cmd, capture_output, cwd=None):
+                if cmd[1] == "-c":
+                    return subprocess.CompletedProcess(cmd, 0)
+                attempts.append(cwd)
                 (cwd / "daily_pv_all.h5").write_bytes(b"full")
-                if builder.call_count == 1:
-                    raise RuntimeError("interrupted")
+                if len(attempts) == 1:
+                    return subprocess.CompletedProcess(cmd, 1, stderr=b"interrupted")
                 (cwd / "daily_pv_debug.h5").write_bytes(b"debug")
+                return subprocess.CompletedProcess(cmd, 0)
 
-            with patch("scripts.rd_windows.subprocess.run", side_effect=build) as builder:
-                with self.assertRaisesRegex(RuntimeError, "interrupted"):
-                    prepare(root, cfg)
+            diagnostics = root / "qlib_prepare.log"
+            with patch("scripts.rd_windows.subprocess.run", return_value=subprocess.CompletedProcess([], 1, stderr=b"missing tables")):
+                with self.assertRaisesRegex(ValueError, "PyTables"):
+                    prepare(root, cfg, diagnostics)
+            with patch("scripts.rd_windows.subprocess.run", side_effect=build):
+                with self.assertRaisesRegex(ValueError, "qlib_prepare.log"):
+                    prepare(root, cfg, diagnostics)
+                self.assertEqual(diagnostics.read_bytes(), b"interrupted")
                 path = Path(prepare(root, cfg))
                 self.assertEqual(path, Path(prepare(root, cfg)))
-                self.assertEqual(builder.call_count, 2)
+                self.assertEqual(len(attempts), 2)
                 self.assertEqual((path / "debug/daily_pv.h5").read_bytes(), b"debug")
                 self.assertEqual((path / "full/daily_pv.h5").read_bytes(), b"full")

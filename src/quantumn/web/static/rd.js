@@ -1,12 +1,13 @@
 "use strict";
 const el = id => document.getElementById(id);
 const key = "quantumn.rd.job";
-const states = {completed:"已完成", running:"运行中", failed:"运行失败", pass:"校验通过", mismatch:"存在差异", incomplete:"未完成",
+const states = {completed:"已完成", registered:"已登记，待前瞻验证", abstained:"依据不足，本次弃权", running:"运行中", failed:"运行失败", pass:"校验通过", mismatch:"存在差异", incomplete:"未完成",
   unfinished:"尚无结论", no_valid_candidate:"候选均未通过计算", review_failed:"回测完成，独立复核失败"};
 let busy = false;
 let selection = 0;
 let listVersion = 0;
-const modes = {joint:"联合探索", independent:"RD 独立探索", registered:"登记计划复算"};
+let calendar;
+const modes = {joint:"联合探索", reports:"根据最新 Trading 报告登记因子", independent:"RD 独立探索", registered:"登记计划复算"};
 const decisions = {adopt:"采纳", adapt:"修改", independent:"另提策略"};
 
 function node(tag, text, cls) {
@@ -25,19 +26,45 @@ async function request(path, options) {
 }
 function configure() {
   const explore = el("mode").value === "explore";
-  const official = el("mode").value === "fin_quant";
+  const nativeETF = el("mode").value === "etf_native";
+  const official = el("mode").value === "fin_quant" || nativeETF;
+  el("market-field").hidden = nativeETF;
+  el("symbols-field").hidden = el("mode").value !== "fin_quant" || el("market").value !== "_symbols";
+  el("symbols").required = !el("symbols-field").hidden;
+  el("native-etf-field").hidden = !nativeETF;
+  el("reports-option").hidden = !explore;
+  if (!explore && el("strategy-mode").value === "reports") el("strategy-mode").value = "joint";
+  const prospective = el("strategy-mode").value === "reports";
+  el("backtest-options").hidden = prospective;
+  el("report-date-field").hidden = !prospective;
   el("official-fields").hidden = !official;
   el("proposal-field").hidden = !official && !explore;
-  el("rounds-field").hidden = !official && !explore;
+  el("rounds-field").hidden = prospective || (!official && !explore);
   el("explore-fields").hidden = !explore;
-  el("mode-help").textContent = explore ? (el("strategy-mode").value === "joint"
+  el("mode-help").textContent = prospective ? "读取各 ETF 最新已完成报告，登记一个带引用的价量公式，供后续行情检验。" : explore ? (el("strategy-mode").value === "joint"
     ? "每轮先由 TradingAgents-CN 提出假设，再由 RD 选择采纳、修改或另提策略。"
     : "每轮由 RD 自己提出假设、设计公式，并根据开发期回测决定是否继续。")
+    : nativeETF ? "官方 RD 研究所选 ETF 的因子或模型，用原组合的机动仓账本核算收益。联合模式自动补齐最新 Trading 报告，历史指标用于研究回顾。"
     : official ? (el("strategy-mode").value === "joint"
       ? "TradingAgents-CN 研究经理读取 Quantumn 训练期行情摘要，先提一次假设。RD 据此选择研究方向，编写代码并用 Qlib 回测、评审。"
       : "RD 自主提出因子或模型假设，使用 Quantumn 的行情运行 Qlib 实验并评审。")
     : "回放已验证的五日成交额加权收盘位置公式，逐行核对截至 2026-11-20 的行情和边界样本，全程离线。";
-  el("submit").disabled = busy;
+  el("submit").disabled = busy || (explore && !prospective && !el("end").value);
+}
+function updateEnd(preferred) {
+  const select = el("end"), dates = calendar.sessions.filter(d => d > el("cutoff").value);
+  select.replaceChildren(...dates.map(d => new Option(d === dates.at(-1) ? d + " · 最新可回测日" : d, d)));
+  if (dates.length) select.value = dates.includes(preferred) ? preferred : dates.at(-1);
+  configure();
+}
+async function loadCalendar() {
+  calendar = await request("/api/rd/calendar");
+  const dates = calendar.sessions;
+  el("cutoff").replaceChildren(...dates.slice(0,-1).map(d => new Option(d, d)));
+  el("cutoff").value = dates.slice(0,-1).includes(calendar.cutoff) ? calendar.cutoff : dates.at(-2) || "";
+  updateEnd(calendar.end);
+  el("date-coverage").textContent = dates.length ? "本地组合账本覆盖 " + dates[0] + " 至 " + dates.at(-1) + "。"
+    : "本地尚无可回测的组合账本。";
 }
 function status(text, error=false) {
   el("job-status").textContent = text;
@@ -48,21 +75,36 @@ function metric(label, value, first) {
   card.append(node("span", label, "metric-label"), node("strong", value));
   el("summary").append(card);
 }
-function resultTable(detail, rows, phase) {
+function resultTable(detail, rows, phase, ticker) {
   if (!rows.length) return;
   const wrap = node("div", undefined, "table-scroll");
   const table = node("table", undefined, "data-table");
   const head = table.createTHead().insertRow();
-  for (const label of ["方案", "净收益", "较基线（百分点）", "最大回撤幅度", "费用（元）"]) head.append(node("th", label));
+  for (const label of ["方案", "组合扣费收益", "相对基线（百分点）", ticker ? ticker + " 触发天数" : "各 ETF 触发合计", "最大回撤", "费用含滑点（元）"]) head.append(node("th", label));
   const body = table.createTBody();
   for (const row of rows) {
     const tr = body.insertRow();
-    tr.insertCell().textContent = row.id === "baseline" ? "基线" : row.id;
-    if (row.error) { const cell = tr.insertCell(); cell.colSpan = 4; cell.textContent = row.error; continue; }
-    for (const value of [row.net_pct.toFixed(2) + "%", row.gain_pp.toFixed(2), row.max_drawdown_pct.toFixed(2) + "%", row.cost_cny.toFixed(2)]) tr.insertCell().textContent = value;
+    const baseline = row.id === "baseline";
+    tr.insertCell().textContent = baseline ? "原组合" : row.id;
+    if (row.error) { const cell = tr.insertCell(); cell.colSpan = 5; cell.textContent = row.error; continue; }
+    const hits = ticker ? row.triggers?.[ticker] : row.triggers && Object.values(row.triggers).reduce((a,b) => a+b,0);
+    const delta = (row.gain_pp > 0 ? "+" : "") + row.gain_pp.toFixed(3);
+    for (const value of [row.net_pct.toFixed(3) + "%", baseline ? "—" : delta, baseline ? "—" : hits ?? "—", row.max_drawdown_pct.toFixed(2) + "%", row.cost_cny.toFixed(2)]) tr.insertCell().textContent = value;
   }
   wrap.append(table);
   detail.append(node("h3", phase + " · " + rows[0].from_day + " 至 " + rows[0].to_day), wrap);
+}
+function fold(parent, label, text) {
+  const panel = node("details");
+  panel.append(node("summary", label));
+  if (text) panel.append(node("p", text));
+  parent.append(panel);
+  return panel;
+}
+function recordLink(parent, label, url) {
+  const link = node("a", label);
+  link.href = url; link.target = "_blank"; link.rel = "noopener";
+  parent.append(link);
 }
 function render(run) {
   const detail = el("detail"), links = el("downloads"), explore = run.mode === "explore";
@@ -73,15 +115,31 @@ function render(run) {
     if (run.files.includes(name)) { const a = node("a", title); a.href = base + name; a.download = ""; links.append(a); }
   }
   metric("运行状态", states[run.status] || run.status, true);
+  const archive = run.trading_evidence || run.research_context?.trading_evidence;
+  if (archive && !explore) {
+    const coverage = archive.reports.map(r => r.ticker + "（观察至 " + r.as_of.slice(0,10) + "）");
+    detail.append(node("h3", "Trading 报告依据"), node("p", "资料截止 " + archive.cutoff + "。"
+      + (coverage.length ? "已采用 " + coverage.join("、") + "。" : "截止时无可用报告。")
+      + (archive.missing_etfs.length ? "缺报告的 ETF：" + archive.missing_etfs.join("、") + "。" : "")));
+    for (const report of archive.reports) {
+      recordLink(detail, report.ticker + " · 打开 Trading 原报告", "/api/etf/reports/" + report.ticker + "/" + report.id + "/preview");
+    }
+  }
   if (run.mode === "fin_quant") {
-    metric("研究入口", "fin_quant");
+    metric("研究范围", run.ticker || run.market || "csi300");
+    if (run.ticker) {
+      el("result-title").textContent = run.ticker + " · 官方 RD 机动仓研究";
+      detail.append(node("p", "负预测将这只 ETF 的机动仓减半；结果按整个组合扣费核算。后段指标会反馈给 RD，属于历史研究回顾。"));
+      if (run.periods) detail.append(node("p", "训练 " + run.periods.train.join(" 至 ") + "；验证 " + run.periods.valid.join(" 至 ") + "；评估 " + run.periods.test.join(" 至 ") + "。"));
+    }
     metric("策略提案方式", modes[run.strategy_mode]);
     metric("已记录实验", String(run.experiments?.length || 0));
     if (run.stage && run.status !== "completed") detail.append(node("h3", "执行阶段"), node("p", run.stage));
     if (run.question) detail.append(node("h3", "研究问题"), node("p", run.question));
     if (run.research_context) {
       const {train, observations: obs} = run.research_context;
-      let text = train.join(" 至 ") + "，" + obs.benchmark + " 有 " + obs.valid_closes + " 个有效收盘价。";
+      let text = train.join(" 至 ") + "，研究标的 " + obs.benchmark + "。";
+      if (obs.valid_closes != null) text += "共 " + obs.valid_closes + " 个有效收盘价。";
       if (Number.isFinite(obs.close_to_close_return)) {
         text += obs.first_close_date + " 至 " + obs.last_close_date + " 的基准涨跌幅为 "
           + (100 * obs.close_to_close_return).toFixed(2) + "%。";
@@ -91,29 +149,67 @@ function render(run) {
     if (run.partner_proposal) detail.append(node("h3", "TradingAgents-CN 研究经理的提案"), node("p", run.partner_proposal.idea));
     if (run.error) detail.append(node("h3", "中断原因"), node("p", run.error));
     for (const [i, e] of (run.experiments || []).entries()) {
+      if (e.account) detail.append(node("h3", "实验 " + (i+1) + " · 机动仓账本"),
+        node("p", "组合扣费收益 " + e.account.portfolio_net_pct.toFixed(3) + "%，原组合 " +
+          e.account.baseline_net_pct.toFixed(3) + "%，差额 " + e.account.gain_pp.toFixed(3) +
+          " 个百分点；触发 " + e.account.triggers + " 次。"));
       detail.append(node("h3", "RD 实际检验的假设 · 实验 " + (i+1)), node("p", e.hypothesis), node("pre", e.metrics || "本轮未生成指标"),
-        node("strong", e.decision ? "官方反馈 · 采纳" : "官方反馈 · 未采纳"), node("p", e.reason));
+        node("strong", e.decision ? "官方研究反馈 · 采纳候选" : "官方研究反馈 · 未采纳"), node("p", e.reason));
+      if (e.account) detail.append(node("strong", e.account.gain_pp > 0
+        ? "历史组合扣费收益高于原账本，待前瞻检验" : "历史组合扣费收益未超过原账本"));
     }
     return;
   }
   if (explore) {
+    el("result-title").textContent = (run.ticker || "三只 ETF") + (run.strategy_mode === "reports" ? " · 报告驱动的前瞻提案" : " · 历史组合回测");
     metric("策略提案方式", modes[run.strategy_mode]);
     metric("已登记候选", String(run.candidates.length));
-    metric("开发期选择", run.decision.assessment ? (run.decision.selected || "弃权") : "待评审");
+    if (run.strategy_mode === "reports") metric("公式登记日期", run.registered_at?.slice(0,10) || "尚无登记");
+    else metric("开发期选择", run.decision.assessment ? (run.decision.selected || "弃权") : "待评审");
+    if (run.strategy_mode === "reports" && run.registered_at) {
+      detail.append(node("h3", "已登记，等待新行情"), node("p", "公式于 " + run.registered_at.slice(0,19).replace("T"," ") + " 登记。扣费收益需从登记后的交易开始检验。"));
+    } else if (run.decision.assessment) {
+      detail.append(node("h3", run.decision.selected ? "开发期选中 " + run.decision.selected : "RD 在开发期弃权"));
+    }
+    if (run.development.length) {
+      detail.append(node("p", (run.ticker ? "候选只调整 " + run.ticker + " 的机动仓。" : "") + "表中收益按三只 ETF 和现金的整个组合计算。触发天数按信号统计，实际成交还受调仓门槛影响。"));
+      resultTable(detail, run.development, "开发期", run.ticker);
+      resultTable(detail, run.validation, "后段检验", run.ticker);
+      if (run.validation.some(row => row.id !== "baseline" && row.triggers && Object.values(row.triggers).every(n => n === 0)))
+        detail.append(node("p", "后段触发为 0 的候选沿用开发期末的现金和持仓，收益差可能来自原有持仓。"));
+    }
     detail.append(node("h3", "研究问题"), node("p", run.question));
+    if (archive) {
+      detail.append(node("h3", "Trading 使用的报告"), node("p", "取用截止 " + archive.cutoff.slice(0,19).replace("T"," ") + "（北京时间）。"));
+      for (const r of archive.reports) {
+        const p = node("p", r.ticker + " · 行情观察至 " + r.as_of.slice(0,10) + " · 报告完成于 " + r.completed_at.slice(0,19).replace("T"," ") + "　");
+        recordLink(p, "打开 Trading 原报告", "/api/etf/reports/" + r.ticker + "/" + r.id + "/preview");
+        detail.append(p);
+      }
+      if (archive.missing_etfs.length) detail.append(node("p", "截止时缺归档报告的 ETF：" + archive.missing_etfs.join("、") + "。"));
+    }
+    if (run.abstention_reason) detail.append(node("h3", "本次弃权原因"), node("p", run.abstention_reason));
     for (const c of run.candidates) {
-      detail.append(node("h3", c.id + " · " + c.hypothesis));
-      if (c.trading_idea) detail.append(node("strong", "TradingAgents-CN 的假设"), node("p", c.trading_idea),
-        node("strong", "RD 的决定 · " + decisions[c.idea_decision]), node("p", c.idea_reason));
-      if (c.rationale) detail.append(node("p", c.rationale));
-      detail.append(node("pre", c.expression));
+      const round = "/api/rd/runs/explore/" + run.id + "/rounds/" + c.id.slice(1) + "/";
+      detail.append(node("h3", c.id + " · RD 登记的公式"), node("pre", c.expression), node("p", c.hypothesis));
+      if (c.trading_idea) {
+        const trading = fold(detail, "Trading 研究经理的提案", c.trading_idea);
+        if (run.ideas[c.id]) recordLink(trading, "查看 Trading 输入与原始回答", round + "trading");
+      }
+      const rd = fold(detail, "RD 的推理" + (c.idea_decision ? " · " + decisions[c.idea_decision] : ""), [c.idea_reason,c.rationale].filter(Boolean).join("\n\n"));
+      recordLink(rd, "查看 RD 登记记录", round + "plan");
+      if (c.evidence_ids?.length) {
+        const evidence = fold(detail, "证据引用与公式的关系", c.evidence_reason);
+        for (const id of c.evidence_ids) {
+          const item = archive?.items.find(row => row.id === id);
+          if (item) evidence.append(node("p", item.ticker + " · " + item.kind + " · " + id), node("blockquote", item.text || item.title));
+        }
+      }
     }
     for (const [id, idea] of Object.entries(run.ideas || {}))
       if (!run.candidates.some(c => c.id === id)) detail.append(node("h3", id + " · TradingAgents-CN 已提出假设，候选尚未登记"), node("p", idea));
-    resultTable(detail, run.development, "开发期");
-    resultTable(detail, run.validation, "后段检验");
-    if (run.decision.assessment) detail.append(node("h3", "RD-Agent 评审"), node("p", run.decision.assessment));
-    if (run.independent) detail.append(node("h3", "TradingAgents-CN 风险复核"), node("p", run.independent.assessment));
+    if (run.decision.assessment) fold(detail, "RD 的开发期评审", run.decision.assessment);
+    if (run.independent) fold(detail, "Trading 的回测后风险复核", run.independent.assessment);
     if (run.files.includes("chart")) {
       const chart = node("img"); chart.src = base + "chart"; chart.alt = "候选与基线的模拟净值及回撤曲线"; chart.loading = "lazy";
       detail.append(node("h3", "净值与回撤"), chart);
@@ -145,7 +241,7 @@ async function historyList(prefer) {
     const utc = r.id.slice(0,8).replace(/(\d{4})(\d\d)(\d\d)/, "$1-$2-$3") + "T" + r.id.slice(9,15).replace(/(..)(..)(..)/,"$1:$2:$3") + "Z";
     const stamp = new Date(utc).toLocaleString("zh-CN", {timeZone:"Asia/Shanghai", hour12:false});
     const title = r.mode === "fin_quant" ? "官方量化研究 · " + modes[r.strategy_mode] : r.mode === "explore" ? modes[r.strategy_mode] : r.parity_mode === "replay" ? "回放" : "因子生成";
-    select.add(new Option(stamp + " · " + title + " · " + (states[r.status] || r.status), r.mode + "/" + r.id));
+    select.add(new Option(stamp + " · " + (r.ticker ? r.ticker + " · " : "") + title + " · " + (states[r.status] || r.status), r.mode + "/" + r.id));
   }
   if (Array.from(select.options).some(o => o.value === chosen)) select.value = chosen;
   if (rows.length) await openSelected();
@@ -189,18 +285,33 @@ el("rd-form").onsubmit = async event => {
   busy = true; configure(); status("正在提交…");
   try {
     const job = await request("/api/rd/jobs", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({
-      mode:el("mode").value, strategy_mode:el("strategy-mode").value,
-      question:el(el("mode").value === "fin_quant" ? "official-question" : "question").value.trim(),
-      rounds:Number(el("rounds").value), trading_review:el("trading").checked})});
+      mode:el("mode").value === "etf_native" ? "fin_quant" : el("mode").value, strategy_mode:el("strategy-mode").value,
+      ...(el("mode").value === "etf_native" ? {ticker:el("native-ticker").value} : {}),
+      ...(el("mode").value === "fin_quant" ? (el("market").value === "_symbols" ?
+        {symbols:el("symbols").value.toUpperCase().split(/[\s,，]+/).filter(Boolean)} : {market:el("market").value}) : {}),
+      ...(el("mode").value === "explore" ? {ticker:el("ticker").value || null,
+        ...(el("strategy-mode").value === "reports" ? {report_as_of:el("report-date").value || null}
+          : {cutoff:el("cutoff").value, end:el("end").value})} : {}),
+      question:el(["fin_quant","etf_native"].includes(el("mode").value) ? "official-question" : "question").value.trim(),
+      rounds:el("strategy-mode").value === "reports" ? 1 : Number(el("rounds").value),
+      trading_review:el("mode").value === "explore" && el("strategy-mode").value !== "reports" && el("trading").checked})});
     sessionStorage.setItem(key, JSON.stringify(job));
     await watch(job);
   } catch (err) { busy = false; configure(); status(err.message, true); }
 };
 el("mode").onchange = configure;
+el("market").onchange = configure;
 el("strategy-mode").onchange = configure;
+el("cutoff").onchange = () => updateEnd(el("end").value);
 el("history").onchange = openSelected;
 el("refresh").onclick = () => historyList().catch(err => status(err.message,true));
 configure();
-historyList().catch(err => status(err.message,true));
+request("/api/rd/markets").then(names => {
+  el("market").replaceChildren(...names.map(n => new Option(n === "all" ? "all · 全部本地标的" : n,n)));
+  el("market").add(new Option("自选标的", "_symbols"));
+  el("market").value = names.includes("csi300") ? "csi300" : names[0] || "";
+}).catch(err => status(err.message,true));
+loadCalendar().catch(err => { el("date-coverage").textContent = "读取本地回测日期失败：" + err.message; });
+historyList(new URLSearchParams(location.search).get("run")).catch(err => status(err.message,true));
 const active = sessionStorage.getItem(key);
 if (active) watch(JSON.parse(active));

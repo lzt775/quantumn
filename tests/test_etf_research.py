@@ -22,11 +22,33 @@ class ModelEndpoint(BaseHTTPRequestHandler):
         self.server.options.append((request["max_tokens"], request.get("thinking")))
         view = {"direction": "weaker", "hypothesis": "lag", "evidence": "dated close", "invalidation": "change"}
         answer = {"choices": [{"message": {"content": "fixture report\n**ETF_VIEW** " + json.dumps(view)}, "finish_reason": "stop"}]}
-        if getattr(self.server, "exercise_tools", False) and request.get("tools"):
-            name = request["tools"][0]["function"]["name"]
-            args = {"query": {"lookup_news": "released", "lookup_filing": "688001", "lookup_market": ""}[name]}
+        tools = [t["function"]["name"] for t in request.get("tools", [])]
+        completed = [json.loads(m["content"]) for m in request["messages"] if m["role"] == "tool"]
+        requests = []
+        if getattr(self.server, "exercise_tools", False) and tools:
+            date_args = {"ticker": "588170", "curr_date": "2025-11-03"}
+            if not completed:
+                for name, query in (("lookup_news", "released"), ("lookup_market", ""), ("lookup_filing", "688001")):
+                    if name in tools:
+                        requests.append((name, {"query": query}))
+                if "get_income_analysis" in tools:
+                    requests.append(("get_income_analysis", {"ticker": "688001"}))
+                    requests.append(("get_cashflow_analysis", {"ticker": "588170"}))
+                if "get_etf_fundamentals" in tools:
+                    requests.append(("get_etf_fundamentals", date_args))
+                if "get_technical_indicators" in tools:
+                    requests.append(("get_technical_indicators", {"ticker": "588170", "indicators": "close_5_sma"}))
+                if "lookup_news" in tools:
+                    requests.append(("get_stock_news_headlines_unified", date_args))
+            elif "lookup_news" in tools and len(completed) == 2:
+                import re
+                match = re.search(r"news_id: ([\w-]+)", completed[-1]["result"])
+                if match:
+                    requests.append(("get_stock_news_details_unified", dict(date_args, news_ids=match[1])))
+        if requests:
             answer["choices"] = [{"finish_reason": "tool_calls", "message": {"content": None, "tool_calls": [
-                {"type": "function", "id": "call1", "function": {"name": name, "arguments": json.dumps(args)}}]}}]
+                {"type": "function", "id": f"call{len(completed)}_{i}",
+                 "function": {"name": name, "arguments": json.dumps(args)}} for i, (name, args) in enumerate(requests)]}}]
         elif self.server.exercise_leak and (request["messages"][-1]["role"] == "tool" or
                 (self.server.repeat_leak and "工具阶段已经结束" in request["messages"][0]["content"])):
             answer["choices"][0]["message"] = {"content": "<｜｜DSML｜｜ calls>\n</｜｜DSML｜｜ calls>"}
@@ -251,6 +273,47 @@ class LocalETFResearch(unittest.TestCase):
         self.assertEqual(bundle["market_coverage"]["sh588060"]["provider_rows"], {"tencent": 1, "eastmoney": 2})
         self.assertEqual(bundle["market_coverage"]["sh000300"]["provider_rows"], {"tencent": 2})
 
+    def test_market_context_sources_and_offline_sector_cache(self):
+        sys.path.insert(0, str(ROOT / "src"))
+        self.addCleanup(sys.path.pop, 0)
+        from quantumn.data.etf_market_context import breadth_context, index_context, sector_context
+        from quantumn.data.etf_market_context import public_sector_rows
+        import pandas as pd
+
+        day = "2026-11-19"
+        b = dict(start="2026-11-01", as_of=day + "T17:00:00+08:00", online_enabled=False,
+                 online={"tencent/sh000300": [{"date": day, "close": 4000}, {"date": "2026-11-20", "close": 4100}]},
+                 market_context={"indexes": {"sh000300": {"source": "Qlib", "rows": [{"date": "2026-11-16", "close": 4}]},
+                                             "sh000905": {"source": "Qlib", "rows": [{"date": "2026-11-16", "close": 6}]}},
+                                 "breadth": {"date": "2026-11-16", "above": 128, "valid": 300, "percent": 42.6667}})
+        with patch("quantumn.data.etf_market_context.market_history", side_effect=AssertionError("offline")):
+            raw, relative = index_context(b, 20)["indexes"]
+        self.assertEqual((raw["latest_date"], raw["close"], raw["observations"]), (day, 4000, 1))
+        self.assertNotIn("close", relative)
+        self.assertEqual(relative["status"], "仅有较早数据")
+        self.assertEqual(breadth_context(b)["latest_date"], "2026-11-16")
+        self.assertIn("不代表全A", breadth_context(b)["limitation"])
+        b["as_of"] = "2026-11-13T17:00:00+08:00"
+        self.assertIn("gap", breadth_context(b))
+        b["as_of"] = day + "T17:00:00+08:00"
+
+        cache = self.outputs / "market_sources.sqlite3"
+        with patch("quantumn.data.etf_market_context.public_sector_rows", return_value=[
+            dict(date=day, open=8, high=10, low=7, close=9)]) as provider:
+            live = sector_context(dict(b, online_enabled=True), "半导体", 20, cache)
+            cached = sector_context(b, "半导体", 20, cache)
+            absent = sector_context(b, "通信设备", 20, cache)
+            earlier = sector_context(dict(b, as_of="2026-11-18T17:00:00+08:00"), "半导体", 20, cache)
+        provider.assert_called_once()
+        self.assertEqual(live["daily"], cached["daily"])
+        self.assertIn("缓存", cached["source"])
+        self.assertIn("gap", absent)
+        self.assertIn("gap", earlier)
+        with patch.dict(sys.modules, akshare=unittest.mock.Mock(stock_board_industry_index_ths=lambda **kw:
+                pd.DataFrame([[day, 8, 10, 7, 9], ["2026-11-20", 8, 10, 7, 9]],
+                             columns=["日期", "开盘价", "最高价", "最低价", "收盘价"]))):
+            self.assertEqual([r["date"] for r in public_sector_rows("半导体", b["start"], day)], [day])
+
     def test_console_menu_exports_evidence_and_reopens_history(self):
         cmd = [sys.executable, str(ROOT / "scripts/research_etf.py"), "--outputs", str(self.outputs)]
         # Invalid mode, date and source combinations should prompt again.
@@ -336,7 +399,22 @@ class LocalETFResearch(unittest.TestCase):
         audit = bundle["research_audit"]
         self.assertEqual([x["role"] for x in audit["debate"]], ["bull", "bear"] * 2)
         self.assertEqual([x["role"] for x in audit["risk_debate"]], ["risky", "safe_analyst_v2", "neutral"] * 2)
-        self.assertEqual(len(audit["tools"]), 3)
+        self.assertEqual(audit["graph"], "TradingAgents-CN")
+        tools = {r["name"]: r for r in audit["tools"].values()}
+        self.assertEqual({n for n in tools if n.startswith("lookup_")}, {"lookup_market", "lookup_news", "lookup_filing"})
+        self.assertIn("ETF 基本面分析数据", tools["get_etf_fundamentals"]["result"])
+        self.assertIn("close_5_sma", tools["get_technical_indicators"]["result"]["requested"])
+        self.assertIn("利润表分析", tools["get_income_analysis"]["result"])
+        self.assertIn("持仓", tools["get_cashflow_analysis"]["result"]["gap"])
+        self.assertIn({"role": "etf_analyst_v2", "trigger": "preflight"}, tools["get_etf_fundamentals"]["uses"])
+        self.assertIn({"role": "etf_analyst_v2", "trigger": "model"}, tools["get_etf_fundamentals"]["uses"])
+        self.assertIn("indexes", tools["get_index_data"]["result"])
+        self.assertIn("basis", tools["get_market_breadth"]["result"])
+        self.assertIn("gap", tools["get_sector_daily_tool"]["result"])
+        detail = tools["get_stock_news_details_unified"]
+        self.assertEqual(detail["origin"], "TradingAgents-CN")
+        self.assertIn("released", detail["result"])
+        self.assertNotIn("future", detail["result"])
         self.assertTrue(any("补查工具记录" in m[1]["content"] and "E-" in m[1]["content"] for m in server.calls))
         self.assertTrue(any(any(x["role"] == "tool" for x in m) for m in server.calls))
         self.assertTrue(any("已完成的补查结果" in m[-1]["content"] and "E-" in m[-1]["content"]

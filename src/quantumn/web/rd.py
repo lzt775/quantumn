@@ -1,10 +1,11 @@
 """Dashboard adapter for the local RD-Agent experiment and parity entry points."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 import re
 import subprocess
 import sys
+import tomllib
 from typing import Literal
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from quantumn.web.etf import ROOT, interpreter
+from quantumn.strategies.etf_research_window import DEFAULT_CUTOFF, DEFAULT_END, account_sessions, validate_window
 
 Kind = Literal["explore", "replay", "fin_quant"]
 FOLDERS = {"explore": "rdagent_exploration", "replay": "rdagent_etf", "fin_quant": "rdagent_fin_quant"}
@@ -24,8 +26,14 @@ class ResearchRequest(BaseModel):
     mode: Kind = "explore"
     question: str = Field(default="", max_length=1200)
     rounds: int = Field(default=1, ge=1, le=3)
-    strategy_mode: Literal["joint", "independent"] = "joint"
+    strategy_mode: Literal["joint", "independent", "reports"] = "joint"
     trading_review: bool = False
+    ticker: Literal["588170", "588060", "515050"] | None = None
+    cutoff: date | None = None
+    end: date | None = None
+    report_as_of: date | None = None
+    market: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    symbols: list[str] = Field(default_factory=list)
 
 
 def read(path, default=None):
@@ -38,11 +46,12 @@ def read(path, default=None):
 def describe(folder, mode, *, detail=False):
     meta = read(folder / "run.json", {})
     protocol = read(folder / "protocol.json", {})
-    item = dict(id=folder.name, mode=mode, status=meta.get("status", "unfinished"),
+    item = dict(id=folder.name, mode=mode, status=meta.get("status", "unfinished"), ticker=protocol.get("ticker"),
                 question=protocol.get("question", ""), parity_mode=meta.get("mode"),
                 strategy_mode=protocol.get("strategy_mode", "registered" if protocol.get("source_plan") else "independent"))
     if mode == "fin_quant":
-        item.update(strategy_mode=meta.get("strategy_mode", "independent"), question=meta.get("question", ""))
+        item.update(strategy_mode=meta.get("strategy_mode", "independent"), question=meta.get("question", ""),
+                    ticker=meta.get("ticker"), market=meta.get("market", "csi300"))
     if not detail:
         return item
     if mode == "fin_quant":
@@ -62,6 +71,9 @@ def describe(folder, mode, *, detail=False):
         if suggestion.get("idea"):
             ideas["F" + path.parent.name.split("-")[-1]] = suggestion["idea"]
     item.update(candidates=plan.get("candidates", candidates), development=developments,
+                cutoff=protocol.get("cutoff"), end=protocol.get("end"),
+                trading_evidence=protocol.get("trading_evidence"), registered_at=plan.get("registered_at"),
+                abstention_reason=plan.get("abstention_reason"),
                 validation=read(folder / "validation/metrics.json", []), decision=last_review, ideas=ideas,
                 independent=read(folder / "trading_review.json"), trading_review=protocol.get("trading_review", False),
                 rows=meta.get("rows_by_ticker", {}), mismatches=meta.get("mismatches"),
@@ -88,6 +100,26 @@ def rd_router(outputs, jobs, base_config):
                 for path in (outputs / name).glob("*") if path.is_dir() and RUN_ID.fullmatch(path.name)]
         return sorted(rows, key=lambda r: (r["id"][:15], r["id"]), reverse=True)
 
+    @router.get("/calendar")
+    def calendar():
+        return dict(sessions=account_sessions(ROOT / "outputs"), cutoff=DEFAULT_CUTOFF, end=DEFAULT_END)
+
+    @router.get("/markets")
+    def markets():
+        settings = tomllib.loads(base_config.read_text(encoding="utf-8"))
+        path = base_config.parent.parent / settings["paths"]["data_dir"] / "instruments"
+        return sorted(p.stem for p in path.glob("*.txt") if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", p.stem))
+
+    @router.get("/runs/explore/{rid}/rounds/{number}/{artifact}")
+    def round_artifact(rid: str, number: int, artifact: Literal["trading", "plan", "review"]):
+        if not 1 <= number <= 3:
+            raise HTTPException(404, "无此轮次")
+        name = {"trading": "trading_idea.json", "plan": "plan.json", "review": "review.json"}[artifact]
+        path = directory("explore", rid) / f"round-{number}" / name
+        if not path.is_file():
+            raise HTTPException(404, "本轮尚无该记录")
+        return FileResponse(path, media_type="application/json")
+
     @router.get("/runs/{mode}/{rid}")
     def result(mode: Kind, rid: str):
         return describe(directory(mode, rid), mode, detail=True)
@@ -101,6 +133,32 @@ def rd_router(outputs, jobs, base_config):
 
     @router.post("/jobs", status_code=202)
     def submit(req: ResearchRequest):
+        if req.symbols:
+            if req.mode != "fin_quant" or req.market or req.ticker or any(not re.fullmatch(r"[A-Z]{2}\d{6}", s) for s in req.symbols):
+                raise HTTPException(422, "通用官方研究可填写交易所前缀和六位代码，例如 SH600000")
+            provider = base_config.parent.parent / tomllib.loads(base_config.read_text(encoding="utf-8"))["paths"]["data_dir"]
+            listing = provider / "instruments/all.txt"
+            available = {line.split()[0].upper() for line in listing.read_text().splitlines() if line.strip()} if listing.is_file() else set()
+            missing = set(req.symbols) - available
+            if missing:
+                raise HTTPException(422, "本地 Qlib 行情缺少 " + "、".join(sorted(missing)))
+        if req.market and (req.mode != "fin_quant" or req.ticker or req.market not in markets()):
+            raise HTTPException(422, "请选择本地 Qlib 数据中的研究池")
+        if req.mode == "replay" and req.ticker:
+            raise HTTPException(422, "公式回放使用冻结的三只 ETF")
+        if req.mode != "explore" and (req.cutoff or req.end or req.report_as_of):
+            raise HTTPException(422, "ETF 日期和标的选项只用于 ETF 策略探索")
+        if req.report_as_of and (req.strategy_mode != "reports" or req.report_as_of > datetime.now(timezone(timedelta(hours=8))).date()):
+            raise HTTPException(422, "报告截止日须为今天或更早，且只用于报告提案")
+        if req.cutoff or req.end:
+            if req.strategy_mode == "reports":
+                raise HTTPException(422, "报告提案不使用历史回测区间")
+            try:
+                validate_window(account_sessions(ROOT / "outputs"), str(req.cutoff or DEFAULT_CUTOFF), str(req.end or DEFAULT_END))
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+        if req.strategy_mode == "reports" and (req.mode != "explore" or req.trading_review or req.rounds != 1):
+            raise HTTPException(422, "根据最新报告登记限三只 ETF、一个候选，收益需在登记后检验")
         rid = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ_") + uuid4().hex[:8]
         folder = outputs / FOLDERS[req.mode] / rid
         try:
@@ -108,14 +166,24 @@ def rd_router(outputs, jobs, base_config):
             if req.mode == "fin_quant":
                 cmd = [python, str(ROOT/"scripts/run_rd_quant.py"), "--rounds", str(req.rounds),
                        "--config", str(base_config), "--question=" + req.question.strip(), "--strategy-mode", req.strategy_mode]
+                if req.ticker:
+                    cmd.extend(["--etf", req.ticker])
+                if req.market:
+                    cmd.extend(["--market", req.market])
+                if req.symbols:
+                    cmd.extend(["--symbols", *dict.fromkeys(req.symbols)])
                 if req.strategy_mode == "joint":
                     cmd.extend(["--trading-python", interpreter("tradingagents-cn", "ETF_RESEARCH_PYTHON")])
             elif req.mode == "explore":
                 cmd = [python, str(ROOT/"scripts/explore_etf.py"), "--rounds", str(req.rounds),
                        "--simulator-python", sys.executable, "--strategy-mode", req.strategy_mode]
+                for flag, value in (("--ticker", req.ticker), ("--cutoff", req.cutoff), ("--end", req.end),
+                                    ("--report-as-of", req.report_as_of)):
+                    if value:
+                        cmd.extend([flag, str(value)])
                 if question := req.question.strip():
                     cmd.append("--question=" + question)
-                if req.strategy_mode == "joint" or req.trading_review:
+                if req.strategy_mode in ("joint", "reports") or req.trading_review:
                     cmd.extend(["--trading-python", interpreter("tradingagents-cn", "ETF_RESEARCH_PYTHON")])
                 if req.trading_review:
                     cmd.append("--trading-review")
@@ -124,6 +192,8 @@ def rd_router(outputs, jobs, base_config):
                        str(ROOT/"configs/etf_close_location_5.txt"), "--as-of", "2026-11-20"]
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
+        if req.mode != "replay" and req.strategy_mode in ("joint", "reports"):
+            cmd.extend(["--reports-db", str(outputs / "etf_research/reports.sqlite3")])
         cmd.extend(["--output-dir", str(folder)])
 
         def run():

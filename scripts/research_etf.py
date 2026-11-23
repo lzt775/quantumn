@@ -14,6 +14,7 @@ from dotenv import dotenv_values
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from quantumn.data.etf_market_context import archived_market_context
 from quantumn.data.etf_research import INDEX, SHANGHAI, evidence
 from quantumn.data.etf_research_feeds import supplement
 from quantumn.data.etf_research_facts import facts
@@ -228,8 +229,16 @@ def main():
             p.error(f"请在 {env_path} 或 PowerShell 中设置 ETF_LLM_MODEL 和 ETF_LLM_BASE_URL")
     def run_agents(request):
         env = os.environ.copy()
+        env["ETF_SECTOR_CACHE"] = str((args.outputs / "etf_research/market_sources.sqlite3").resolve())
+        env.setdefault("TRADINGAGENTS_LOG_DIR", str((args.outputs / "etf_research/logs").resolve()))
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT / "src"), env.get("PYTHONPATH")]))
-        result = subprocess.run([sys.executable, str(runner)], input=json.dumps(request), env=env,
+        python = os.getenv("ETF_RESEARCH_PYTHON", sys.executable)
+        if python == sys.executable:
+            from importlib.util import find_spec
+            sibling = Path(sys.prefix).parent / "tradingagents-cn" / ("python.exe" if os.name == "nt" else "bin/python")
+            if find_spec("langgraph") is None and sibling.is_file():
+                python = str(sibling)
+        result = subprocess.run([python, str(runner)], input=json.dumps(request), env=env,
                                 stdout=subprocess.PIPE, encoding="utf-8", check=True)
         return json.loads(result.stdout)
 
@@ -253,6 +262,7 @@ def main():
             print(gap)
         return
     bundle = evidence(args.outputs, args.ticker, start.isoformat(), cutoff)
+    bundle["market_context"] = archived_market_context(args.outputs, ROOT / "configs/research.toml", start.isoformat(), args.date.isoformat())
     archive_read_at = datetime.now(SHANGHAI).isoformat()
     supplement(bundle, args.feed, args.overseas)
     news_read_at = datetime.now(SHANGHAI).isoformat()

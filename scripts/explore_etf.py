@@ -11,6 +11,8 @@ from uuid import uuid4
 
 from dotenv import dotenv_values
 from rdagent_etf_parity import Gateway, ROOT
+from rd_trading_evidence import DEFAULT_DB, SHANGHAI, TICKERS, end_of_day, refresh_snapshot, snapshot
+from quantumn.strategies.etf_research_window import DEFAULT_CUTOFF, DEFAULT_END, account_sessions, validate_window
 
 QUESTION = "同样近20个交易日上涨约8%，逐日上涨和集中在一两天跳涨，哪种路径更适合保留机动仓？"
 GRAMMAR = """Each candidate must have ONE executable boolean expression for reducing the tactical sleeve.
@@ -41,6 +43,17 @@ def write_json(path, obj):
 
 
 def run(args):
+    prospective = args.strategy_mode == "reports"
+    if prospective and (args.registered or args.trading_review):
+        raise ValueError("最新报告提案只登记新候选，不能同时选择历史复算或回测后复核")
+    if (prospective or args.registered) and (args.cutoff or args.end):
+        raise ValueError("只有新历史实验可以另选开发与检验截止日")
+    if args.report_as_of and not prospective:
+        raise ValueError("报告截止日只用于从归档报告登记因子")
+    now = datetime.now(SHANGHAI)
+    if args.report_as_of and args.report_as_of > now.date().isoformat():
+        raise ValueError("报告截止日不能晚于今天")
+    database = args.reports_db.resolve()
     upstream = args.upstream.resolve()
     python = args.simulator_python.resolve()
     if not python.is_file():
@@ -56,6 +69,8 @@ def run(args):
     if args.registered:
         args.registered = args.registered.resolve()
         registered = json.loads(args.registered.read_text(encoding="utf-8"))
+        if registered.get("strategy_mode") == "reports":
+            raise ValueError("按最新报告登记的前瞻候选仅可在登记之后检验")
         candidates = registered["candidates"]
         if not 1 <= len(candidates) <= 3 or [c["id"] for c in candidates] != [f"F{i+1}" for i in range(len(candidates))]:
             raise ValueError("计划应包含一到三个有序候选")
@@ -70,12 +85,12 @@ def run(args):
     os.chdir(dest)
     sys.path.insert(0, str(upstream))
     os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
-    from rdagent.app.qlib_rd_loop.etf_explore import propose, review
+    from rdagent.app.qlib_rd_loop.etf_explore import ProposalAbstained, propose, review
     from rdagent.app.qlib_rd_loop.etf_tools import backtest, independent_review, suggest_strategy
     from rdagent.oai.llm_conf import LLM_SETTINGS
     LLM_SETTINGS.backend = "__main__.ExplorationGateway"
 
-    protocol = dict(question=question, cutoff="2026-09-16", end="2026-11-17", gain_low=args.gain_low,
+    protocol = dict(question=question, cutoff=args.cutoff or DEFAULT_CUTOFF, end=args.end or DEFAULT_END, gain_low=args.gain_low,
                     gain_high=args.gain_high, round_limit=args.rounds, grammar=GRAMMAR, trading_review=args.trading_review,
                     strategy_mode="registered" if registered else args.strategy_mode,
                     rd_agent_commit=subprocess.check_output(["git", "-C", str(upstream), "rev-parse", "HEAD"],
@@ -84,19 +99,53 @@ def run(args):
         for field in ("cutoff", "end", "gain_low", "gain_high"):
             protocol[field] = registered[field]
         protocol["source_plan"] = str(args.registered)
+    ticker = registered.get("ticker") if registered else args.ticker
+    if registered and args.ticker and args.ticker != ticker:
+        raise ValueError("复算须沿用原计划的标的范围")
+    if ticker:
+        if ticker not in TICKERS:
+            raise ValueError("未知 ETF")
+        protocol["ticker"] = ticker
+        protocol["grammar"] = GRAMMAR.replace("Use the same formula across all three ETFs.",
+                                             f"Only adjust {ticker}. Other ETFs retain baseline targets.")
+    if prospective:
+        protocol.pop("cutoff")
+        protocol.pop("end")
+        protocol["round_limit"] = 1
+    else:
+        validate_window(account_sessions(ROOT / "outputs"), protocol["cutoff"], protocol["end"])
+    if registered and "trading_evidence" in registered:
+        protocol["trading_evidence"] = registered["trading_evidence"]
+    if not registered and args.strategy_mode in ("joint", "reports"):
+        cutoff = min(now, end_of_day(args.report_as_of)) if prospective and args.report_as_of else (
+            now if prospective else end_of_day(protocol["cutoff"]))
+        tickers = (ticker,) if ticker else TICKERS
+        if prospective and not args.report_as_of:
+            try:
+                protocol["trading_evidence"] = refresh_snapshot(database, tickers, trading_python, trading_fork)
+            except (ValueError, OSError) as exc:
+                write_json(dest / "run.json", {"status": "failed", "last_stage": str(exc)})
+                raise
+        else:
+            protocol["trading_evidence"] = snapshot(database, cutoff, tickers=tickers)
+    archive = protocol.get("trading_evidence")
     write_json(dest / "protocol.json", protocol)
-    context = GRAMMAR + f" Only apply when trailing 20-session return is within [{protocol['gain_low']}, {protocol['gain_high']}]."
+    context = protocol["grammar"] + f" Only apply when trailing 20-session return is within [{protocol['gain_low']}, {protocol['gain_high']}]."
     candidates, development, feedback = [], [], None
     start = perf_counter()
     status = "incomplete"
     stage = "提案"
     try:
+        if prospective and not archive["items"]:
+            stage = "缺少可引用的 Trading 日报或深度报告"
+            raise ValueError(stage)
+        evidence = {}
         if protocol["strategy_mode"] == "joint":
             stage = "开发期行情摘要"
             evidence = json.loads(subprocess.check_output(
                 [str(python), str(ROOT / "scripts/etf_explore_backtest.py"), str(dest / "protocol.json"), "evidence"],
                 cwd=ROOT, text=True, encoding="utf-8"))
-        rounds = len(registered["candidates"]) if registered else args.rounds
+        rounds = len(registered["candidates"]) if registered else protocol["round_limit"]
         for i in range(1, rounds + 1):
             directory = dest / f"round-{i}"
             directory.mkdir()
@@ -108,9 +157,9 @@ def run(args):
                 spec = registered["candidates"][i-1].copy()
             else:
                 idea = None
-                if args.strategy_mode == "joint":
+                if args.strategy_mode in ("joint", "reports"):
                     stage = "TradingAgents-CN 策略提案"
-                    inputs = dict(question=question, rules=context, market=evidence,
+                    inputs = dict(question=question, rules=context, market=evidence, trading_evidence=archive,
                                   previous_candidates=candidates, development=development, previous_review=feedback)
                     suggestion = suggest_strategy(trading_python, trading_fork, values, inputs)
                     idea = suggestion["idea"]
@@ -118,7 +167,12 @@ def run(args):
                 stage = "RD-Agent 候选提案"
                 for attempt in range(2):
                     try:
-                        spec, = propose(instruction, context, 1, idea=idea)
+                        spec, = propose(instruction, context, 1, idea=idea, evidence=archive, allow_abstain=prospective)
+                    except ProposalAbstained as exc:
+                        write_json(dest / "plan.json", {**protocol, "candidates": [], "abstention_reason": str(exc)})
+                        (dest / "报告.md").write_text(f"# 本次未登记因子\n\n{question}\n\n{exc}\n", encoding="utf-8")
+                        status = "abstained"
+                        return
                     except ValueError as exc:
                         if attempt:
                             raise
@@ -129,6 +183,8 @@ def run(args):
                         input=json.dumps({"expression": spec["expression"]}), capture_output=True, text=True,
                         encoding="utf-8", check=True)
                     problem = json.loads(check.stdout).get("error")
+                    if problem and prospective and attempt:
+                        raise ValueError(f"无法登记前瞻公式：{problem}")
                     if not problem or attempt:
                         break
                     instruction += (f"\nYour formula {spec['expression']} failed the simulator syntax check: {problem}. "
@@ -138,8 +194,23 @@ def run(args):
             spec["id"] = f"F{i}"
             candidates.append(spec)
             plan = directory / "plan.json"
+            if prospective:
+                protocol["registered_at"] = datetime.now(SHANGHAI).isoformat()
             write_json(plan, {**protocol, "candidates": [spec]})
             print(f"{spec['id']} 已登记：{spec['expression']}", flush=True)
+            if prospective:
+                write_json(dest / "plan.json", {**protocol, "candidates": candidates})
+                lines = ["# Trading 报告驱动的 ETF 因子提案", "", question, "",
+                         f"登记时间 {protocol['registered_at']}。扣费收益待后续行情验证。", "",
+                         spec["hypothesis"], "", spec["rationale"], "", f"公式 `{spec['expression']}`", "",
+                         "## 提案依据", "", spec["evidence_reason"], ""]
+                for item in archive["items"]:
+                    if item["id"] in spec["evidence_ids"]:
+                        lines.extend([f"- {item['ticker']} · {item['kind']} · `{item['id']}`",
+                                      "", item.get("text") or item["title"], ""])
+                (dest / "报告.md").write_text("\n".join(lines), encoding="utf-8")
+                status = "registered"
+                return
             stage = "开发期回测"
             metrics = backtest(ROOT, python, plan, "development")
             if not development:
@@ -166,6 +237,10 @@ def run(args):
                 lines += ["TradingAgents-CN 的假设", "", c["trading_idea"], "",
                           f"RD-Agent 的决定（{decision}）", "", c["idea_reason"], ""]
             lines += [c["hypothesis"], "", f"登记公式 `{c['expression']}`", ""]
+            if c.get("evidence_ids"):
+                lines += [c["evidence_reason"], "", "引用条目 " + "、".join(c["evidence_ids"]), ""]
+        if archive is not None and not archive["reports"]:
+            lines += ["开发截止时没有可用的 Trading 归档报告。本次提案依据为开发期行情摘要。", ""]
         lines += ["", "成交按公式执行。窗口都截至当日，短窗与长窗可能重叠。外层涨幅用拆分调整价格计算复合收益；"
                   "候选中的 SUM(r,20) 是额外的简单收益之和条件。", "",
                   "## 开发期模型评审", "", feedback["assessment"], "",
@@ -188,7 +263,7 @@ def run(args):
                 for code, count in row["triggers"].items():
                     lines.append(f"| {row['id']} | {code} | {count} | {row['pnl_delta_cny'][code]:+.2f} |")
         lines += ["", "后段继承各账户开发期末的份额和现金。即使后段没有新信号，也可能有持仓延续产生的盈亏差。",
-                  "", "开发期截至 2026-09-16。后段为此前已研究过的历史行情，仅在冻结选择后计算。",
+                  "", f"开发期截至 {protocol['cutoff']}，后段截至 {protocol['end']}。冻结开发期选择后计算后段历史行情。",
                   "分 ETF 增量盈亏、触发次数、最差月和换手见对应阶段的 metrics.json。"]
         (dest / "报告.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
         status = "completed" if any("error" not in row for row in development[1:]) else "no_valid_candidate"
@@ -215,6 +290,10 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--question", help="希望 Agent 探索的价量路径问题")
+    parser.add_argument("--ticker", choices=TICKERS, help="仅对这只 ETF 的机动仓应用公式，保留组合基线")
+    parser.add_argument("--cutoff", help="历史实验的开发截止交易日")
+    parser.add_argument("--end", help="历史实验的后段截止交易日")
+    parser.add_argument("--report-as-of", help="读取截至该日已完成的报告，默认截至运行时刻")
     parser.add_argument("--rounds", type=int, choices=(1, 2, 3), default=3)
     parser.add_argument("--registered", type=Path, help="读取既有 plan.json，原样回测其候选并重新评审")
     parser.add_argument("--gain-low", type=float, default=.06)
@@ -223,8 +302,9 @@ if __name__ == "__main__":
     parser.add_argument("--credentials", type=Path, default=ROOT.parent / "TradingAgents-CN/.env")
     python_exe = "python.exe" if os.name == "nt" else "bin/python"
     parser.add_argument("--output-dir", type=Path, help="本次实验的新目录")
-    parser.add_argument("--strategy-mode", choices=("joint", "independent"), default="joint",
-                        help="joint 联合提出策略，independent 由 RD-Agent 独立探索")
+    parser.add_argument("--strategy-mode", choices=("joint", "independent", "reports"), default="joint",
+                        help="joint 历史联合探索，independent 独立探索，reports 根据最新 Trading 报告登记一个前瞻候选")
+    parser.add_argument("--reports-db", type=Path, default=ROOT / "outputs" / DEFAULT_DB)
     parser.add_argument("--trading-review", action="store_true", help="冻结选择并验证后，调用 TradingAgents-CN 独立评审")
     parser.add_argument("--trading-fork", type=Path, default=ROOT.parent / "TradingAgents-CN")
     parser.add_argument("--trading-python", type=Path, default=Path(sys.prefix).parent / "tradingagents-cn" / python_exe)

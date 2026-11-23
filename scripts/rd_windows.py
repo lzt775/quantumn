@@ -16,7 +16,7 @@ class LocalQlibConfigurationError(ValueError):
     """Configuration errors safe to show in the local dashboard."""
 
 
-def prepare(upstream, config):
+def prepare(upstream, config, diagnostics=None):
     project = config.parent.parent
     settings = tomllib.loads(config.read_text(encoding="utf-8"))["paths"]
     provider = (project / settings["data_dir"]).resolve()
@@ -26,6 +26,11 @@ def prepare(upstream, config):
     python = Path(os.environ.get("RD_QLIB_PYTHON", Path(sys.prefix).parent / "qutumn-qlib/python.exe")).resolve()
     if not python.is_file():
         raise LocalQlibConfigurationError("RD_QLIB_PYTHON 未指向可用的 Qlib 解释器")
+    probe = subprocess.run([str(python), "-c", "import tables"], capture_output=True)
+    if probe.returncode:
+        if diagnostics:
+            diagnostics.write_bytes(probe.stderr)
+        raise LocalQlibConfigurationError(f"Qlib 解释器无法加载 PyTables。请检查 {python} 的 tables 安装")
     template = upstream / "rdagent/scenarios/qlib/experiment/factor_data_template"
     fingerprint = hashlib.sha256(json.dumps([str(provider), settings.get("data_release")]).encode()
                                  + calendar.read_bytes() + (template / "generate.py").read_bytes()).hexdigest()[:16]
@@ -44,7 +49,12 @@ def prepare(upstream, config):
             with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
                 stage = Path(tmp) / "data"
                 stage.mkdir()
-                subprocess.run([str(python), str(template / "generate.py")], cwd=stage, check=True)
+                build = subprocess.run([str(python), str(template / "generate.py")], cwd=stage, capture_output=True)
+                if build.returncode:
+                    if diagnostics:
+                        diagnostics.write_bytes(build.stderr)
+                    hint = "，详见本次实验的 qlib_prepare.log" if diagnostics else ""
+                    raise LocalQlibConfigurationError(f"Qlib 行情导出失败（退出码 {build.returncode}）{hint}")
                 for kind, suffix in (("full", "all"), ("debug", "debug")):
                     folder = stage / kind
                     folder.mkdir()

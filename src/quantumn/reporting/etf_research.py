@@ -129,7 +129,25 @@ def export_run(database, ticker, run_id):
             lines.extend(["## 分析中补查的证据", ""])
             for key, tool in audit["tools"].items():
                 roles = "、".join(ROLES.get(role, role) for role in dict.fromkeys(tool["roles"]))
+                if tool.get("origin"):
+                    triggers = {"preflight": "程序预查", "model": "模型补查"}
+                    uses = "、".join(dict.fromkeys(triggers.get(u["trigger"], u["trigger"]) for u in tool.get("uses", [])))
+                    roles = f"{roles} · {tool['origin']} {uses}"
                 lines.append(f"- {key} · {roles} · {tool['topic']} · {tool['query'] or '程序核算事实'}")
+                if tool.get("name") in ("get_index_data", "get_market_breadth", "get_sector_daily_tool"):
+                    result = tool.get("result")
+                    if isinstance(result, dict):
+                        observations = result.get("indexes") or [result.get("csi300_ma20_breadth", result)]
+                        for obs in observations:
+                            source = obs.get("source", "")
+                            if isinstance(source, list):
+                                source = "、".join(source)
+                            label = obs.get("basis") or obs.get("classification") or obs.get("name", "")
+                            latest = obs.get("latest_date")
+                            if latest:
+                                lines.append(f"  - {label} · 来源 {source} · 最新 {latest}（{obs['status']}）")
+                            elif obs.get("gap"):
+                                lines.append(f"  - {obs['gap']}")
             for role, limit in audit.get("tool_limits", {}).items():
                 lines.append(f"- {ROLES.get(role, role)}：{limit}")
             lines.extend(["", "逐项返回值见同目录完整记录的 evidence.research_audit.tools。", ""])

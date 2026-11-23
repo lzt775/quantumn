@@ -25,6 +25,13 @@ Windows 入口读取 `configs/research.toml` 中的数据目录和版本，使�
 
 本机 Qlib 环境使用 NumPy 1.26，Parquet 读写已配套安装 `pyarrow==19.0.1`。两个环境都需要能实际导入 PyTables。各实验在自己的工作区记录 MLflow 指标。复用 TradingAgents-CN 的聊天网关时，未指定 `EMBEDDING_MODEL` 会使用本地字符片段哈希计算知识记录的文本相似度；可在 RD-Agent 的 `.env` 中指定网关支持的向量模型以使用语义检索。该设置仅影响研发知识检索，不参与股票因子计算。
 
+如果页面在「准备本地 Qlib 数据」阶段提示 PyTables 无法加载，PyTables 在 pip 中的包名是 `tables`。在项目根目录运行以下命令，分别为写行情的解释器和读行情的 RD 解释器安装依赖。重新提交时，完整的行情缓存可以复用。行情导出子进程失败时，可在该次运行目录的 `qlib_prepare.log` 查看原始错误。
+
+```powershell
+& D:\miniconda3\envs\qutumn-qlib\python.exe -m pip install -r requirements-qlib.txt
+& D:\miniconda3\envs\rdagent-etf\python.exe -m pip install tables pyarrow pandarallel
+```
+
 选择「三只 ETF 策略探索」，填写问题并点击「开始实验」。默认探索一轮，可选最多三轮。开发期截至 2026-09-16，后段截至 2026-11-17。结果区按阶段列出基线与候选的扣费收益、回撤、费用，保留公式、评审、曲线及报告下载。选择「离线公式回放」可免费逐行校验固定因子与边界样本。
 
 默认选择「联合探索」。每轮先由 TradingAgents-CN 研究整合员提出可检验的假设，输入包括截至开发期末的三只 ETF 价量摘要、可用变量，以及前几轮的开发期结果。摘要使用最近 20 个交易日的拆分调整涨幅、最大单日收益、上涨天数和平均成交额。原始建议及其输入保存在 `round-N/trading_idea.json`。RD 可以采纳、修改或另提策略，决定和理由随公式写入计划，页面及报告中可以对照阅读。每轮联合提案额外调用一次 TradingAgents-CN 模型。

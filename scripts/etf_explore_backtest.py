@@ -107,7 +107,9 @@ def development_evidence(cutoff):
         for c in CODES})
 
 
-def simulate(plan, dest, phase):
+def simulate(plan, dest, phase, predictions=None):
+    if plan.get("strategy_mode") == "reports":
+        raise ValueError("按最新报告登记的候选不能用于旧开发期或旧验证期")
     end = plan["cutoff"] if phase == "development" else plan["end"]
     quotes, opening, closing, level, nav, days = market_inputs(end)
     archived = nav is not None
@@ -116,7 +118,10 @@ def simulate(plan, dest, phase):
     fields = {"r": level.pct_change(fill_method=None),
               "amount": pd.DataFrame({c: q.amount_cny for c, q in quotes.items()})}
     gain = level.pct_change(20, fill_method=None)
-    cohort = (gain >= plan["gain_low"]) & (gain <= plan["gain_high"])
+    cohort = ((gain >= plan["gain_low"]) & (gain <= plan["gain_high"]) if predictions is None
+              else pd.DataFrame(True, index=gain.index, columns=gain.columns))
+    if plan.get("ticker"):
+        cohort.loc[:, cohort.columns != plan["ticker"]] = False
     ranks = close_location_scores(quotes).rank(axis=1)
     start_amount = INITIAL_CASH
     report, curves = [], {}
@@ -127,7 +132,10 @@ def simulate(plan, dest, phase):
         cut = cohort & False
         if key != "baseline":
             try:
-                cut = cohort & signal(spec["expression"], fields)
+                if predictions is None:
+                    cut = cohort & signal(spec["expression"], fields)
+                else:
+                    cut = cohort & predictions.reindex(index=gain.index, columns=gain.columns).lt(0)
             except (SyntaxError, ValueError, ArithmeticError) as exc:
                 report.append({"id": key, "error": str(exc)})
                 continue
@@ -203,6 +211,7 @@ def simulate(plan, dest, phase):
             ax.axvline(pd.Timestamp(plan["cutoff"]), linestyle=":", color="gray")
     fig.savefig(dest / "comparison.png", dpi=140)
     plt.close(fig)
+    return report
 
 
 if __name__ == "__main__":
@@ -222,6 +231,9 @@ if __name__ == "__main__":
         sys.exit()
     plan = json.loads(args.plan.read_text(encoding="utf-8"))
     if args.phase == "evidence":
-        print(json.dumps(development_evidence(plan["cutoff"]), allow_nan=False))
+        evidence = development_evidence(plan["cutoff"])
+        if plan.get("ticker"):
+            evidence["etfs"] = {plan["ticker"]: evidence["etfs"][plan["ticker"]]}
+        print(json.dumps(evidence, allow_nan=False))
     else:
         simulate(plan, args.plan.parent / args.phase, args.phase)

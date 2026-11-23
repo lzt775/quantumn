@@ -21,15 +21,22 @@
     <aside class="sidebar"><div class="sidebar-scroll setup">
       <div class="sidebar-heading"><h2>新建实验</h2><a class="jump-link" href="#results">查看结果 ↓</a></div>
       <form id="rd-form">
-        <label>任务<select id="mode"><option value="fin_quant">官方因子与模型研究 · fin_quant</option><option value="explore">三只 ETF 策略探索</option><option value="replay">离线公式回放</option></select></label>
-        <label id="proposal-field">策略提案方式<select id="strategy-mode"><option value="joint">联合探索 · TradingAgents-CN + RD</option><option value="independent">RD 独立探索</option></select></label>
+        <label>任务<select id="mode"><option value="fin_quant">官方因子与模型研究 · 股票池</option><option value="etf_native">ETF 官方因子与模型研究 · 机动仓</option><option value="explore">ETF 规则探索与前瞻登记</option><option value="replay">离线公式回放</option></select></label>
+        <label id="proposal-field">策略提案方式<select id="strategy-mode"><option value="joint">联合探索 · TradingAgents-CN + RD</option><option value="reports" id="reports-option">根据最新 Trading 报告登记因子</option><option value="independent">RD 独立探索</option></select></label>
         <div id="official-fields">
+          <label id="market-field">Qlib 研究池<select id="market"><option>csi300</option></select></label>
+          <label id="symbols-field" hidden>本地标的代码<input id="symbols" placeholder="SH600000, SZ000001"></label>
+          <label id="native-etf-field">研究 ETF<select id="native-ticker"><option>588170</option><option>588060</option><option>515050</option></select></label>
           <label>研究问题（可选）<textarea id="official-question" rows="3" maxlength="1200" placeholder="例如：成交量能否帮助区分短期反转和持续下跌？"></textarea></label>
         </div>
         <div id="explore-fields">
+          <label>调整机动仓的 ETF<select id="ticker"><option value="">三只 ETF</option><option>588170</option><option>588060</option><option>515050</option></select></label>
           <label>研究问题<textarea id="question" maxlength="1200" rows="4">近 20 个交易日涨幅相近时，集中跳涨和逐日上涨，哪种路径更适合保留机动仓？</textarea></label>
-          <fieldset><legend>研究能力</legend>
-            <p class="hint">quantumn 用三只 ETF 的日线模拟成交，并核算交易费用。</p>
+          <label id="report-date-field">Trading 报告截止日<input id="report-date" type="date"><span class="hint">留空自动更新最近收盘日的报告；指定日期则读取当时的归档。</span></label>
+          <fieldset id="backtest-options"><legend>研究能力</legend>
+            <label>开发截止日<select id="cutoff"><option value="">默认 2026-09-16</option></select></label>
+            <label>后段检验截止日<select id="end"><option value="">默认 2026-11-17</option></select></label>
+            <p class="hint" id="date-coverage"></p>
             <label><input id="trading" type="checkbox">追加回测后风险复核</label>
             <p class="hint">冻结候选后，把公式和两段实测指标交给模型独立评审。</p>
           </fieldset>
