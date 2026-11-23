@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from quantumn.web.service import ArtifactStore, ExperimentInput, JobManager
 from quantumn.web.etf import etf_router
+from quantumn.web.rd import rd_router
 
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -23,6 +24,11 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
     app.state.store = store
     app.state.jobs = jobs
     app.include_router(etf_router(store.output_root.resolve(), jobs))
+    app.include_router(rd_router(store.output_root.resolve(), jobs, base_config.resolve()))
+
+    @app.get("/rd", include_in_schema=False)
+    def rd_home() -> FileResponse:
+        return FileResponse(STATIC_DIR / "rd.html")
 
     @app.get("/etf", include_in_schema=False)
     def etf_home() -> FileResponse:

@@ -1,0 +1,280 @@
+[6584:MainThread](2026-11-21 16:00:36,078) INFO - qlib.Initialization - [config.py:452] - default_conf: client.
+2026/11/21 16:00:36 INFO mlflow.agent.hint: Load the `mlflow-trace-instrumentation` skill at E:\Miniconda3\envs\qutumn-qlib\Lib\site-packages\mlflow\assistant\skills\mlflow-trace-instrumentation\SKILL.md before writing any tracing code; it ships with this MLflow install. Set MLFLOW_DISABLE_AGENT_HINT=1 to silence this.
+[6584:MainThread](2026-11-21 16:00:36,929) INFO - qlib.Initialization - [__init__.py:75] - qlib successfully initialized based on client settings.
+[6584:MainThread](2026-11-21 16:00:36,929) INFO - qlib.Initialization - [__init__.py:77] - data_path={'__DEFAULT_FREQ': WindowsPath('E:/quantumn/qlib_data/cn_data_2026-11-16')}
+E:\Miniconda3\envs\rdagent-etf\Lib\site-packages\fuzzywuzzy\fuzz.py:11: UserWarning: Using slow pure-python SequenceMatcher. Install python-Levenshtein to remove this warning
+  warnings.warn('Using slow pure-python SequenceMatcher. Install python-Levenshtein to remove this warning')
+2026-11-21 16:01:44.080 +08:00 | WARNING  | rdagent.oai.backend.deprec:<module>:37 - azure.identity is not installed.
+2026-11-21 16:01:44.945 +08:00 | INFO     | rdagent.components.coder.CoSTEER.knowledge_management:__init__:860 - CoSTEER Knowledge Graph loaded, size=0
+2026-11-21 16:01:44.962 +08:00 | INFO     | rdagent.components.coder.CoSTEER.knowledge_management:__init__:860 - CoSTEER Knowledge Graph loaded, size=0
+2026-11-21 16:01:44.991 +08:00 | INFO     | rdagent.components.workflow.rd_loop:_init_base_features:110 - No base features path provided. Using default features.
+2026-11-21 16:01:44.997 +08:00 | INFO     | rdagent.utils.workflow.loop:_run_step:216 - Start Loop 0, Step 0: direct_exp_gen
+2026-11-21 16:01:46.996 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.933715581893921 seconds
+2026-11-21 16:01:47.057 +08:00 | INFO     | rdagent.oai.backend.litellm:__init__:57 - {'backend': 'rdagent.oai.backend.LiteLLMAPIBackend', 'chat_model': 'openai/deepseek-v4.1-flash-1017', 'embedding_model': 'local/char-hash-2048', 'enable_response_schema': True, 'max_retry': 10}
+2026-11-21 16:01:47.244 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  413
+2026-11-21 16:01:49.123 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8620750904083252 seconds
+2026-11-21 16:01:51.098 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.846320390701294 seconds
+2026-11-21 16:01:51.284 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:01:55.864 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:01:55.963 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:01:57.916 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8840091228485107 seconds
+2026-11-21 16:02:00.031 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.966041088104248 seconds
+2026-11-21 16:02:02.120 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.886634349822998 seconds
+2026-11-21 16:02:04.107 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.834888219833374 seconds
+2026-11-21 16:02:04.189 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:02:19.814 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:02:19.825 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+
+Workflow Progress:   0%|          | 0/5 [00:00<?, ?step/s]
+2026-11-21 16:02:19.866 +08:00 | INFO     | rdagent.utils.workflow.loop:_run_step:216 - Start Loop 0, Step 1: coding
+Workflow Progress:  20%|██        | 1/5 [00:00<?, ?step/s, loop_index=0, step_index=1, step_name=coding]
+
+2026-11-21 16:02:21.730 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.821403980255127 seconds
+2026-11-21 16:02:23.609 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8138554096221924 seconds
+2026-11-21 16:02:23.837 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  1977
+2026-11-21 16:02:23.842 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:02:34.501 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:02:34.511 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:02:36.476 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8357925415039062 seconds
+2026-11-21 16:02:38.413 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8627657890319824 seconds
+2026-11-21 16:02:38.591 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  1944
+2026-11-21 16:02:38.596 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:02:53.441 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:02:53.475 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:02:55.419 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.90159010887146 seconds
+2026-11-21 16:02:57.361 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8860366344451904 seconds
+2026-11-21 16:02:57.478 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  1948
+2026-11-21 16:02:57.483 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:03:18.456 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:03:18.465 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:03:20.437 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.858391523361206 seconds
+2026-11-21 16:03:22.423 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8483235836029053 seconds
+2026-11-21 16:03:22.592 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  1941
+2026-11-21 16:03:22.597 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:04:19.856 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:04:19.865 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:04:21.910 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8966121673583984 seconds
+2026-11-21 16:04:23.920 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8468801975250244 seconds
+2026-11-21 16:04:24.137 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  1936
+2026-11-21 16:04:24.142 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:04:41.754 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:04:41.763 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:04:43.768 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8605806827545166 seconds
+2026-11-21 16:04:45.790 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8847765922546387 seconds
+2026-11-21 16:04:45.959 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  1967
+2026-11-21 16:04:45.964 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:05:22.503 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:05:22.511 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:05:24.520 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8518352508544922 seconds
+2026-11-21 16:05:26.449 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.789656162261963 seconds
+2026-11-21 16:05:26.630 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2004
+2026-11-21 16:05:26.636 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:06:00.539 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:06:00.580 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:06:02.461 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.839073896408081 seconds
+2026-11-21 16:06:04.499 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.832399606704712 seconds
+2026-11-21 16:06:04.709 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  1969
+2026-11-21 16:06:04.714 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:06:36.942 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:06:36.950 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:06:39.548 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.821324348449707 seconds
+2026-11-21 16:06:41.483 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.7946467399597168 seconds
+2026-11-21 16:06:41.666 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:06:44.631 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:06:44.651 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:06:46.667 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8266265392303467 seconds
+2026-11-21 16:06:48.554 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8220643997192383 seconds
+2026-11-21 16:06:48.659 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2341
+2026-11-21 16:07:06.231 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:07:08.284 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.921388864517212 seconds
+2026-11-21 16:07:10.372 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.9374890327453613 seconds
+2026-11-21 16:07:10.517 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2175
+2026-11-21 16:07:10.522 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:07:13.076 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:07:13.084 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:07:15.835 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.9926989078521729 seconds
+2026-11-21 16:07:17.864 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.878298044204712 seconds
+2026-11-21 16:07:18.040 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:07:21.229 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:07:21.238 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:07:23.201 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.9087975025177002 seconds
+2026-11-21 16:07:25.228 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8890879154205322 seconds
+2026-11-21 16:07:25.343 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2434
+2026-11-21 16:07:30.777 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:07:32.754 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.928844690322876 seconds
+2026-11-21 16:07:34.788 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.892517328262329 seconds
+2026-11-21 16:07:34.973 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2140
+2026-11-21 16:07:34.980 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:07:38.036 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:07:38.045 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:07:40.734 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.9246256351470947 seconds
+2026-11-21 16:07:42.808 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 2.02406644821167 seconds
+2026-11-21 16:07:42.996 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:07:45.393 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:07:45.419 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:07:47.432 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.9568352699279785 seconds
+2026-11-21 16:07:49.442 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.9441676139831543 seconds
+2026-11-21 16:07:49.591 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2339
+2026-11-21 16:08:00.687 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:08:02.694 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.9474518299102783 seconds
+2026-11-21 16:08:04.666 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.9212052822113037 seconds
+2026-11-21 16:08:04.870 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2060
+2026-11-21 16:08:04.876 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:08:09.884 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:08:09.911 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:08:12.603 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.974489688873291 seconds
+2026-11-21 16:08:14.516 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8516712188720703 seconds
+2026-11-21 16:08:14.606 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:08:16.924 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:08:16.933 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:08:18.826 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8306186199188232 seconds
+2026-11-21 16:08:20.714 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8289873600006104 seconds
+2026-11-21 16:08:20.817 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2312
+2026-11-21 16:08:26.583 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:08:28.517 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8048596382141113 seconds
+2026-11-21 16:08:30.538 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.882744550704956 seconds
+2026-11-21 16:08:30.733 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2061
+2026-11-21 16:08:30.739 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:08:40.854 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:08:40.863 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:08:43.420 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.815690517425537 seconds
+2026-11-21 16:08:45.319 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.826035499572754 seconds
+2026-11-21 16:08:45.495 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:08:51.096 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:08:51.118 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:08:53.047 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8860700130462646 seconds
+2026-11-21 16:08:55.018 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8232295513153076 seconds
+2026-11-21 16:08:55.137 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2320
+2026-11-21 16:09:14.542 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:09:17.186 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.813032865524292 seconds
+2026-11-21 16:09:19.203 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.877121925354004 seconds
+2026-11-21 16:09:19.365 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:09:21.538 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:09:21.546 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:09:23.456 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8569846153259277 seconds
+2026-11-21 16:09:25.378 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8725521564483643 seconds
+2026-11-21 16:09:25.751 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2443
+2026-11-21 16:09:42.410 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:09:44.420 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8742945194244385 seconds
+2026-11-21 16:09:46.460 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.9097414016723633 seconds
+2026-11-21 16:09:46.645 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2186
+2026-11-21 16:09:46.650 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:09:48.807 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:09:48.815 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:09:51.430 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8599035739898682 seconds
+2026-11-21 16:09:53.323 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8323240280151367 seconds
+2026-11-21 16:09:53.500 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:09:55.711 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:09:55.721 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:09:57.636 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8589067459106445 seconds
+2026-11-21 16:09:59.591 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8745524883270264 seconds
+2026-11-21 16:09:59.783 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2544
+2026-11-21 16:10:10.178 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:10:12.089 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8463995456695557 seconds
+2026-11-21 16:10:14.002 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8648948669433594 seconds
+2026-11-21 16:10:14.201 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2140
+2026-11-21 16:10:14.207 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:10:18.020 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:10:18.030 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:10:20.664 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8436803817749023 seconds
+2026-11-21 16:10:22.569 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8450276851654053 seconds
+2026-11-21 16:10:22.664 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:10:24.800 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:10:24.809 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:10:26.769 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8403818607330322 seconds
+2026-11-21 16:10:28.680 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8291120529174805 seconds
+2026-11-21 16:10:28.864 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2378
+2026-11-21 16:10:36.008 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:10:37.928 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8598754405975342 seconds
+2026-11-21 16:10:39.837 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8445580005645752 seconds
+2026-11-21 16:10:40.021 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2252
+2026-11-21 16:10:40.027 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:10:42.476 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:10:42.485 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:10:42.491 +08:00 | INFO     | rdagent.components.coder.CoSTEER.evaluators:evaluate_iter:326 - Final decisions: [True, True, True, True, False, True, True, True] True count: 7
+2026-11-21 16:10:42.496 +08:00 | WARNING  | rdagent.components.coder.CoSTEER.knowledge_management:load_dumped_knowledge_base:95 - Dump knowledge base path is not set, skip dumping.
+2026-11-21 16:10:43.415 +08:00 | WARNING  | rdagent.components.coder.CoSTEER.knowledge_management:dump_knowledge_base:86 - Dump knowledge base path is not set, skip dumping.
+2026-11-21 16:10:43.422 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[volume_surprise_20]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\9cc0d5842683416e81816c465aca1586
+2026-11-21 16:10:43.425 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[volume_zscore_20]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\bc9541c34b644cf8bc9d0976e510b607
+2026-11-21 16:10:43.428 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[volume_surprise_5]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\b393665c666144548b9c32b37057f08d
+2026-11-21 16:10:43.432 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[volume_surprise_60]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\369812e332664bd9a6fb4a46df970baa
+2026-11-21 16:10:43.435 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[log_volume_surprise_20]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\d325148a57834e32b125c66cebf0ba0c
+2026-11-21 16:10:43.439 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[dollar_volume_surprise_20]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\c8466f1add1c414586c0b7917b4d87ad
+2026-11-21 16:10:43.443 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[signed_volume_surprise_20]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\13c432a0136e47e58357ecf1037886c8
+2026-11-21 16:10:43.446 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[volume_ratio_trend_5_20]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\307cae5191db42aea00a4036d924b4a7
+Implementing:   0%|          | 0/10 [00:00<?, ?it/s]
+
+2026-11-21 16:10:45.400 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8771553039550781 seconds
+2026-11-21 16:10:47.388 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8357152938842773 seconds
+2026-11-21 16:10:47.498 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  3068
+2026-11-21 16:10:47.504 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:10:51.374 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:10:51.384 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:10:53.934 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8309805393218994 seconds
+2026-11-21 16:10:55.904 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.829326868057251 seconds
+2026-11-21 16:10:56.064 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:11:00.595 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:11:00.604 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:11:02.567 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8446884155273438 seconds
+2026-11-21 16:11:04.472 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8520824909210205 seconds
+2026-11-21 16:11:04.660 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2339
+2026-11-21 16:11:07.277 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:11:09.160 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8357279300689697 seconds
+2026-11-21 16:11:11.061 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8316729068756104 seconds
+2026-11-21 16:11:11.221 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  2064
+2026-11-21 16:11:11.226 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:11:13.733 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:11:13.741 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+2026-11-21 16:11:13.746 +08:00 | INFO     | rdagent.components.coder.CoSTEER.evaluators:evaluate_iter:326 - Final decisions: [True, True, True, True, True, True, True, True] True count: 8
+2026-11-21 16:11:13.751 +08:00 | WARNING  | rdagent.components.coder.CoSTEER.knowledge_management:load_dumped_knowledge_base:95 - Dump knowledge base path is not set, skip dumping.
+2026-11-21 16:11:13.761 +08:00 | WARNING  | rdagent.components.coder.CoSTEER.knowledge_management:dump_knowledge_base:86 - Dump knowledge base path is not set, skip dumping.
+2026-11-21 16:11:14.153 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[volume_surprise_20]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\9cc0d5842683416e81816c465aca1586
+2026-11-21 16:11:14.157 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[volume_zscore_20]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\bc9541c34b644cf8bc9d0976e510b607
+2026-11-21 16:11:14.161 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[volume_surprise_5]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\b393665c666144548b9c32b37057f08d
+2026-11-21 16:11:14.164 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[volume_surprise_60]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\369812e332664bd9a6fb4a46df970baa
+2026-11-21 16:11:14.167 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[log_volume_surprise_20]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\d325148a57834e32b125c66cebf0ba0c
+2026-11-21 16:11:14.170 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[dollar_volume_surprise_20]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\c8466f1add1c414586c0b7917b4d87ad
+2026-11-21 16:11:14.173 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[signed_volume_surprise_20]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\13c432a0136e47e58357ecf1037886c8
+2026-11-21 16:11:14.176 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:131 - evolving workspace: File Factor[volume_ratio_trend_5_20]: E:\quantumn\outputs\rdagent_fin_quant\20261121T080034Z_299b5c73\workspaces\307cae5191db42aea00a4036d924b4a7
+2026-11-21 16:11:14.180 +08:00 | INFO     | rdagent.core.evolving_agent:multistep_evolve:197 - All tasks in evolving subject have been completed.
+Implementing:  10%|█         | 1/10 [08:23<1:15:32, 503.58s/it]
+Implementing:  10%|█         | 1/10 [08:54<1:20:08, 534.31s/it]
+2026-11-21 16:11:14.183 +08:00 | INFO     | rdagent.components.coder.CoSTEER:develop:143 - Fallback to the fallback solution.
+
+2026-11-21 16:11:14.572 +08:00 | INFO     | rdagent.utils.workflow.loop:_run_step:216 - Start Loop 0, Step 2: running
+2026-11-21 16:11:14.577 +08:00 | INFO     | rdagent.scenarios.qlib.developer.factor_runner:develop:70 - Baseline experiment execution ...
+2026-11-21 16:11:14.582 +08:00 | INFO     | rdagent.scenarios.qlib.developer.factor_runner:develop:174 - Experiment execution ...
+2026-11-21 16:12:16.819 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 62.230488538742065 seconds
+2026-11-21 16:12:16.848 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  3446
+2026-11-21 16:12:19.596 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 2.738964557647705 seconds
+2026-11-21 16:12:19.617 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  773
+2026-11-21 16:12:19.639 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  725
+2026-11-21 16:12:19.753 +08:00 | INFO     | rdagent.scenarios.qlib.developer.factor_runner:develop:98 - New factor processing ...
+2026-11-21 16:13:42.347 +08:00 | INFO     | rdagent.scenarios.qlib.developer.utils:_process_message_and_df:127 - Factor data from None is successfully generated.
+2026-11-21 16:13:43.299 +08:00 | INFO     | rdagent.scenarios.qlib.developer.utils:_process_message_and_df:127 - Factor data from None is successfully generated.
+2026-11-21 16:13:44.225 +08:00 | INFO     | rdagent.scenarios.qlib.developer.utils:_process_message_and_df:127 - Factor data from None is successfully generated.
+2026-11-21 16:13:45.138 +08:00 | INFO     | rdagent.scenarios.qlib.developer.utils:_process_message_and_df:127 - Factor data from None is successfully generated.
+2026-11-21 16:13:46.101 +08:00 | INFO     | rdagent.scenarios.qlib.developer.utils:_process_message_and_df:127 - Factor data from None is successfully generated.
+2026-11-21 16:13:47.058 +08:00 | INFO     | rdagent.scenarios.qlib.developer.utils:_process_message_and_df:127 - Factor data from None is successfully generated.
+2026-11-21 16:13:48.002 +08:00 | INFO     | rdagent.scenarios.qlib.developer.utils:_process_message_and_df:127 - Factor data from None is successfully generated.
+2026-11-21 16:13:48.957 +08:00 | INFO     | rdagent.scenarios.qlib.developer.utils:_process_message_and_df:127 - Factor data from None is successfully generated.
+2026-11-21 16:14:05.605 +08:00 | INFO     | rdagent.scenarios.qlib.developer.factor_runner:develop:120 - Factor data processing completed.
+2026-11-21 16:14:18.285 +08:00 | INFO     | rdagent.scenarios.qlib.developer.factor_runner:develop:139 - Experiment execution ...
+2026-11-21 16:15:22.872 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 64.58196592330933 seconds
+2026-11-21 16:15:22.898 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  3418
+2026-11-21 16:15:25.825 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 2.8371498584747314 seconds
+2026-11-21 16:15:25.846 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  774
+2026-11-21 16:15:25.956 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - Token count:  727
+Workflow Progress:  40%|████      | 2/5 [08:54<13:22, 267.35s/step, loop_index=0, step_index=2, step_name=running]
+2026-11-21 16:15:26.057 +08:00 | INFO     | rdagent.utils.workflow.loop:_run_step:216 - Start Loop 0, Step 3: feedback
+2026-11-21 16:15:26.061 +08:00 | INFO     | rdagent.scenarios.qlib.developer.feedback:generate_feedback:68 - Generating feedback...
+2026-11-21 16:15:27.956 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8540010452270508 seconds
+2026-11-21 16:15:29.955 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 1.8571734428405762 seconds
+2026-11-21 16:15:30.141 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:147 - Model openai/deepseek-v4.1-flash-1017 does not support response schema, ignoring response_format argument.
+2026-11-21 16:15:45.714 +08:00 | WARNING  | rdagent.oai.backend.litellm:_create_chat_completion_inner_function:206 - Cost calculation failed for model openai/deepseek-v4.1-flash-1017: This model isn't mapped yet. model=openai/deepseek-v4.1-flash-1017, custom_llm_provider=openai. Add it here - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json.. Skip cost statistics.
+2026-11-21 16:15:45.727 +08:00 | INFO     | rdagent.oai.backend.base:_create_chat_completion_auto_continue:726 - Using OpenAI response format: {'type': 'json_object'}
+Workflow Progress:  60%|██████    | 3/5 [13:06<08:44, 262.06s/step, loop_index=0, step_index=3, step_name=feedback]
+2026-11-21 16:15:45.739 +08:00 | INFO     | rdagent.utils.workflow.loop:_run_step:216 - Start Loop 0, Step 4: record
+Workflow Progress:  80%|████████  | 4/5 [13:25<03:21, 201.47s/step, loop_index=0, step_index=4, step_name=record]  
+Workflow Progress: 100%|██████████| 5/5 [13:25<00:00, 161.18s/step, loop_index=1, step_index=0, step_name=direct_exp_gen]
+Workflow Progress: 100%|██████████| 5/5 [13:25<00:00, 161.18s/step, loop_index=1, step_index=0, step_name=direct_exp_gen]

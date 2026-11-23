@@ -8,7 +8,7 @@ const help = {
   deep: "比较宏观、行业和持仓解释。起始日留空时向前取 28 个自然日。",
   evidence: "先查行情、净值、新闻和事件的覆盖情况。此任务无需模型。",
   review: "核验截至所选日期已到期的五日观点，更新对应报告。",
-  compare: "对照三个模拟账户的冻结计划与当时已生成的前瞻报告。",
+  compare: "查看三个模拟账户的计划与研究观点。历史重建按信号日回看，原始冻结记录可核验当时已取得的观点。",
   products: "从本地季报提取基金资产、期初期末份额和季度申赎，核对份额变动。"
 };
 const jobKey = "quantumn.etf.activeJob";
@@ -76,9 +76,11 @@ function inline(parent, text) {
   parent.append(text.slice(offset));
 }
 
-function renderReport(text) {
+function renderReport(text, recordUrl) {
   const fragment = document.createDocumentFragment();
-  const lines = text.split(/\r?\n/);
+  // The exported Markdown links to its JSON sibling. The dashboard serves it via an API.
+  const markdown = recordUrl ? text.replaceAll("](完整记录.json)", "](" + new URL(recordUrl, location.origin).href + ")") : text;
+  const lines = markdown.split(/\r?\n/);
   let i = 0;
   while (i < lines.length) {
     const line = lines[i++].trim();
@@ -130,14 +132,14 @@ function renderReport(text) {
   el("preview").replaceChildren(fragment);
 }
 
-async function openPreview(path, links) {
+async function openPreview(path, links, recordUrl) {
   const version = ++previewVersion;
   el("preview").textContent = "正在打开…";
   el("downloads").replaceChildren();
   try {
     const text = await (await request(path)).text();
     if (version !== previewVersion) return;
-    renderReport(text);
+    renderReport(text, recordUrl);
     for (const [label, url, filename] of links) {
       const link = node("a", label);
       link.href = url;
@@ -153,7 +155,8 @@ function openRecord() {
   const id = el("history").value;
   if (!id) return;
   const base = "/api/etf/reports/" + el("history-ticker").value + "/" + id + "/";
-  return openPreview(base + "preview", [["下载报告 .md", base + "markdown"], ["完整记录 .json", base + "json"]]);
+  const recordUrl = base + "json";
+  return openPreview(base + "preview", [["下载报告 .md", base + "markdown"], ["完整记录 .json", recordUrl]], recordUrl);
 }
 
 async function loadHistory(preferred) {
@@ -273,8 +276,11 @@ async function init() {
     el("ticker").add(new Option(ticker + " · 跟踪指数 " + options.indices[ticker], ticker));
     el("history-ticker").add(new Option(ticker, ticker));
   }
-  for (const day of options.plan_dates.slice().reverse()) el("plan").add(new Option(day, day));
-  if (!options.plan_dates.length) el("plan").add(new Option("暂无冻结计划", ""));
+  for (const day of options.plan_dates.slice().reverse()) {
+    const source = options.reconstructed_dates?.includes(day) ? "历史重建" : "原始冻结";
+    el("plan").add(new Option(day + " · " + source, day));
+  }
+  if (!options.plan_dates.length) el("plan").add(new Option("暂无模拟计划", ""));
   el("day").max = options.latest;
   el("day").value = options.default_day;
   ready = true;

@@ -1,0 +1,18 @@
+2026-11-20 19:34:00,530 | agents               | INFO     | config_manager:_load_env_file:100 | 🔍 [ConfigManager] 加载环境文件: E:\TradingAgents-CN\.env
+2026-11-20 19:34:00,530 | agents               | INFO     | config_manager:_load_env_file:101 | 🔍 [ConfigManager] 加载前 DASHSCOPE_API_KEY: 空
+2026-11-20 19:34:00,531 | agents               | INFO     | config_manager:_load_env_file:105 | 🔍 [ConfigManager] 加载后 DASHSCOPE_API_KEY: 空
+2026-11-20 19:34:00,532 | agents               | INFO     | config_manager:_init_mongodb_storage:163 | 🔧 [ConfigManager] 开始初始化 MongoDB 存储...
+2026-11-20 19:34:00,532 | agents               | INFO     | config_manager:_init_mongodb_storage:173 | 🔍 [ConfigManager] USE_MONGODB_STORAGE=false (解析为: False)
+2026-11-20 19:34:00,533 | agents               | INFO     | config_manager:_init_mongodb_storage:176 | ℹ️ [ConfigManager] MongoDB 存储未启用，将使用 JSON 文件存储
+2026-11-20 20:22:02,703 | agents               | INFO     | config_manager:_load_env_file:100 | 🔍 [ConfigManager] 加载环境文件: E:\TradingAgents-CN\.env
+2026-11-20 20:22:02,704 | agents               | INFO     | config_manager:_load_env_file:101 | 🔍 [ConfigManager] 加载前 DASHSCOPE_API_KEY: 空
+2026-11-20 20:22:02,704 | agents               | INFO     | config_manager:_load_env_file:105 | 🔍 [ConfigManager] 加载后 DASHSCOPE_API_KEY: 空
+2026-11-20 20:22:02,705 | agents               | INFO     | config_manager:_init_mongodb_storage:163 | 🔧 [ConfigManager] 开始初始化 MongoDB 存储...
+2026-11-20 20:22:02,705 | agents               | INFO     | config_manager:_init_mongodb_storage:173 | 🔍 [ConfigManager] USE_MONGODB_STORAGE=false (解析为: False)
+2026-11-20 20:22:02,705 | agents               | INFO     | config_manager:_init_mongodb_storage:176 | ℹ️ [ConfigManager] MongoDB 存储未启用，将使用 JSON 文件存储
+2026-11-20 20:24:30,198 | agents               | INFO     | config_manager:_load_env_file:100 | 🔍 [ConfigManager] 加载环境文件: E:\TradingAgents-CN\.env
+2026-11-20 20:24:30,198 | agents               | INFO     | config_manager:_load_env_file:101 | 🔍 [ConfigManager] 加载前 DASHSCOPE_API_KEY: 空
+2026-11-20 20:24:30,199 | agents               | INFO     | config_manager:_load_env_file:105 | 🔍 [ConfigManager] 加载后 DASHSCOPE_API_KEY: 空
+2026-11-20 20:24:30,199 | agents               | INFO     | config_manager:_init_mongodb_storage:163 | 🔧 [ConfigManager] 开始初始化 MongoDB 存储...
+2026-11-20 20:24:30,199 | agents               | INFO     | config_manager:_init_mongodb_storage:173 | 🔍 [ConfigManager] USE_MONGODB_STORAGE=false (解析为: False)
+2026-11-20 20:24:30,199 | agents               | INFO     | config_manager:_init_mongodb_storage:176 | ℹ️ [ConfigManager] MongoDB 存储未启用，将使用 JSON 文件存储

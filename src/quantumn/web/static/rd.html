@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RD 实验室 · Quantumn</title>
+  <link rel="icon" href="/assets/favicon.svg">
+  <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/workspace.css">
+  <link rel="stylesheet" href="/assets/etf.css">
+  <link rel="stylesheet" href="/assets/rd.css">
+  <script defer src="/assets/rd.js"></script>
+</head>
+<body>
+  <header class="workspace-bar">
+    <a class="brand" href="/" aria-label="Quantumn 首页"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><strong>QUANTUMN</strong></a>
+    <nav aria-label="研究工作区"><a href="/">因子实验台</a><a href="/etf">ETF 研究</a><a href="/rd" aria-current="page">RD 实验室</a></nav>
+    <div class="environment"><span class="live-indicator"><span></span>本地研究环境</span></div>
+  </header>
+  <div class="app-shell">
+    <aside class="sidebar"><div class="sidebar-scroll setup">
+      <div class="sidebar-heading"><h2>新建实验</h2><a class="jump-link" href="#results">查看结果 ↓</a></div>
+      <form id="rd-form">
+        <label>任务<select id="mode"><option value="fin_quant">官方因子与模型研究 · fin_quant</option><option value="explore">三只 ETF 策略探索</option><option value="replay">离线公式回放</option></select></label>
+        <label id="proposal-field">策略提案方式<select id="strategy-mode"><option value="joint">联合探索 · TradingAgents-CN + RD</option><option value="independent">RD 独立探索</option></select></label>
+        <div id="official-fields">
+          <label>研究问题（可选）<textarea id="official-question" rows="3" maxlength="1200" placeholder="例如：成交量能否帮助区分短期反转和持续下跌？"></textarea></label>
+        </div>
+        <div id="explore-fields">
+          <label>研究问题<textarea id="question" maxlength="1200" rows="4">近 20 个交易日涨幅相近时，集中跳涨和逐日上涨，哪种路径更适合保留机动仓？</textarea></label>
+          <fieldset><legend>研究能力</legend>
+            <p class="hint">quantumn 用三只 ETF 的日线模拟成交，并核算交易费用。</p>
+            <label><input id="trading" type="checkbox">追加回测后风险复核</label>
+            <p class="hint">冻结候选后，把公式和两段实测指标交给模型独立评审。</p>
+          </fieldset>
+        </div>
+        <label id="rounds-field">探索轮数<select id="rounds"><option value="1">1 轮</option><option value="2">2 轮</option><option value="3">3 轮</option></select></label>
+        <p class="hint" id="mode-help"></p>
+        <button class="run-button" id="submit">开始实验 <span aria-hidden="true">→</span></button>
+      </form>
+      <p id="job-status" role="status" aria-live="polite"></p>
+    </div></aside>
+    <main class="main-content" id="results"><div class="page-content">
+      <div class="page-heading"><div><h1>RD 实验室</h1><p>对照策略假设、RD 登记的公式和扣费后的历史表现。</p></div></div>
+      <div class="reading">
+        <section class="panel library">
+          <div class="section-head"><h2>实验记录</h2><button type="button" class="ghost-button" id="refresh">刷新</button></div>
+          <label for="history" class="history-label">选择实验</label><select id="history"></select>
+        </section>
+        <div id="summary" class="metrics-grid"></div>
+        <section class="panel"><div class="section-head"><h2 id="result-title">实验结果</h2><div class="downloads" id="downloads"></div></div>
+          <div id="detail" aria-live="polite">正在读取实验记录…</div>
+        </section>
+      </div>
+    </div></main>
+  </div>
+</body>
+</html>

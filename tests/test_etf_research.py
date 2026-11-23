@@ -132,6 +132,20 @@ class LocalETFResearch(unittest.TestCase):
         self.assertIn("timely", report)
         self.assertNotIn("late", report)
         self.assertNotIn("replay", report)
+        # A recreated ledger can show later research only in the explicitly retrospective report.
+        replica = self.outputs / "etf_rebuilt/plans" / session.name
+        replica.parent.mkdir(parents=True)
+        restored = json.loads(session.read_text())
+        restored["generated_at"] = restored.pop("recorded_at")
+        replica.write_text(json.dumps(restored))
+        self.assertEqual(compare(self.outputs, day), report)
+        session.unlink()
+        retrospective = compare(self.outputs, day)
+        self.assertIn("历史重建", retrospective)
+        self.assertIn("late", retrospective)
+        self.assertNotIn("决策时已留档的事件", retrospective)
+        restored["recorded_at"] = restored.pop("generated_at")
+        session.write_text(json.dumps(restored))
         # An on-time source-only run for a different ETF must be visible without inventing a model view.
         record = json.loads(session.read_text())
         record["codes"].append("515050")

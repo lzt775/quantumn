@@ -5,6 +5,7 @@ import sys
 import numpy as np
 import pandas as pd
 
+from quantumn.strategies.etf_allocation import weights
 from quantumn.strategies.etf_forward_v1 import close_location_scores
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -14,17 +15,6 @@ sys.path.insert(0, str(CORE / "frequency"))
 from frequency import CODES, HISTORY, INITIAL_CASH, plt, run_account, summarize, verify
 
 LABELS = {"A": "原规则", "B": "弱势额度转给强势", "C": "弱势额度留现金"}
-
-
-def weights(rule, positive, ranks, core):
-    # Match the frozen order of operations at whole-lot rounding boundaries.
-    base = np.full(3, core + (1-3*core)*positive.sum()/9)
-    fraction = ranks / ranks.sum()
-    if rule == "B" and positive.any():
-        fraction = ranks * positive / ranks[positive].sum()
-    if rule == "C":
-        fraction = fraction * positive
-    return core + (base.sum()-3*core)*fraction
 
 
 def marginal_fills(trades, op, cl, multiplier, initial_date):

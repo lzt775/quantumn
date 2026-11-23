@@ -1,0 +1,74 @@
+:root {
+  --bar-height: 62px;
+  --field-bg: #101e2a;
+  --field-border: #2d4350;
+}
+
+.workspace-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  height: var(--bar-height);
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 3vw, 48px);
+  padding-inline: clamp(14px, 2vw, 32px);
+  background: #0c1721;
+  border-bottom: 1px solid var(--line);
+}
+.workspace-bar .brand { height: auto; gap: 10px; padding: 0; border: 0; }
+.workspace-bar .brand-mark { width: 32px; height: 32px; border-radius: 8px; }
+.workspace-bar nav { display: flex; align-self: stretch; gap: 5px; }
+.workspace-bar nav a {
+  display: grid;
+  place-items: center;
+  padding-inline: clamp(9px, 1.5vw, 22px);
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+.workspace-bar nav a:hover { color: var(--text); background: #14232e; }
+.workspace-bar nav a[aria-current] {
+  color: var(--mint);
+  border-color: var(--mint);
+  background: linear-gradient(0deg, #14302f, transparent 90%);
+}
+.environment { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.app-shell { min-height: calc(100vh - var(--bar-height)); }
+.sidebar { height: calc(100dvh - var(--bar-height)); top: var(--bar-height); }
+.sidebar-heading h2 { margin: 0; font-size: 22px; }
+.page-heading {
+  padding: 3px 0 22px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+}
+.page-heading h1 {
+  font-size: clamp(27px, 2.5vw, 39px);
+  line-height: 1.25;
+  letter-spacing: -.035em;
+  margin: 0 0 8px;
+}
+.page-heading p { line-height: 1.65; }
+.panel { border-color: var(--line); }
+.field-label, .setup label, .library label { font-size: 12px; font-weight: 600; }
+.field-help, .variant-desc, .panel-footnote, .chart-footnote { font-size: 11px; color: var(--muted); }
+.history-heading strong { font-size: 13px; }
+.jump-link { display: none; }
+#results { scroll-margin-top: calc(var(--bar-height) + 10px); }
+:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
+@media (max-width: 900px) {
+  .sidebar { height: auto; top: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  .jump-link { display: inline-block; color: var(--mint); padding: 8px; font-size: 13px; }
+}
+@media (max-width: 620px) {
+  :root { --bar-height: 54px; }
+  .workspace-bar { justify-content: space-between; }
+  .workspace-bar .brand strong { font-size: 12px; letter-spacing: .1em; }
+  .workspace-bar nav a { font-size: 13px; }
+  .environment { display: none; }
+}
+@media (max-width: 480px) {
+  .workspace-bar .brand strong { display: none; }
+  .workspace-bar nav a { padding-inline: 10px; }
+}

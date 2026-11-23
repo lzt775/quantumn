@@ -417,7 +417,6 @@ function attachEvents() {
 }
 
 async function initialize() {
-  $("#clock").textContent = new Date().toLocaleString("zh-CN", { hour: "2-digit", minute: "2-digit" });
   try {
     const meta = await api("/api/meta");
     initializeForm(meta);

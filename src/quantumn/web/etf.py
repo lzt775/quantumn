@@ -52,10 +52,15 @@ def etf_router(outputs, jobs):
 
     @router.get("/options")
     def options():
-        dates = sorted(p.stem for p in (outputs / "etf_forward_v1/sessions").glob("????-??-??.json")
-                       if p.stem <= latest_day().isoformat())
-        return {"tickers": list(INDEX), "indices": INDEX, "latest": latest_day(), "default_day": dates[-1] if dates else latest_day(),
-                "plan_dates": dates}
+        latest = latest_day()
+
+        def available(directory):
+            return {p.stem for p in (outputs / directory).glob("????-??-??.json") if p.stem <= latest.isoformat()}
+
+        frozen = available("etf_forward_v1/sessions")
+        rebuilt = available("etf_rebuilt/plans") - frozen
+        return {"tickers": list(INDEX), "indices": INDEX, "latest": latest, "default_day": max(frozen) if frozen else latest,
+                "plan_dates": sorted(frozen | rebuilt), "reconstructed_dates": sorted(rebuilt)}
 
     @router.get("/reports")
     def history(ticker: Literal["588170", "588060", "515050"]):

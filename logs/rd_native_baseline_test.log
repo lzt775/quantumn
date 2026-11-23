@@ -1,0 +1,29 @@
+E:\Miniconda3\envs\rdagent-etf\Lib\site-packages\fuzzywuzzy\fuzz.py:11: UserWarning: Using slow pure-python SequenceMatcher. Install python-Levenshtein to remove this warning
+  warnings.warn('Using slow pure-python SequenceMatcher. Install python-Levenshtein to remove this warning')
+2026-11-21 16:07:07.538 +08:00 | WARNING  | rdagent.oai.backend.deprec:<module>:37 - azure.identity is not installed.
+2026-11-21 16:08:11.703 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 63.939972162246704 seconds
+2026-11-21 16:08:11.728 +08:00 | INFO     | rdagent.oai.backend.litellm:__init__:57 - {'backend': 'rdagent.oai.backend.LiteLLMAPIBackend', 'chat_model': 'gpt-4-turbo', 'embedding_model': 'text-embedding-3-small', 'enable_response_schema': True, 'max_retry': 10}
+2026-11-21 16:08:11.824 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - [96mToken count: [0m 3340
+2026-11-21 16:08:14.643 +08:00 | INFO     | rdagent.utils.env:__run_with_retry:341 - Running time: 2.7972800731658936 seconds
+2026-11-21 16:08:14.658 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - [96mToken count: [0m 721
+2026-11-21 16:08:14.674 +08:00 | INFO     | rdagent.oai.backend.litellm:_calculate_token_from_messages:70 - [96mToken count: [0m 695
+1day.excess_return_without_cost.annualized_return    0.197091
+1day.excess_return_without_cost.information_ratio    3.212127
+1day.excess_return_without_cost.max_drawdown        -0.008041
+1day.excess_return_without_cost.mean                 0.000828
+1day.excess_return_without_cost.std                  0.003977
+1day.excess_return_with_cost.annualized_return       0.149161
+1day.excess_return_with_cost.information_ratio       2.447721
+1day.excess_return_with_cost.max_drawdown           -0.008601
+1day.excess_return_with_cost.mean                    0.000627
+1day.excess_return_with_cost.std                     0.003950
+1day.ffr                                             1.000000
+1day.pa                                              0.000000
+1day.pos                                             0.000000
+IC                                                   0.008044
+ICIR                                                 0.085902
+l2.train                                             0.992649
+l2.valid                                             0.997447
+Rank IC                                              0.014884
+Rank ICIR                                            0.120142
+Name: 0, dtype: float64

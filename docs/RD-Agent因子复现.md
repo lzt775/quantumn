@@ -1,5 +1,51 @@
 # RD-Agent 三只 ETF 自主探索与因子复现 · Windows 使用手册
 
+## 在网页一键研究
+
+官方联合模式的进程调用顺序、每轮 Agent 分工、编码修正循环和 Debug 入口见[官方联合研究调度图](官方联合研究调度图.md)。
+
+在 Quantumn 项目根目录用网页服务的 Python 环境运行 `python -m quantumn.web.app`，然后打开 [RD 实验室](http://127.0.0.1:8765/rd)。点击「开始实验」后，后台会按所选任务调用服务。
+
+| 页面选择 | 谁提策略 | 谁运行实验 |
+| --- | --- | --- |
+| 官方因子与模型研究 → 联合探索（网页默认） | TradingAgents-CN 研究经理在启动时读入 Quantumn 的训练期基准摘要，提出一次可检验的假设。官方 RD 提案器可以采用、改写或另选假设。 | RD 生成代码，Qlib 使用 Quantumn 准备的行情训练、回测，官方循环给出实验反馈。 |
+| 官方因子与模型研究 → RD 独立探索 | 由 RD 自主提出假设。 | 使用同一官方循环和数据，便于对照。 |
+| 三只 ETF 策略探索 → 联合探索 | TradingAgents-CN 先提假设，RD 决定如何使用并登记公式。 | Quantumn 的 ETF 模拟器计算结果。勾选风险复核会在后段验证结束后再调用 TradingAgents-CN。 |
+| 三只 ETF 策略探索 → RD 独立探索 | RD 自己提出假设和公式。 | 使用同一套 ETF 模拟器，可单独开启回测后风险复核。 |
+
+以上模式均用于历史研究。完整因子实验的编号、指标和模型分支的验证范围见[项目进度](progress.md)。
+
+网页「RD 实验室」默认打开「官方因子与模型研究 · fin_quant」。选轮数，可填写研究问题。网页启动独立进程，直接使用相邻 RD-Agent 仓库的 `QuantRDLoop`、`QUANT_PROP_SETTING` 和官方默认基础因子。提案、因子或模型编码、Qlib 运行与反馈均由该循环执行。问题通过官方研究计划的 `user_instruction` 传入。结果区显示每个实验的假设、原始指标和反馈。运行记录保存在 `outputs/rdagent_fin_quant/<编号>/`，其中 `trace/` 用于官方日志查看器，`workspaces/` 存放实验工作区。
+
+Windows 入口读取 `configs/research.toml` 中的数据目录和版本，使用本机 Qlib 解释器生成官方所需的全量、调试两份 HDF5。首次生成的文件位于 `outputs/rdagent_inputs/`，同一行情版本后续复用，实验工作区与该目录应放在同一卷。官方训练、验证和测试区间来自 RD-Agent 自身配置。模型优先使用 RD-Agent 的 `.env`。三只 ETF 的独立研究继续使用 ETF 日线。
+
+官方联合探索会额外调用一次 TradingAgents-CN 的 A 股研究经理。Quantumn 从配置中的基准读取训练期有效收盘，提供有效记录数和最近最多 20 个收盘间隔的收益。经理看到研究问题、可用字段和训练期摘要，验证及测试数据留给后续实验。原始提案随研究问题进入 RD 官方计划的 `user_instruction`。在运行目录的 `run.json` 中，`research_context` 是给经理的输入，`partner_proposal` 是经理的回复，`experiments` 是 RD 实际执行并记录的实验。若提案调用失败，页面显示中断阶段。
+
+网页依赖相邻 RD-Agent 仓库中的 Windows 适配。RD 解释器需要 `tables pandarallel pyarrow`，Qlib 解释器需要 `pyqlib lightgbm tables pyarrow torch`。本地执行器用 Git for Windows 自带的 Bash 运行官方命令。可设置 `RD_AGENT_ROOT`、`RD_AGENT_PYTHON`、`RD_QLIB_PYTHON` 和 `RD_GIT_BASH` 指定非默认路径。网页默认使用 `qutumn-qlib` 执行 Qlib 实验，`rdagent-etf` 调用模型和调度研究。联合探索还需要 TradingAgents-CN 仓库中的 `cli/local_etf_research.py` 支持 `suggest_quant_research`，以及该项目的模型配置。可用 `TRADINGAGENTS_CN_ROOT` 和 `ETF_RESEARCH_PYTHON` 指定仓库和解释器。
+
+本机 Qlib 环境使用 NumPy 1.26，Parquet 读写已配套安装 `pyarrow==19.0.1`。两个环境都需要能实际导入 PyTables。各实验在自己的工作区记录 MLflow 指标。复用 TradingAgents-CN 的聊天网关时，未指定 `EMBEDDING_MODEL` 会使用本地字符片段哈希计算知识记录的文本相似度；可在 RD-Agent 的 `.env` 中指定网关支持的向量模型以使用语义检索。该设置仅影响研发知识检索，不参与股票因子计算。
+
+选择「三只 ETF 策略探索」，填写问题并点击「开始实验」。默认探索一轮，可选最多三轮。开发期截至 2026-09-16，后段截至 2026-11-17。结果区按阶段列出基线与候选的扣费收益、回撤、费用，保留公式、评审、曲线及报告下载。选择「离线公式回放」可免费逐行校验固定因子与边界样本。
+
+默认选择「联合探索」。每轮先由 TradingAgents-CN 研究整合员提出可检验的假设，输入包括截至开发期末的三只 ETF 价量摘要、可用变量，以及前几轮的开发期结果。摘要使用最近 20 个交易日的拆分调整涨幅、最大单日收益、上涨天数和平均成交额。原始建议及其输入保存在 `round-N/trading_idea.json`。RD 可以采纳、修改或另提策略，决定和理由随公式写入计划，页面及报告中可以对照阅读。每轮联合提案额外调用一次 TradingAgents-CN 模型。
+
+选择「RD 独立探索」可由 RD 自己提出策略和公式，命令行参数为 `--strategy-mode independent`。两种方式都用 quantumn 的同一个 ETF 模拟器回测。两者均可单独勾选「追加回测后风险复核」（`--trading-review`），冻结开发期选择并完成后段验证后，再调用一次 TradingAgents-CN，结果写入 `trading_review.json`。复核失败时仍可打开已生成的回测。
+
+三个仓库应使用包含以上入口的版本，位于同一父目录。网页使用自身的 quantumn 解释器回测，默认从同级环境找 `rdagent-etf` 和 `tradingagents-cn`，也可用 `RD_AGENT_PYTHON`、`ETF_RESEARCH_PYTHON` 指定解释器。模型设置沿用 TradingAgents-CN 的本地 `.env`。
+
+## 在本机用公开行情重建
+
+在 `E:\quantumn` 打开 PowerShell。第一步从上交所取三只 ETF 上市以来截至 2026-11-20 的不复权日线及人民币成交额，原始响应、下载时间和 SHA-256 保存在 `outputs/etf_rebuilt/2026-11-20/`。重复运行会校验已有 CSV。仓库内的已验证公式可直接离线回放。
+
+```powershell
+& E:\Miniconda3\envs\qutumn-qlib\python.exe scripts\rebuild_etf_inputs.py
+& E:\Miniconda3\envs\rdagent-etf\python.exe scripts\rdagent_etf_parity.py --replay configs\etf_close_location_5.txt --as-of 2026-11-20
+& E:\Miniconda3\envs\rdagent-etf\python.exe scripts\explore_etf.py --rounds 1
+& E:\Miniconda3\envs\qutumn-qlib\python.exe scripts\rebuild_etf_plans.py
+```
+
+第三步使用模型网关。已有候选可改传 `--registered <计划路径>` 复算。原历史模拟器可用时仍走原入口；使用交易所重建数据时，回测会独立核算现金与成交，并对照原文档中 367 个交易日、345 笔成交、97.29% 累计净收益和 35.49% 最大回撤。最后一步生成 11 月 19、20 日的三个模拟账户，网页「策略与观点对照」将它们标为「历史重建」。历史重建只作回看，原机冻结时间和原始订单留档仍以交接包为准。
+
 ## 让 Agent 自己提出和检验假设
 
 在本机 PowerShell 运行以下命令，控制台会询问研究问题，回车采用“同样近 20 日上涨约 8%，渐涨与跳涨该如何分配机动仓”。也可以用 `--question "你的问题"` 直接指定。PyCharm 可从 `qutumn` 新建 Python 配置，脚本选 `scripts/explore_etf.py`，解释器选 `rdagent-etf`，工作目录选项目根目录。
@@ -10,7 +56,7 @@ cd E:\qutumn
 ```
 
 1. **提案。** fork 中的 `rdagent/app/qlib_rd_loop/etf_explore.py` 使用 RD-Agent 的假设生成器和模型网关提出可计算的减仓条件。每轮先把假设、理由、公式写入 `round-N/plan.json`，再启动模拟。最多 3 个候选，`--rounds 1` 可以只跑一轮。
-2. **开发期反馈。** 回测由 `qutumn-qlib` 解释器运行，读取截至 2026-09-16 的共同交易日，核对归档日频基线的逐日账户、目标份额和模拟成交。评审根据扣费收益、最大回撤、分 ETF 盈亏、换手、费用与最差月份，选择、弃权或要求下一轮探索。新一轮能看到已完成的开发期结果。完整运行最多 6 次模型调用。
+2. **开发期反馈。** 回测由 `qutumn-qlib` 解释器运行，读取截至 2026-09-16 的共同交易日，核对归档日频基线的逐日账户、目标份额和模拟成交。评审根据扣费收益、最大回撤、分 ETF 盈亏、换手、费用与最差月份，选择、弃权或要求下一轮探索。新一轮能看到已完成的开发期结果。每轮通常调用 RD 两次。登记前使用合成数据检查公式语法与返回类型。提案格式或语法有误可纠正一次，评审格式有误也可纠正一次，三轮最多调用 RD 12 次。可选的 TradingAgents-CN 防御情景分析师在后段验证完成后另调用一次。
 3. **历史后段检查。** 完成提案后，先冻结开发期选择，再对全部登记公式计算截至 2026-11-17 的后段。该段结果仅供人工检查。这段历史在其他研究中用过，独立前瞻效果还需新行情验证。历史实验首日按原模拟器等权建仓；后段延续各自期初的现金和份额。
 4. **看产物。** 在打印的 `outputs/rdagent_exploration/<运行编号>/` 先开 `报告.md`，再看 `validation/comparison.png` 的全程净值、回撤与分界线。各阶段的 `metrics.json`、`*_account.csv`、`*_orders.csv`、`*_targets.csv` 给出逐基金指标与账本。缺乏触发或低于基线的候选同样记录。
 

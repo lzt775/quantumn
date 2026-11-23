@@ -1,7 +1,7 @@
 """Compare frozen ETF simulation plans with research available when each plan was recorded."""
 import argparse
 from contextlib import closing
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 import json
 from pathlib import Path
 import sqlite3
@@ -68,8 +68,12 @@ def daily_event_table(outputs, day, record, database):
 
 def compare(outputs, day):
     session = outputs / "etf_forward_v1" / "sessions" / f"{day}.json"
+    reconstructed = not session.is_file()
+    if reconstructed:
+        session = outputs / "etf_rebuilt/plans" / f"{day}.json"
     data = json.loads(session.read_text(encoding="utf-8-sig"))
-    recorded = datetime.fromisoformat(data["recorded_at"])
+    recorded = datetime.fromisoformat(data["generated_at"] if reconstructed else data["recorded_at"])
+    available_by = datetime.now(timezone.utc) if reconstructed else recorded
     database = outputs / "etf_research/reports.sqlite3"
     views = []
     if database.is_file():
@@ -77,12 +81,15 @@ def compare(outputs, day):
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='etf_views'").fetchone():
                 days = {p["signal_date"] for a in data["accounts"].values() if (p := a.get("plan"))}
                 for signal_day in days:
-                    views.extend(db.execute("""SELECT r.id,r.ticker,r.as_of,r.created_at,v.role,v.contract,v.outcome
+                    rows = db.execute("""SELECT r.id,r.ticker,r.as_of,r.created_at,v.role,v.contract,v.outcome
                         FROM etf_research r JOIN etf_views v ON v.run_id=r.id
-                        WHERE v.forward=1 AND substr(r.as_of,1,10)=? AND r.created_at<=? AND r.as_of<=?
-                        ORDER BY r.created_at DESC,r.id,v.role""", (signal_day, recorded.isoformat(), recorded.isoformat())))
-    lines = [f"# ETF 策略与 Agent 观点对照 · {day}", "",
-             f"计划冻结于 {recorded.isoformat()}。采用同标的、同信号日且冻结前生成的最新一份前瞻报告。"
+                        WHERE v.forward=1 AND substr(r.as_of,1,10)=? ORDER BY r.id,v.role""", (signal_day,))
+                    views.extend(row for row in rows if datetime.fromisoformat(row[2]) <= available_by
+                                 and datetime.fromisoformat(row[3]) <= available_by)
+    views.sort(key=lambda row: datetime.fromisoformat(row[3]), reverse=True)
+    timing = (f"历史重建于 {recorded.isoformat()}。列出本次导出时已留存的同标的、同信号日报告，原计划冻结时刻未知。"
+              if reconstructed else f"计划冻结于 {recorded.isoformat()}。采用同标的、同信号日且冻结前生成的最新一份前瞻报告。")
+    lines = [f"# ETF 策略与 Agent 观点对照 · {day}", "", timing +
              "策略状态和目标权重来自模拟账本；Agent 方向评价五日相对跟踪指数收益。核验结果取自本次导出时的复盘库。", "",
              "| 账户 | ETF | 信号日 → 执行日 | 策略状态 | 目标权重 | Agent 观点及核验 |",
              "|---|---|---|---:|---:|---|"]
@@ -93,7 +100,7 @@ def compare(outputs, day):
             continue
         for code, weight in zip(data["codes"], plan["target_weight"], strict=True):
             matches = [v for v in views if v[1] == code and v[2][:10] == plan["signal_date"]]
-            summary = "冻结前无匹配的前瞻报告"
+            summary = "无对应信号日的前瞻报告" if reconstructed else "冻结前无匹配的前瞻报告"
             if matches:
                 entries = []
                 for rid, _, _, _, role, contract, outcome in matches:
@@ -106,7 +113,8 @@ def compare(outputs, day):
                 summary = "；".join(entries) + f" · {matches[0][0]}"
             lines.append(f"| {account} | {code} | {plan['signal_date']} → {plan['execute_on']} | "
                          f"{plan['state'][code]:g} | {weight:.2%} | {summary} |")
-    lines.extend(daily_event_table(outputs, day, data, database))
+    if not reconstructed:
+        lines.extend(daily_event_table(outputs, day, data, database))
     return "\n".join(lines) + "\n"
 
 
@@ -118,7 +126,7 @@ if __name__ == "__main__":
     try:
         report = compare(args.outputs, args.date.isoformat())
     except FileNotFoundError:
-        parser.exit(1, "所选日期没有已冻结的模拟计划。\n")
+        parser.exit(1, "所选日期没有模拟计划。\n")
     path = args.outputs / "etf_research" / f"策略观点对照_{args.date}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     write_text(path, report)

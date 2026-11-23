@@ -1,0 +1,16 @@
+[9380:MainThread](2026-11-21 15:46:52,309) INFO - qlib.Initialization - [config.py:452] - default_conf: client.
+2026/11/21 15:46:53 INFO mlflow.agent.hint: Load the `mlflow-trace-instrumentation` skill at E:\Miniconda3\envs\qutumn-qlib\Lib\site-packages\mlflow\assistant\skills\mlflow-trace-instrumentation\SKILL.md before writing any tracing code; it ships with this MLflow install. Set MLFLOW_DISABLE_AGENT_HINT=1 to silence this.
+[9380:MainThread](2026-11-21 15:46:53,195) INFO - qlib.Initialization - [__init__.py:75] - qlib successfully initialized based on client settings.
+[9380:MainThread](2026-11-21 15:46:53,196) INFO - qlib.Initialization - [__init__.py:77] - data_path={'__DEFAULT_FREQ': WindowsPath('E:/quantumn/qlib_data/cn_data_2026-11-16')}
+Traceback (most recent call last):
+  File "E:\quantumn\scripts\run_rd_quant.py", line 81, in <module>
+    run(args.output_dir, args.rounds, args.question)
+  File "E:\quantumn\scripts\run_rd_quant.py", line 43, in run
+    meta["data_inputs"] = prepare(upstream, Path(__file__).resolve().parents[1])
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\quantumn\scripts\rd_windows.py", line 36, in prepare
+    stage.mkdir()
+    ^^^^^^^^^^^^^^
+  File "E:\Miniconda3\envs\rdagent-etf\Lib\subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['E:\\Miniconda3\\envs\\qutumn-qlib\\python.exe', 'E:\\RD-Agent\\rdagent\\scenarios\\qlib\\experiment\\factor_data_template\\generate.py']' returned non-zero exit status 4294967295.

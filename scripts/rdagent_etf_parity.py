@@ -20,6 +20,7 @@ from dotenv import dotenv_values
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from track_etf_forward import ARCHIVE, FIELDS, history
+from rebuild_etf_inputs import SNAPSHOT, multiplier, read_snapshot
 from quantumn.strategies.etf_forward_v1 import close_location_scores
 
 SCENARIO = """Implement one numeric expression for a single ETF's chronologically sorted daily Series.
@@ -103,8 +104,10 @@ def generate(upstream, credentials, previous):
             raise ValueError("纠错输入必须是存在数值差异的实验目录")
         rows = pd.read_csv(previous / "daily_parity.csv")
         bad = rows.loc[~rows.match, ["ticker", "date", "reference", "rdagent", "diagnostic"]]
-        feedback = ("These rows failed the comparison. A zero intraday range must contribute a finite "
-                    "zero location before the rolling sum, while retaining its traded amount.\n" +
+        feedback = ("These rows failed the comparison. For high==low the ENTIRE daily location must equal 0: "
+                    "guard the full normalized location (including its subtraction of 1) with "
+                    "WHERE(high > low, <entire location>, 0). A guard on only its denominator, "
+                    "fraction or final rolling sum is insufficient. The day's amount remains in the denominator.\n" +
                     bad.head(8).to_string(index=False))
         code = (previous / "expression.txt").read_text(encoding="utf-8")
         failed.append(SimpleNamespace(implementation=SimpleNamespace(all_codes=code), feedback=feedback))
@@ -145,17 +148,22 @@ def calculate(expression, frame):
 
 
 def reconcile(expression, dest, as_of):
-    frames = history()
-    for path in sorted((ROOT / "outputs/etf_forward_v1/sessions").glob("????-??-??.json")):
+    original_archive = (ARCHIVE / "intraday/tencent_588170_101.json").is_file()
+    frames = history() if original_archive else read_snapshot()
+    sessions = (ROOT / "outputs/etf_forward_v1/sessions").glob("????-??-??.json") if original_archive else []
+    for path in sorted(sessions):
         if path.stem > as_of:
             continue
         session = json.loads(path.read_text(encoding="utf-8"))
         for code, frame in frames.items():
             frame.loc[session["date"]] = [session["quotes"][code][field] for field in FIELDS]
+    if not original_archive and as_of > min(frame.index[-1] for frame in frames.values()):
+        raise ValueError("回放截止日晚于重建行情的最后交易日")
     frames = {code: frame.loc[:as_of].copy() for code, frame in frames.items()}
     if any(frame.empty for frame in frames.values()):
         raise ValueError("截止日需要覆盖三只 ETF 上市后的样本")
-    audit = pd.read_csv(ARCHIVE / "allocation_signals/close_signal/price_audit.csv", dtype={"etf": str})
+    audit = (pd.read_csv(ARCHIVE / "allocation_signals/close_signal/price_audit.csv", dtype={"etf": str})
+             if original_archive else None)
     sample = pd.DataFrame({"high": [2, 3, 2, 4, 2, 5, 2], "low": [1, 1, 2, 2, 1, 2, 1],
                            "close": [2, 2, 2, 3, 1, 4, 2], "amount_cny": [0, 0, 0, 0, 0, 8, 10]},
                           index=pd.Index(["case-" + str(i) for i in range(1, 8)], name="date"))
@@ -173,7 +181,8 @@ def reconcile(expression, dest, as_of):
         table["ticker"] = code
         table["warmup"] = np.arange(len(frame)) < 4
         table["flat"] = frame.high == frame.low
-        multipliers = audit[audit.etf == code].set_index("date").multiplier
+        multipliers = (audit[audit.etf == code].set_index("date").multiplier if original_archive
+                       else multiplier(frame.index, code))
         split = multipliers.diff().fillna(0).ne(0).reindex(frame.index, fill_value=False)
         table["split_day"] = split
         table["split_window"] = split.rolling(5, min_periods=1).max().astype(bool)
@@ -187,13 +196,14 @@ def reconcile(expression, dest, as_of):
         records.append(table)
     rows = pd.concat(records).rename_axis("date").reset_index()
     rows.to_csv(dest / "daily_parity.csv", index=False, encoding="utf-8-sig")
-    return {"rows_by_ticker": rows.groupby("ticker").size().to_dict(),
+    return {"data_source": str(ARCHIVE if original_archive else SNAPSHOT), "rows_by_ticker": rows.groupby("ticker").size().to_dict(),
             "mismatches": int((~rows.match).sum()), "max_abs_error": rows.abs_error.max(),
             "input_digest": hashlib.sha256(rows[["date", "ticker", *FIELDS]].to_csv(index=False).encode()).hexdigest()}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, help="本次因子校验的新目录")
     parser.add_argument("--upstream", type=Path, default=ROOT.parent / "RD-Agent")
     parser.add_argument("--credentials", type=Path, default=ROOT.parent / "TradingAgents-CN/.env")
     mode = parser.add_mutually_exclusive_group()
@@ -210,7 +220,7 @@ def main():
     elif previous:
         original = json.loads((previous / "run.json").read_text(encoding="utf-8"))
     as_of = str(args.as_of or original.get("as_of") or datetime.now().date())
-    dest = ROOT / "outputs/rdagent_etf" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    dest = (args.output_dir or ROOT / "outputs/rdagent_etf" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")).resolve()
     dest.mkdir(parents=True)
     os.chdir(dest)
     start = perf_counter()
@@ -227,7 +237,7 @@ def main():
             expression = generate(upstream, credentials, previous)
         (dest / "expression.txt").write_text(expression, encoding="utf-8")
         meta.update(reconcile(expression, dest, as_of))
-        if original.get("as_of") == as_of and original.get("input_digest") != meta["input_digest"]:
+        if original.get("as_of") == as_of and "input_digest" in original and original["input_digest"] != meta["input_digest"]:
             raise ValueError("回放输入与原记录不一致")
         meta["status"] = "pass" if meta["mismatches"] == 0 else "mismatch"
     finally:

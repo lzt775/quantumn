@@ -135,6 +135,86 @@ class WebDashboardTest(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/etf/reports/515050/{rid}/preview").status_code, 404)
         self.assertEqual(self.client.post("/api/etf/jobs", json=dict(params, feeds=["finnhub"])).status_code, 400)
 
+    def test_rd_partial_review_keeps_backtest_accessible(self):
+        from subprocess import CompletedProcess
+
+        self.assertEqual(self.client.get("/rd").status_code, 200)
+        self.assertIn('href="/rd"', self.client.get("/etf").text)
+        self.assertEqual(self.client.post("/api/rd/jobs", json={"rounds": 4}).status_code, 422)
+
+        def simulate(cmd, **kwargs):
+            self.assertIn("--trading-review", cmd)
+            directory = Path(cmd[cmd.index("--output-dir") + 1])
+            directory.mkdir(parents=True)
+            (directory / "run.json").write_text('{"status":"review_failed"}')
+            (directory / "报告.md").write_text("量化回测已保存", encoding="utf-8")
+            return CompletedProcess(cmd, 1)
+
+        with patch("quantumn.web.rd.interpreter", return_value=sys.executable), patch("quantumn.web.rd.subprocess.run", side_effect=simulate):
+            response = self.client.post("/api/rd/jobs", json={"question": "比较减仓条件", "trading_review": True})
+            self.assertEqual(response.status_code, 202)
+            task = response.json()
+            deadline = time.monotonic() + 5
+            while task["status"] in ("queued", "running") and time.monotonic() < deadline:
+                time.sleep(.05)
+                task = self.client.get("/api/jobs/" + task["id"]).json()
+        self.assertEqual(task["status"], "completed", task)
+        base = "/api/rd/runs/explore/" + task["result"]["run_id"]
+        self.assertEqual(self.client.get(base).json()["status"], "review_failed")
+        self.assertIn("量化回测", self.client.get(base + "/files/report").text)
+        self.assertEqual(self.client.get(base + "/files/chart").status_code, 404)
+        self.assertEqual(self.client.get(base + "/files/run.json").status_code, 422)
+
+    def test_rd_joint_and_independent_proposal_routing(self):
+        from subprocess import CompletedProcess
+
+        for payload, mode in (({}, "joint"), ({"strategy_mode": "independent"}, "independent"),
+                              ({"mode": "fin_quant"}, "joint"),
+                              ({"mode": "fin_quant", "strategy_mode": "independent"}, "independent")):
+            with self.subTest(mode=mode), patch("quantumn.web.rd.interpreter", return_value=sys.executable) as lookup, \
+                    patch("quantumn.web.rd.subprocess.run", return_value=CompletedProcess([], 0)) as run:
+                job = self.client.post("/api/rd/jobs", json=payload).json()
+                deadline = time.monotonic() + 5
+                while job["status"] in ("queued", "running") and time.monotonic() < deadline:
+                    time.sleep(.02)
+                    job = self.client.get("/api/jobs/" + job["id"]).json()
+                self.assertEqual(job["status"], "completed")
+                cmd = run.call_args.args[0]
+                self.assertEqual(cmd[cmd.index("--strategy-mode") + 1], mode)
+                self.assertEqual("--trading-python" in cmd, mode == "joint")
+                self.assertNotIn("--trading-review", cmd)
+                self.assertEqual(lookup.call_count, 2 if mode == "joint" else 1)
+
+    def test_official_rd_job_and_saved_trace(self):
+        from subprocess import CompletedProcess
+
+        def finish(cmd, **kwargs):
+            self.assertTrue(cmd[1].endswith("run_rd_quant.py"))
+            self.assertIn("--question=低波动因子", cmd)
+            self.assertEqual(cmd[cmd.index("--rounds") + 1], "2")
+            folder = Path(cmd[cmd.index("--output-dir") + 1])
+            folder.mkdir(parents=True)
+            (folder / "run.json").write_text(json.dumps({
+                "status": "completed", "strategy_mode": "joint", "partner_proposal": {"idea": "比较低波动组"},
+                "experiments": [{"hypothesis": "低波动", "decision": False}]
+            }), encoding="utf-8")
+            return CompletedProcess(cmd, 0)
+
+        with patch("quantumn.web.rd.interpreter", return_value=sys.executable), \
+                patch("quantumn.web.rd.subprocess.run", side_effect=finish):
+            job = self.client.post("/api/rd/jobs", json={"mode": "fin_quant", "question": "低波动因子", "rounds": 2}).json()
+            rid = job["run_id"]
+            deadline = time.monotonic() + 5
+            while job["status"] in ("queued", "running") and time.monotonic() < deadline:
+                time.sleep(.02)
+                job = self.client.get("/api/jobs/" + job["id"]).json()
+        self.assertEqual(job["status"], "completed", job)
+        detail = self.client.get("/api/rd/runs/fin_quant/" + rid).json()
+        self.assertEqual(detail["experiments"][0]["decision"], False)
+        self.assertEqual(detail["partner_proposal"]["idea"], "比较低波动组")
+        history = self.client.get("/api/rd/runs").json()
+        self.assertEqual(next(item for item in history if item["id"] == rid)["strategy_mode"], "joint")
+
     def test_existing_comparison_and_preview_pagination(self):
         comparisons = self.client.get("/api/comparisons").json()
         self.assertTrue(comparisons)

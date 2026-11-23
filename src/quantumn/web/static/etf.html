@@ -3,22 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#09121d">
   <title>ETF 研究工作台 · Quantumn</title>
   <link rel="icon" href="/assets/favicon.svg">
   <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/workspace.css">
   <link rel="stylesheet" href="/assets/etf.css">
   <script defer src="/assets/etf.js"></script>
 </head>
 <body>
-  <header class="workspace-nav">
-    <a href="/" class="wordmark">QUANTUMN</a>
-    <nav aria-label="工作区"><a href="/">因子实验台</a><a href="/etf" aria-current="page">ETF 研究</a></nav>
+  <header class="workspace-bar">
+    <a class="brand" href="/" aria-label="Quantumn 首页"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><strong>QUANTUMN</strong></a>
+    <nav aria-label="研究工作区"><a href="/">因子实验台</a><a href="/etf" aria-current="page">ETF 研究</a><a href="/rd">RD 实验室</a></nav>
+    <div class="environment"><span class="live-indicator"><span></span>本地研究环境</span></div>
   </header>
-  <main class="workspace">
-    <h1>ETF 研究工作台</h1>
-    <div class="desk">
-      <section class="panel setup" aria-labelledby="setup-title">
-        <h2 id="setup-title">运行研究</h2>
+  <div class="app-shell">
+    <aside class="sidebar" aria-labelledby="setup-title">
+      <div class="sidebar-scroll setup">
+        <div class="sidebar-heading"><h2 id="setup-title">新建研究</h2><a class="jump-link" href="#results">查看报告 ↓</a></div>
         <form id="research">
           <label>任务<select id="mode">
             <option value="daily">收盘日报</option><option value="deep">深度归因</option>
@@ -29,7 +31,7 @@
           <label id="ticker-field">研究标的<select id="ticker"></select></label>
           <label id="day-field">截至日期<input id="day" type="date" required></label>
           <label id="start-field">观察起始日（可选）<input id="start" type="date"></label>
-          <label id="plan-field" hidden>已冻结的计划日<select id="plan"></select></label>
+          <label id="plan-field" hidden>模拟计划日<select id="plan"></select></label>
           <div id="rounds" class="paired" hidden>
             <label>多空辩论轮数<input id="debate" type="number" min="1" value="1" required></label>
             <label>风险讨论轮数<input id="risk" type="number" min="1" value="1" required></label>
@@ -50,21 +52,26 @@
         </form>
         <p id="job-status" role="status" aria-live="polite"></p>
         <div id="job-results"></div>
-      </section>
-      <div class="reading">
-        <section class="panel library">
-          <div class="section-head"><h2>历史报告</h2><button class="ghost-button" id="refresh">刷新</button></div>
-          <div class="library-fields">
-            <label>筛选标的<select id="history-ticker"></select></label>
-            <label>选择记录<select id="history"></select></label>
-          </div>
-        </section>
-        <section class="panel reader" aria-labelledby="report-title">
-          <div class="section-head"><h2 id="report-title">报告预览</h2><div class="downloads" id="downloads"></div></div>
-          <article id="preview" aria-live="polite">正在读取本地记录…</article>
-        </section>
       </div>
-    </div>
-  </main>
+    </aside>
+    <main class="main-content" id="results">
+      <div class="page-content">
+        <div class="page-heading"><div><h1>ETF 研究工作台</h1><p>按标的查阅历史报告，核对行情、基金季报与研究观点。</p></div></div>
+        <div class="reading">
+          <section class="panel library">
+            <div class="section-head"><h2>历史报告</h2><button class="ghost-button" id="refresh">刷新</button></div>
+            <div class="library-fields">
+              <label>筛选标的<select id="history-ticker"></select></label>
+              <label>选择记录<select id="history"></select></label>
+            </div>
+          </section>
+          <section class="panel reader" aria-labelledby="report-title">
+            <div class="section-head"><h2 id="report-title">报告预览</h2><div class="downloads" id="downloads"></div></div>
+            <article id="preview" aria-live="polite">正在读取本地记录…</article>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
 </body>
 </html>

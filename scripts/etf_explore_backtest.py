@@ -4,12 +4,17 @@ import ast
 import json
 import operator
 from pathlib import Path
+import sys
 
 import numpy as np
 import pandas as pd
 
-from study_etf_trend_eligibility import CORE, CODES, HISTORY, INITIAL_CASH, plt, run_account, verify, weights
-from quantumn.strategies.etf_forward_v1 import close_location_scores
+import matplotlib.pyplot as plt
+from quantumn.strategies.etf_allocation import weights
+from quantumn.strategies.etf_forward_v1 import CODES, close_location_scores
+from rebuild_etf_inputs import SNAPSHOT, multiplier, read_snapshot
+from etf_rebuilt_account import INITIAL_CASH, run_daily
+from track_etf_forward import ARCHIVE as CORE
 
 
 def signal(expression, fields):
@@ -67,21 +72,52 @@ def signal(expression, fields):
     return result
 
 
-def simulate(plan, dest, phase):
-    # The development worker truncates the input before computing any signals or accounts.
-    end = plan["cutoff"] if phase == "development" else plan["end"]
-    nav = pd.read_csv(HISTORY / "common_adjusted_nav.csv", index_col="date")[list(CODES)].loc[:end]
-    quotes = {c: pd.read_csv(HISTORY / f"{c}_exchange.csv", index_col="date").loc[nav.index] for c in CODES}
+def market_inputs(end):
+    nav, days = None, None
+    if (CORE / "frequency/frequency.py").is_file():
+        from study_etf_trend_eligibility import HISTORY
+        nav = pd.read_csv(HISTORY / "common_adjusted_nav.csv", index_col="date")[list(CODES)].loc[:end]
+        quotes = {c: pd.read_csv(HISTORY / f"{c}_exchange.csv", index_col="date").loc[nav.index] for c in CODES}
+        audit = pd.read_csv(CORE / "allocation_signals/close_signal/price_audit.csv", dtype={"etf": str})
+        mult = audit.pivot(index="date", columns="etf", values="multiplier").loc[nav.index, list(CODES)]
+        days = set(pd.read_csv(CORE / "breadth/breadth.csv").date) & set(nav.index)
+    else:
+        full = read_snapshot()
+        common = full[CODES[0]].loc[:end].index
+        if common.empty or common[-1] != end:
+            raise ValueError(f"重建行情未覆盖 {end}")
+        quotes = {c: full[c].loc[common] for c in CODES}
+        mult = pd.DataFrame({c: multiplier(common, c) for c in CODES})
     opening, closing = [pd.DataFrame({c: q[col] for c, q in quotes.items()}) for col in ("open", "close")]
-    audit = pd.read_csv(CORE / "allocation_signals/close_signal/price_audit.csv", dtype={"etf": str})
-    mult = audit.pivot(index="date", columns="etf", values="multiplier").loc[nav.index, list(CODES)]
     level = (closing * 1000).round() * mult
+    return quotes, opening, closing, level, nav, days
+
+
+def development_evidence(cutoff):
+    quotes, _, _, level, _, _ = market_inputs(cutoff)
+    window = level.tail(21)
+    if len(window) != 21 or window.index[-1] != cutoff:
+        raise ValueError("开发期末缺少完整的 20 日收益窗口")
+    returns = window.pct_change(fill_method=None).iloc[1:]
+    return dict(as_of=cutoff, first_close=window.index[0], sessions=20, etfs={
+        c: dict(return_pct=round(float(100 * (window[c].iloc[-1] / window[c].iloc[0] - 1)), 3),
+                largest_daily_return_pct=round(float(100 * returns[c].max()), 3),
+                positive_days=int(returns[c].gt(0).sum()),
+                mean_amount_cny=round(float(quotes[c].loc[returns.index, "amount_cny"].mean()), 2))
+        for c in CODES})
+
+
+def simulate(plan, dest, phase):
+    end = plan["cutoff"] if phase == "development" else plan["end"]
+    quotes, opening, closing, level, nav, days = market_inputs(end)
+    archived = nav is not None
+    if archived:
+        from study_etf_trend_eligibility import run_account, verify
     fields = {"r": level.pct_change(fill_method=None),
               "amount": pd.DataFrame({c: q.amount_cny for c, q in quotes.items()})}
     gain = level.pct_change(20, fill_method=None)
     cohort = (gain >= plan["gain_low"]) & (gain <= plan["gain_high"])
     ranks = close_location_scores(quotes).rank(axis=1)
-    days = set(pd.read_csv(CORE / "breadth/breadth.csv").date) & set(nav.index)
     start_amount = INITIAL_CASH
     report, curves = [], {}
     refdir = CORE / "allocation_signals/trend_zone"
@@ -100,9 +136,20 @@ def simulate(plan, dest, phase):
             base = weights("A", gain.iloc[i].gt(0).to_numpy(), ranks.iloc[i].to_numpy(), core)
             return np.where(cut.iloc[i], core + (base - core) * .5, base)
 
-        daily, fills, targets = run_account(key, .10, nav, opening, closing, days, policy, band=.05)
-        verify(daily, fills, closing)
-        if key == "baseline":
+        if archived:
+            daily, fills, targets = run_account(key, .10, nav, opening, closing, days, policy, band=.05)
+            verify(daily, fills, closing)
+        else:
+            daily, fills, targets = run_daily(key, opening, closing, policy)
+            if key == "baseline" and end == "2026-11-17":
+                # Independent rounded checkpoints in docs/三只ETF分配信号.md.
+                equity = daily.equity
+                observed = [100*(equity.iloc[-1]/INITIAL_CASH-1),
+                            100*(1-equity/equity.cummax().clip(lower=INITIAL_CASH)).max()]
+                np.testing.assert_allclose(observed, [97.29, 35.49], rtol=0, atol=.005)
+                if len(daily) != 367 or len(fills) != 345:
+                    raise ValueError("重建基线与原文档的交易日数或成交笔数不符")
+        if archived and key == "baseline":
             for actual, file, idx in ((daily, "accounts", ["date"]), (targets, "targets", ["execution_date", "etf"])):
                 old = pd.read_csv(refdir / (file + ".csv"), dtype={"etf": str}).query("scenario=='daily_binary_0.00'")
                 daycol = idx[0]
@@ -133,7 +180,7 @@ def simulate(plan, dest, phase):
         monthly = (1 + ret).groupby(equity.index.str[:7]).prod() - 1
         used = targets.loc[~targets.initial & targets.execution_date.isin(period.index)]
         triggers = {code: int(cut.loc[used.loc[used.etf == code, "signal_date"], code].sum()) for code in CODES}
-        row = dict(id=key, from_day=period.index[0], to_day=period.index[-1],
+        row = dict(id=key, data_source=str(CORE if archived else SNAPSHOT), from_day=period.index[0], to_day=period.index[-1],
                    net_pct=float(100*(equity.iloc[-1]/start_amount-1)),
                    max_drawdown_pct=float(100*(1-equity/equity.cummax().clip(lower=start_amount)).max()),
                    avg_invested_pct=float(100*(1-period.cash_weight.mean())), cost_cny=float((period.fees+period.slippage).sum()),
@@ -161,6 +208,20 @@ def simulate(plan, dest, phase):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("plan", type=Path)
-    parser.add_argument("phase", choices=("development", "validation"))
+    parser.add_argument("phase", choices=("development", "validation", "evidence", "check-expression"))
     args = parser.parse_args()
-    simulate(json.loads(args.plan.read_text(encoding="utf-8")), args.plan.parent / args.phase, args.phase)
+    if args.phase == "check-expression":
+        # Syntax and return type only. No market data is exposed to the proposer.
+        series = pd.DataFrame({"ETF": np.linspace(.002, .02, 41)})
+        try:
+            signal(json.load(sys.stdin)["expression"], {"r": series, "amount": series * 1e9})
+        except (SyntaxError, ArithmeticError, ValueError) as exc:
+            print(json.dumps({"error": str(exc)}))
+        else:
+            print("{}")
+        sys.exit()
+    plan = json.loads(args.plan.read_text(encoding="utf-8"))
+    if args.phase == "evidence":
+        print(json.dumps(development_evidence(plan["cutoff"]), allow_nan=False))
+    else:
+        simulate(plan, args.plan.parent / args.phase, args.phase)
