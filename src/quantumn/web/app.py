@@ -87,6 +87,15 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
 
+    @app.post("/api/jobs/{job_id}/stop")
+    def stop_job(job_id: str) -> dict:
+        try:
+            return jobs.cancel(job_id)
+        except KeyError:
+            raise HTTPException(404, "任务不存在") from None
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from None
+
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str) -> dict:
         try:

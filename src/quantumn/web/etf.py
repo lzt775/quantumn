@@ -125,8 +125,8 @@ def etf_router(outputs, jobs):
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
 
-        def run():
-            process = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, PYTHONUTF8="1"), capture_output=True, encoding="utf-8")
+        def run(job_id):
+            process = jobs.run_process(job_id, cmd, cwd=ROOT, env=dict(os.environ, PYTHONUTF8="1"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
             if process.returncode:
                 lines = process.stderr.strip().splitlines()
                 reason = lines[-1] if lines else "请检查数据和运行环境"

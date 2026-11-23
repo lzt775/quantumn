@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/assets/style.css">
   <link rel="stylesheet" href="/assets/workspace.css">
   <link rel="stylesheet" href="/assets/etf.css">
+  <script defer src="/assets/job-controls.js"></script>
   <script defer src="/assets/etf.js"></script>
 </head>
 <body>
@@ -49,6 +50,8 @@
           <label id="overseas-field" hidden>海外公司代码<input id="overseas" placeholder="如 NVDA, AMD"></label>
           <label id="review-field" hidden>复盘行情<select id="review-feed"><option value="online">本地归档与公开行情</option><option value="local">仅本地归档</option></select></label>
           <button id="submit" class="run-button" disabled>开始运行 <span aria-hidden="true">→</span></button>
+          <button type="button" id="stop-job" class="ghost-button" hidden>停止任务</button>
+          <small id="job-time" aria-live="off"></small>
         </form>
         <p id="job-status" role="status" aria-live="polite"></p>
         <div id="job-results"></div>

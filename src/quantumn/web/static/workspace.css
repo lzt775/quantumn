@@ -72,3 +72,5 @@
   .workspace-bar .brand strong { display: none; }
   .workspace-bar nav a { padding-inline: 10px; }
 }
+#job-time:empty, #stop-job[hidden] { display: none; }
+#job-time { color: var(--muted); font-variant-numeric: tabular-nums; }

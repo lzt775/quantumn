@@ -4,12 +4,13 @@ import csv
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
@@ -136,6 +137,47 @@ class WebDashboardTest(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/etf/reports/515050/{rid}/preview").status_code, 404)
         self.assertEqual(self.client.post("/api/etf/jobs", json=dict(params, feeds=["finnhub"])).status_code, 400)
 
+    def test_stop_queued_and_running_research(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            port_file = root / "port"
+            child = (
+                "import socket,time; from pathlib import Path; "
+                "s=socket.socket(); s.bind(('127.0.0.1',0)); s.listen(); "
+                f"Path({str(port_file)!r}).write_text(str(s.getsockname()[1])); time.sleep(30)"
+            )
+            (scripts / "rdagent_etf_parity.py").write_text(
+                f"import subprocess,sys; subprocess.run([sys.executable,'-c',{child!r}])", encoding="utf-8"
+            )
+            with patch("quantumn.web.rd.ROOT", root), patch("quantumn.web.rd.interpreter", return_value=sys.executable):
+                running = self.client.post("/api/rd/jobs", json={"mode": "replay"}).json()
+                try:
+                    deadline = time.monotonic() + 10
+                    while not port_file.exists() and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    port = int(port_file.read_text())
+                    queued = self.client.post("/api/rd/jobs", json={"mode": "replay"}).json()
+                    cancelled = self.client.post(f"/api/jobs/{queued['id']}/stop").json()
+                    self.assertEqual(cancelled["status"], "cancelled")
+                    self.assertNotIn("started_at", cancelled)
+                finally:
+                    self.client.post(f"/api/jobs/{running['id']}/stop")
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                job = self.client.get(f"/api/jobs/{running['id']}").json()
+                if job["status"] == "cancelled":
+                    break
+                time.sleep(.05)
+            self.assertEqual(job["status"], "cancelled")
+            self.assertLessEqual(job["started_at"], job["finished_at"])
+            with socket.socket() as probe:
+                probe.settimeout(.3)
+                self.assertNotEqual(probe.connect_ex(("127.0.0.1", port)), 0)
+            record = self.client.get("/api/rd/runs/replay/" + running["run_id"]).json()
+            self.assertEqual(record["status"], "cancelled")
+
     def test_rd_partial_review_keeps_backtest_accessible(self):
         from subprocess import CompletedProcess
 
@@ -143,7 +185,7 @@ class WebDashboardTest(unittest.TestCase):
         self.assertIn('href="/rd"', self.client.get("/etf").text)
         self.assertEqual(self.client.post("/api/rd/jobs", json={"rounds": 4}).status_code, 422)
 
-        def simulate(cmd, **kwargs):
+        def simulate(job_id, cmd, **kwargs):
             self.assertIn("--trading-review", cmd)
             directory = Path(cmd[cmd.index("--output-dir") + 1])
             directory.mkdir(parents=True)
@@ -151,7 +193,7 @@ class WebDashboardTest(unittest.TestCase):
             (directory / "报告.md").write_text("量化回测已保存", encoding="utf-8")
             return CompletedProcess(cmd, 1)
 
-        with patch("quantumn.web.rd.interpreter", return_value=sys.executable), patch("quantumn.web.rd.subprocess.run", side_effect=simulate):
+        with patch("quantumn.web.rd.interpreter", return_value=sys.executable), patch("quantumn.web.service.JobManager.run_process", side_effect=simulate):
             response = self.client.post("/api/rd/jobs", json={"question": "比较减仓条件", "trading_review": True})
             self.assertEqual(response.status_code, 202)
             task = response.json()
@@ -172,25 +214,29 @@ class WebDashboardTest(unittest.TestCase):
         self.assertEqual(self.client.post("/api/rd/jobs", json={"mode": "fin_quant", "strategy_mode": "reports"}).status_code, 422)
         self.assertIn("csi300", self.client.get("/api/rd/markets").json())
         self.assertEqual(self.client.post("/api/rd/jobs", json={"mode":"fin_quant","symbols":["SH588170"]}).status_code, 422)
-        with patch("quantumn.web.rd.account_sessions", return_value=["2026-09-15","2026-10-30"]):
+        window = Mock(DEFAULT_CUTOFF="2026-09-15", DEFAULT_END="2026-10-30")
+        window.account_sessions.return_value = ["2026-09-15", "2026-10-30"]
+        window.validate_window.side_effect = ValueError("截止日期顺序无效")
+        with patch("quantumn.web.rd.research_window", return_value=window):
             self.assertEqual(self.client.get("/api/rd/calendar").json()["sessions"][-1], "2026-10-30")
             self.assertEqual(self.client.post("/api/rd/jobs", json={"cutoff":"2026-10-30","end":"2026-09-15"}).status_code, 422)
+        window.validate_window.side_effect = None
         for payload, mode in (({"ticker":"588170","cutoff":"2026-09-15","end":"2026-10-30"}, "joint"),
                               ({"strategy_mode": "reports","report_as_of":"2026-11-20"}, "reports"), ({"strategy_mode": "independent"}, "independent"),
                               ({"mode": "fin_quant"}, "joint"),
                               ({"mode": "fin_quant", "symbols":["SH600000"]}, "joint"),
                               ({"mode": "fin_quant", "ticker":"588170"}, "joint"),
                               ({"mode": "fin_quant", "strategy_mode": "independent"}, "independent")):
-            with self.subTest(mode=mode), patch("quantumn.web.rd.account_sessions", return_value=["2026-09-15","2026-10-30"]), \
+            with self.subTest(mode=mode), patch("quantumn.web.rd.research_window", return_value=window), \
                     patch("quantumn.web.rd.interpreter", return_value=sys.executable) as lookup, \
-                    patch("quantumn.web.rd.subprocess.run", return_value=CompletedProcess([], 0)) as run:
+                    patch("quantumn.web.service.JobManager.run_process", return_value=CompletedProcess([], 0)) as run:
                 job = self.client.post("/api/rd/jobs", json=payload).json()
                 deadline = time.monotonic() + 5
                 while job["status"] in ("queued", "running") and time.monotonic() < deadline:
                     time.sleep(.02)
                     job = self.client.get("/api/jobs/" + job["id"]).json()
                 self.assertEqual(job["status"], "completed")
-                cmd = run.call_args.args[0]
+                cmd = run.call_args.args[1]
                 if payload.get("symbols"):
                     self.assertEqual(cmd[cmd.index("--symbols")+1], "SH600000")
                 self.assertEqual(cmd[cmd.index("--strategy-mode") + 1], mode)
@@ -207,7 +253,7 @@ class WebDashboardTest(unittest.TestCase):
     def test_official_rd_job_and_saved_trace(self):
         from subprocess import CompletedProcess
 
-        def finish(cmd, **kwargs):
+        def finish(job_id, cmd, **kwargs):
             self.assertTrue(cmd[1].endswith("run_rd_quant.py"))
             self.assertIn("--question=低波动因子", cmd)
             self.assertEqual(cmd[cmd.index("--rounds") + 1], "2")
@@ -220,7 +266,7 @@ class WebDashboardTest(unittest.TestCase):
             return CompletedProcess(cmd, 0)
 
         with patch("quantumn.web.rd.interpreter", return_value=sys.executable), \
-                patch("quantumn.web.rd.subprocess.run", side_effect=finish):
+                patch("quantumn.web.service.JobManager.run_process", side_effect=finish):
             job = self.client.post("/api/rd/jobs", json={"mode": "fin_quant", "question": "低波动因子", "rounds": 2}).json()
             rid = job["run_id"]
             deadline = time.monotonic() + 5

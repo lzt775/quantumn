@@ -14,7 +14,17 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from quantumn.web.etf import ROOT, interpreter
-from quantumn.strategies.etf_research_window import DEFAULT_CUTOFF, DEFAULT_END, account_sessions, validate_window
+
+
+def research_window():
+    try:
+        import quantumn.strategies.etf_research_window as etf_research_window
+    except ModuleNotFoundError as exc:
+        if exc.name != "quantumn.strategies.etf_research_window":
+            raise
+        raise HTTPException(503, "本机缺少 ETF 研究日期模块，请同步 etf_research_window.py") from exc
+    return etf_research_window
+
 
 Kind = Literal["explore", "replay", "fin_quant"]
 FOLDERS = {"explore": "rdagent_exploration", "replay": "rdagent_etf", "fin_quant": "rdagent_fin_quant"}
@@ -46,6 +56,8 @@ def read(path, default=None):
 def describe(folder, mode, *, detail=False):
     meta = read(folder / "run.json", {})
     protocol = read(folder / "protocol.json", {})
+    if (folder / "cancelled").is_file():
+        meta.update(status="cancelled", stage="已停止")
     item = dict(id=folder.name, mode=mode, status=meta.get("status", "unfinished"), ticker=protocol.get("ticker"),
                 question=protocol.get("question", ""), parity_mode=meta.get("mode"),
                 strategy_mode=protocol.get("strategy_mode", "registered" if protocol.get("source_plan") else "independent"))
@@ -102,7 +114,8 @@ def rd_router(outputs, jobs, base_config):
 
     @router.get("/calendar")
     def calendar():
-        return dict(sessions=account_sessions(ROOT / "outputs"), cutoff=DEFAULT_CUTOFF, end=DEFAULT_END)
+        window = research_window()
+        return dict(sessions=window.account_sessions(ROOT / "outputs"), cutoff=window.DEFAULT_CUTOFF, end=window.DEFAULT_END)
 
     @router.get("/markets")
     def markets():
@@ -154,7 +167,8 @@ def rd_router(outputs, jobs, base_config):
             if req.strategy_mode == "reports":
                 raise HTTPException(422, "报告提案不使用历史回测区间")
             try:
-                validate_window(account_sessions(ROOT / "outputs"), str(req.cutoff or DEFAULT_CUTOFF), str(req.end or DEFAULT_END))
+                window = research_window()
+                window.validate_window(window.account_sessions(ROOT / "outputs"), str(req.cutoff or window.DEFAULT_CUTOFF), str(req.end or window.DEFAULT_END))
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from None
         if req.strategy_mode == "reports" and (req.mode != "explore" or req.trading_review or req.rounds != 1):
@@ -196,8 +210,8 @@ def rd_router(outputs, jobs, base_config):
             cmd.extend(["--reports-db", str(outputs / "etf_research/reports.sqlite3")])
         cmd.extend(["--output-dir", str(folder)])
 
-        def run():
-            process = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, PYTHONUTF8="1"), stdin=subprocess.DEVNULL,
+        def run(job_id):
+            process = jobs.run_process(job_id, cmd, cwd=ROOT, env=dict(os.environ, PYTHONUTF8="1"), stdin=subprocess.DEVNULL,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if process.returncode:
                 if req.mode == "fin_quant":
@@ -209,6 +223,10 @@ def rd_router(outputs, jobs, base_config):
                     raise ValueError(f"{stage}阶段中断。已保存的公式和指标可在实验记录中查看。")
             return {"mode": req.mode, "run_id": rid}
 
-        return dict(jobs.submit_task(run), mode=req.mode, run_id=rid)
+        def mark_cancelled():
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "cancelled").touch()
+
+        return dict(jobs.submit_task(run, on_cancel=mark_cancelled), mode=req.mode, run_id=rid)
 
     return router

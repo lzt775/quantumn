@@ -5,6 +5,9 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 import json
+import os
+import signal
+import subprocess
 from pathlib import Path
 import re
 from threading import Lock
@@ -227,59 +230,106 @@ class JobManager:
         self.lock = Lock()
         self.jobs: dict[str, dict] = {}
 
+        self.processes = {}
+        self.on_cancel = {}
+
     def submit(self, request: ExperimentInput) -> dict:
         variants = self.store.validate_request(request)
-        job_id = uuid4().hex[:12]
-        now = datetime.now(timezone.utc).isoformat()
-        job = {
-            "id": job_id, "status": "queued", "created_at": now,
-            "current": 0, "total": len(variants), "variant": None,
-            "comparison_id": None, "error": None,
-        }
-        with self.lock:
-            self.jobs[job_id] = job
-        self.executor.submit(self._execute, job_id, request, variants)
-        return job.copy()
+
+        def compare(job_id):
+            def progress(current, total, variant):
+                with self.lock:
+                    if self.jobs[job_id]["status"] == "stopping":
+                        raise InterruptedError("比较实验已停止")
+                    self.jobs[job_id].update(current=current, total=total, variant=variant)
+
+            def before_publish():
+                with self.lock:
+                    if self.jobs[job_id]["status"] == "stopping":
+                        raise InterruptedError("比较实验已停止")
+                    self.jobs[job_id]["publishing"] = True
+
+            output = self.runner(
+                self.store.base_config, f"web_compare_{request.start:%Y%m%d}_{request.end:%Y%m%d}",
+                variants, shared_overrides=self.store.shared_overrides(request), on_progress=progress, before_publish=before_publish,
+            )
+            return {"comparison_id": output.name}
+
+        return self._queue(compare, current=0, total=len(variants), variant=None, comparison_id=None, error=None)
 
     def get(self, job_id: str) -> dict:
         with self.lock:
-            if job_id not in self.jobs:
-                raise KeyError(job_id)
             return self.jobs[job_id].copy()
 
-    def submit_task(self, task: Callable[[], dict]) -> dict:
+    def submit_task(self, task, *, on_cancel=None):
+        return self._queue(lambda job_id: {"result": task(job_id)}, on_cancel=on_cancel)
+
+    def _queue(self, task, on_cancel=None, **fields):
         job_id = uuid4().hex[:12]
-        job = {"id": job_id, "status": "queued", "created_at": datetime.now(timezone.utc).isoformat()}
+        job = dict(id=job_id, status="queued", created_at=datetime.now(timezone.utc).isoformat(), **fields)
         with self.lock:
             self.jobs[job_id] = job.copy()
+            if on_cancel:
+                self.on_cancel[job_id] = on_cancel
 
         def execute():
-            self._update(job_id, status="running")
+            with self.lock:
+                if self.jobs[job_id]["status"] == "cancelled":
+                    return
+                self.jobs[job_id].update(status="running", started_at=datetime.now(timezone.utc).isoformat())
             try:
-                self._update(job_id, result=task(), status="completed")
+                result = dict(status="completed", **task(job_id))
             except Exception as exc:
-                self._update(job_id, error=str(exc), status="failed")
+                result = dict(status="failed", error=str(exc))
+            with self.lock:
+                if self.jobs[job_id]["status"] == "stopping":
+                    result = self._cancelled(job_id)
+                self.jobs[job_id].update(**result, finished_at=datetime.now(timezone.utc).isoformat())
+                self.on_cancel.pop(job_id, None)
+                self.processes.pop(job_id, None)
 
         self.executor.submit(execute)
         return job
 
-    def _update(self, job_id: str, **changes: object) -> None:
+    def run_process(self, job_id, cmd, **options):
         with self.lock:
-            self.jobs[job_id].update(changes)
+            if self.jobs[job_id]["status"] == "stopping":
+                raise InterruptedError("任务已停止")
+            process = subprocess.Popen(cmd, start_new_session=os.name != "nt", **options)
+            self.processes[job_id] = process
+        stdout, stderr = process.communicate()
+        return subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
 
-    def _execute(self, job_id: str, request: ExperimentInput, variants: list[dict]) -> None:
-        self._update(job_id, status="running")
-        try:
-            def progress(current: int, total: int, variant: str) -> None:
-                self._update(job_id, current=current, total=total, variant=variant)
+    def _cancelled(self, job_id):
+        callback = self.on_cancel.pop(job_id, None)
+        if callback:
+            try:
+                callback()
+            except OSError as exc:
+                return dict(status="cancelled", error=f"任务已停止，历史状态保存失败：{exc}")
+        return dict(status="cancelled")
 
-            output_dir = self.runner(
-                self.store.base_config, f"web_compare_{request.start:%Y%m%d}_{request.end:%Y%m%d}",
-                variants,
-                shared_overrides=self.store.shared_overrides(request),
-                on_progress=progress,
-            )
-            self._update(job_id, status="completed", current=len(variants),
-                         variant=None, comparison_id=output_dir.name)
-        except Exception as exc:
-            self._update(job_id, status="failed", error=str(exc))
+    def cancel(self, job_id):
+        with self.lock:
+            job = self.jobs[job_id]
+            if job["status"] == "queued":
+                job.update(**self._cancelled(job_id), finished_at=datetime.now(timezone.utc).isoformat())
+            elif job["status"] == "running":
+                process = self.processes.get(job_id)
+                if process is not None:
+                    if process.poll() is not None:
+                        return job.copy()
+                    if os.name == "nt":
+                        killed = subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                                                capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                        if killed.returncode and process.poll() is None:
+                            raise RuntimeError("无法停止研究进程树，请重试")
+                    else:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                elif job.get("publishing"):
+                    return job.copy()
+                job["status"] = "stopping"
+            return job.copy()

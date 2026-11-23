@@ -113,6 +113,7 @@ def run_variants(
     *,
     shared_overrides: Mapping[str, str] | None = None,
     on_progress: Callable[[int, int, str], None] | None = None,
+    before_publish: Callable[[], None] | None = None,
 ) -> Path:
     if not re.fullmatch(r"[a-zA-Z0-9_]+", name):
         raise ValueError("comparison name must contain only letters, digits, or underscores")
@@ -139,6 +140,8 @@ def run_variants(
         variant_dir, summary = run(base_path, overrides=overrides)
         results.append((variant["name"], variant_dir, summary))
         print(f"完成：{variant_dir / 'report.md'}", flush=True)
+    if before_publish:
+        before_publish()
     write_comparison(output_dir, results)
     return output_dir
 

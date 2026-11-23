@@ -220,16 +220,18 @@ async function watch(id) {
   while (true) {
     try {
       const job = await (await request("/api/jobs/" + id)).json();
+      updateJobControls(job);
+      if (job.status === "cancelled") { status("任务已停止。"); break; }
       if (job.status === "completed") { await finish(job.result); break; }
       if (job.status === "failed") { status(job.error || "运行失败", true); break; }
-      status(job.status === "queued" ? "任务已排队，等待工作进程。" : "任务运行中，可以继续查看历史报告。");
+      status(job.status === "stopping" ? "正在停止研究进程…" : job.status === "queued" ? "任务已排队，等待工作进程。" : "任务运行中，可以继续查看历史报告。");
     } catch (error) {
       if (error.status === 404) { status("任务状态已过期，请刷新历史报告查看已保存的结果。", true); break; }
       status("暂时无法获取进度，正在重连…");
     }
     await new Promise(resolve => setTimeout(resolve, 1800));
   }
-  sessionStorage.removeItem(jobKey);
+  hideJobStop(); sessionStorage.removeItem(jobKey);
   busy = false;
   updateForm();
 }

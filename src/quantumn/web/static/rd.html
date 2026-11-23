@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/assets/workspace.css">
   <link rel="stylesheet" href="/assets/etf.css">
   <link rel="stylesheet" href="/assets/rd.css">
+  <script defer src="/assets/job-controls.js"></script>
   <script defer src="/assets/rd.js"></script>
 </head>
 <body>
@@ -44,6 +45,8 @@
         <label id="rounds-field">探索轮数<select id="rounds"><option value="1">1 轮</option><option value="2">2 轮</option><option value="3">3 轮</option></select></label>
         <p class="hint" id="mode-help"></p>
         <button class="run-button" id="submit">开始实验 <span aria-hidden="true">→</span></button>
+          <button type="button" id="stop-job" class="ghost-button" hidden>停止任务</button>
+          <small id="job-time" aria-live="off"></small>
       </form>
       <p id="job-status" role="status" aria-live="polite"></p>
     </div></aside>

@@ -1,7 +1,7 @@
 "use strict";
 const el = id => document.getElementById(id);
 const key = "quantumn.rd.job";
-const states = {completed:"已完成", registered:"已登记，待前瞻验证", abstained:"依据不足，本次弃权", running:"运行中", failed:"运行失败", pass:"校验通过", mismatch:"存在差异", incomplete:"未完成",
+const states = {cancelled:"已停止", completed:"已完成", registered:"已登记，待前瞻验证", abstained:"依据不足，本次弃权", running:"运行中", failed:"运行失败", pass:"校验通过", mismatch:"存在差异", incomplete:"未完成",
   unfinished:"尚无结论", no_valid_candidate:"候选均未通过计算", review_failed:"回测完成，独立复核失败"};
 let busy = false;
 let selection = 0;
@@ -253,7 +253,13 @@ async function watch(job) {
   while (!ended) {
     try {
       const task = await request("/api/jobs/" + job.id);
-      if (task.status === "completed" || task.status === "failed") {
+      updateJobControls(task);
+      if (task.status === "cancelled") {
+        ended = true;
+        await historyList(job.mode + "/" + job.run_id);
+        status(task.error || "任务已停止，已生成的记录保存在历史中。");
+      } else if (task.status === "stopping") status("正在停止研究进程…");
+      else if (task.status === "completed" || task.status === "failed") {
         await historyList(job.mode + "/" + job.run_id);
         status(task.error || "运行结束，结果已载入。", task.status === "failed");
         ended = true;
@@ -278,7 +284,7 @@ async function watch(job) {
     }
     if (!ended) await new Promise(resolve => setTimeout(resolve, 1700));
   }
-  sessionStorage.removeItem(key); busy = false; configure();
+  hideJobStop(); sessionStorage.removeItem(key); busy = false; configure();
 }
 el("rd-form").onsubmit = async event => {
   event.preventDefault(); if (busy) return;

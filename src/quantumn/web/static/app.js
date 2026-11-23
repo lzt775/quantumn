@@ -28,7 +28,7 @@ async function api(path, options = {}) {
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     const detail = payload?.detail;
-    throw new Error(typeof detail === "string" ? detail : `请求失败（${response.status}）`);
+    throw Object.assign(new Error(typeof detail === "string" ? detail : `请求失败（${response.status}）`), {status: response.status});
   }
   return payload;
 }
@@ -116,6 +116,7 @@ async function submitExperiment(event) {
   try {
     $("#run-button").disabled = true;
     const job = await api("/api/jobs", { method: "POST", body: JSON.stringify(input) });
+    sessionStorage.setItem("quantumn.comparison.job", job.id);
     showJob(job);
     state.jobTimer && clearInterval(state.jobTimer);
     state.jobTimer = setInterval(() => pollJob(job.id), 1600);
@@ -127,10 +128,11 @@ async function submitExperiment(event) {
 }
 
 function showJob(job) {
+  updateJobControls(job);
   const panel = $("#job-panel");
   panel.hidden = false;
-  $("#job-title").textContent = job.status === "queued" ? "实验排队中" : job.status === "failed" ? "实验失败" : "正在运行实验";
-  $("#job-detail").textContent = job.status === "queued" ? "等待本机研究任务…" :
+  $("#job-title").textContent = job.status === "cancelled" ? "实验已停止" : job.status === "stopping" ? "正在停止实验" : job.status === "queued" ? "实验排队中" : job.status === "failed" ? "实验失败" : "正在运行实验";
+  $("#job-detail").textContent = job.status === "cancelled" ? "后续方案已取消。" : job.status === "stopping" ? "正在完成当前方案，随后停止。" : job.status === "queued" ? "等待本机研究任务…" :
     job.status === "failed" ? job.error :
     job.status === "completed" ? "运行完成，正在加载结果。" :
     `方案 ${job.current} / ${job.total}：${job.variant || "准备中"}`;
@@ -141,7 +143,8 @@ async function pollJob(id) {
   try {
     const job = await api(`/api/jobs/${encodeURIComponent(id)}`);
     showJob(job);
-    if (job.status === "completed" || job.status === "failed") {
+    if (["completed","failed","cancelled"].includes(job.status)) {
+      sessionStorage.removeItem("quantumn.comparison.job");
       clearInterval(state.jobTimer);
       state.jobTimer = null;
       $("#run-button").disabled = false;
@@ -149,13 +152,19 @@ async function pollJob(id) {
         await loadHistory();
         await openComparison(job.comparison_id);
         setTimeout(() => { $("#job-panel").hidden = true; }, 3500);
-      } else {
+      } else if (job.status === "failed") {
         setNotice(`实验失败：${job.error}`);
       }
     }
   } catch (error) {
+    if (error.status !== 404 && state.jobTimer) {
+      setNotice("暂时无法读取进度，正在重试。");
+      return;
+    }
+    sessionStorage.removeItem("quantumn.comparison.job");
     clearInterval(state.jobTimer);
     state.jobTimer = null;
+    hideJobStop();
     $("#run-button").disabled = false;
     setNotice(error.message);
   }
@@ -421,6 +430,12 @@ async function initialize() {
     const meta = await api("/api/meta");
     initializeForm(meta);
     attachEvents();
+    const activeJob = sessionStorage.getItem("quantumn.comparison.job");
+    if (activeJob) {
+      $("#run-button").disabled = true;
+      state.jobTimer = setInterval(() => pollJob(activeJob), 1600);
+      await pollJob(activeJob);
+    }
     await loadHistory();
     if (state.history.length) await openComparison(state.history[0].id);
   } catch (error) { setNotice(`页面初始化失败：${error.message}`); }

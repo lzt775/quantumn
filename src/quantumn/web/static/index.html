@@ -8,6 +8,7 @@
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/style.css">
   <link rel="stylesheet" href="/assets/workspace.css">
+  <script defer src="/assets/job-controls.js"></script>
   <script src="/assets/app.js" defer></script>
 </head>
 <body>
@@ -49,6 +50,8 @@
           </div>
 
           <button id="run-button" class="run-button" type="submit"><span class="run-glyph">▶</span><span>开始比较实验</span><span class="run-arrow">↗</span></button>
+          <button type="button" id="stop-job" class="ghost-button" hidden>停止任务</button>
+          <small id="job-time" aria-live="off"></small>
           <p class="run-note">只运行本地历史模拟，不连接券商或发送订单。</p>
         </form>
 
