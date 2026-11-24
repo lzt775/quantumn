@@ -1,0 +1,87 @@
+"""ETF market adapter for the official RD-Agent factor and model runners."""
+import json
+import os
+from pathlib import Path
+import sys
+
+import numpy as np
+import pandas as pd
+
+from etf_explore_backtest import market_inputs, simulate
+from quantumn.strategies.etf_research_window import account_sessions
+
+
+def prepare(folder, ticker):
+    sessions = account_sessions(Path(__file__).resolve().parents[1] / "outputs")
+    if len(sessions) < 40:
+        raise ValueError("ETF 账本不足以划分训练、验证和评估期")
+    dates = sessions
+    a, b = int(len(dates) * .6), int(len(dates) * .8)
+    # The training label uses the two next opens. Purge boundary labels.
+    periods = dict(train=[dates[0], dates[a-3]], valid=[dates[a], dates[b-3]], test=[dates[b], dates[-1]])
+    quotes, _, _, level, _, _ = market_inputs(dates[-1])
+    q = quotes[ticker]
+    adj = level[ticker] / (1000 * q.close)
+    fields = {f: q[f] * adj for f in ("open", "high", "low", "close")}
+    if "volume_lots" not in q:
+        raise ValueError("官方 ETF 研究需要真实成交量，请提供含 volume_lots 的交易所行情归档")
+    fields.update(volume=q.volume_lots * 100 / adj, factor=adj, amount=q.amount_cny)
+    frame = pd.DataFrame(fields).astype("float32")
+    if not frame.index.is_unique or not frame.index.is_monotonic_increasing or frame[["open","close"]].isna().any().any():
+        raise ValueError("ETF 日线索引或开收盘价不完整")
+    symbol = "SH" + ticker
+    provider = folder / "provider"
+    for sub in ("calendars", "instruments", f"features/{symbol.lower()}"):
+        (provider / sub).mkdir(parents=True)
+    (provider / "calendars/day.txt").write_text("\n".join(frame.index) + "\n")
+    (provider / "instruments/all.txt").write_text(f"{symbol}\t{frame.index[0]}\t{frame.index[-1]}\n")
+    for col in frame:
+        np.r_[np.float32(0), frame[col].to_numpy()].astype("<f4").tofile(provider / f"features/{symbol.lower()}/{col}.day.bin")
+    frame.columns = ["$" + c for c in frame]
+    frame.index = pd.MultiIndex.from_arrays([pd.to_datetime(frame.index), [symbol] * len(frame)], names=["datetime","instrument"])
+    for name, data in (("full", frame), ("debug", frame.loc[:periods["train"][1]].tail(100))):
+        target = folder / name
+        target.mkdir()
+        data.to_hdf(target / "daily_pv.h5", key="data")
+        (target / "README.md").write_text("One ETF; split-adjusted OHLC and share volume, actual daily amount in CNY. Index: datetime, instrument.", encoding="utf-8")
+    config = dict(ticker=ticker, periods=periods, cutoff=dates[b-1], end=dates[-1], candidates=[{"id":"RD"}])
+    (folder / "etf_protocol.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+
+
+def evaluate():
+    import qlib
+    from qlib.workflow import R
+    qlib.init(provider_uri=os.environ["RD_QLIB_PROVIDER"], kernels=1)
+    plan = json.loads(Path(os.environ["RD_ETF_PROTOCOL"]).read_bytes())
+    experiment = R.get_exp(experiment_name=os.environ["etf_exp_name"], create=False)
+    recorders = list(experiment.list_recorders().values())
+    if len(recorders) != 1 or recorders[0].status != "FINISHED":
+        raise ValueError("ETF 实验未产生唯一的已完成预测")
+    scores = recorders[0].load_object("pred.pkl").iloc[:, 0].unstack("instrument")
+    scores.columns = [str(c).upper().removeprefix("SH") for c in scores.columns]
+    scores.index = pd.to_datetime(scores.index).strftime("%Y-%m-%d")
+    ticker = plan["ticker"]
+    if list(scores) != [ticker] or not np.isfinite(scores[ticker]).any() or scores.index.min() < plan["periods"]["test"][0]:
+        raise ValueError("预测标的、评估窗口或分数无效")
+    dest = Path("account_" + os.environ["etf_exp_name"])
+    base, rd = simulate(plan, dest, "validation", predictions=scores)
+    accounts = [pd.read_csv(dest / f"{key}_account.csv", index_col="date").equity for key in ("baseline","RD")]
+    relative = (accounts[1] / accounts[0]).loc[plan["cutoff"]:]
+    excess = relative.pct_change().dropna()
+    quotes, _, _, level, _, _ = market_inputs(plan["end"])
+    adjusted_open = quotes[ticker].open * level[ticker] / quotes[ticker].close
+    label = adjusted_open.shift(-2)/adjusted_open.shift(-1)-1
+    ic = scores[ticker].corr(label.reindex(scores.index)) if scores[ticker].nunique() > 1 else np.nan
+    metrics = {"IC":ic, "1day.excess_return_with_cost.annualized_return":relative.iloc[-1] ** (252/len(excess))-1,
+               "1day.excess_return_with_cost.max_drawdown":float((relative/relative.cummax()-1).min()),
+               "portfolio_net_pct":rd["net_pct"], "baseline_net_pct":base["net_pct"], "gain_pp":rd["gain_pp"],
+               "max_drawdown_pct":rd["max_drawdown_pct"], "triggers":rd["triggers"][ticker], "cost_cny":rd["cost_cny"]}
+    pd.Series(metrics).to_csv("qlib_res.csv")
+    pd.concat(accounts, axis=1, keys=["baseline","candidate"]).to_parquet("ret.parquet")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3:
+        prepare(Path(sys.argv[1]), sys.argv[2])
+    else:
+        evaluate()
