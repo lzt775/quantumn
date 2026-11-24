@@ -23,8 +23,24 @@ def proposal_window(*settings):
     return [start.isoformat(), end.isoformat()]
 
 
+def source_version(repo, paths):
+    """Identify the checkout used at launch, including local source edits."""
+    try:
+        revision = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                                           stderr=subprocess.DEVNULL, text=True, timeout=4).strip()
+        changes = subprocess.check_output(["git", "-C", str(repo), "status", "--porcelain", "--", *paths],
+                                          stderr=subprocess.DEVNULL, timeout=4)
+        return dict(commit=revision, local_changes=bool(changes.strip()))
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def run(destination, rounds, question, config, strategy_mode="independent", trading_python=None, reports_db=None,
-        ticker=None, market="csi300", symbols=None):
+        ticker=None, market="csi300", symbols=None, training_options=None):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from quantumn.rd_options import ResearchOptions
+    options = ResearchOptions.model_validate(training_options or {})
+    options.check_scope("fin_quant", ticker)
     config = config.resolve()
     reports_db = (reports_db or Path(__file__).resolve().parents[1] / "outputs/etf_research/reports.sqlite3").resolve()
     if trading_python:
@@ -33,7 +49,8 @@ def run(destination, rounds, question, config, strategy_mode="independent", trad
     destination.mkdir(parents=True, exist_ok=False)
     upstream = Path(os.environ.get("RD_AGENT_ROOT", Path(__file__).resolve().parents[2] / "RD-Agent")).resolve()
     meta = {"status": "running", "rounds": rounds, "question": question, "strategy_mode": strategy_mode, "experiments": [],
-            "ticker": ticker, "market": ticker or (", ".join(symbols) if symbols else market)}
+            "ticker": ticker, "market": ticker or (", ".join(symbols) if symbols else market),
+            "training_requested": options.model_dump()}
 
     def save():
         tmp = destination / "run.tmp"
@@ -47,7 +64,17 @@ def run(destination, rounds, question, config, strategy_mode="independent", trad
         os.chdir(upstream)
         sys.path.insert(0, str(upstream))
         load_dotenv(upstream / ".env", encoding="utf-8-sig")
+        os.environ["QLIB_QUANT_ACTION_SELECTION"] = options.direction
+        os.environ["RD_ACTION_QUESTION"] = (question + "\n" + options.model_brief).strip()
+        os.environ.pop("RD_FACTOR_TRAINING", None)
+        os.environ.pop("RD_QLIB_SYMBOLS", None)
         fork = Path(os.getenv("TRADINGAGENTS_CN_ROOT", upstream.parent / "TradingAgents-CN"))
+        meta["source_versions"] = {
+            "qutumn": source_version(config.parent.parent, ["src", "scripts", "configs"]),
+            "RD-Agent": source_version(upstream, ["rdagent"]),
+        }
+        if strategy_mode == "joint":
+            meta["source_versions"]["TradingAgents-CN"] = source_version(fork, ["cli", "core", "tradingagents"])
         partner = dotenv_values(fork / ".env", encoding="utf-8-sig", interpolate=False)
         # Use a complete endpoint/key pair from one provider; never mix credentials.
         if not any(os.environ.get(k) for k in ("OPENAI_API_BASE", "OPENAI_API_KEY", "CHAT_MODEL")):
@@ -63,6 +90,10 @@ def run(destination, rounds, question, config, strategy_mode="independent", trad
         os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
         project = config.parent.parent
         if ticker:
+            execution_rule = (f"Predict {options.horizon}-session returns from the next open. At each daily decision, "
+                              f"if prediction < {options.threshold_bp:g} bp, retain {options.retain_pct:g}% of the tactical sleeve.")
+            os.environ.update(RD_ETF_OPTIONS=options.model_dump_json(), RD_LABEL_HORIZON=str(options.horizon),
+                              RD_ETF_EXECUTION_RULE=execution_rule)
             worker = Path(__file__).resolve().with_name("rd_etf_native.py")
             exe = os.getenv("RD_QLIB_PYTHON") or str(Path(sys.prefix).parent / "qutumn-qlib" / ("python.exe" if os.name == "nt" else "bin/python"))
             meta["stage"] = "准备 ETF 专用行情及机动仓评估区间"
@@ -90,6 +121,7 @@ def run(destination, rounds, question, config, strategy_mode="independent", trad
             elif not re.fullmatch(r"[a-zA-Z0-9_-]+", market) or not (provider / "instruments" / (market + ".txt")).is_file():
                 raise ValueError("所选研究池未包含在本地 Qlib 行情版本中")
             os.environ["RD_QLIB_MARKET"] = market
+            os.environ["RD_QLIB_PROVIDER"] = str(provider)
         if os.name == "nt" and not ticker:
             from rd_windows import prepare
             # The upstream runner's cache key omits dates, input release and baseline configuration.
@@ -109,7 +141,7 @@ def run(destination, rounds, question, config, strategy_mode="independent", trad
             instruction += f"\nThe configured Qlib investment universe is {meta['market']}."
         if ticker:
             instruction += (f"\nOnly study SH{ticker} as a single ETF time series. Use backward-looking daily features. "
-                            "Predict next-open to following-open return. Negative predictions halve its tactical sleeve. "
+                            + execution_rule + " "
                             "The host scores net gains against the original three-ETF portfolio. IC is temporal. "
                             "Results are retrospective research; no cross-sectional stock selection.")
         if strategy_mode == "joint":
@@ -161,13 +193,58 @@ def run(destination, rounds, question, config, strategy_mode="independent", trad
                                 + json.dumps(brief["trading_evidence"], ensure_ascii=False))
             meta["stage"] = "将联合提案传入官方研究循环"
             save()
+        training = options.model_dump()
+        if options.trainer == "rd" or options.validation == "rd":
+            from rdagent.oai.llm_utils import APIBackend
+            meta["stage"] = "RD 选择因子训练方案"
+            save()
+            choices = {"trainer": ["group", "linear", "ridge", "elastic", "logistic", "forest", "lightgbm"],
+                       "validation": ["holdout", "expanding", "rolling"]}
+            requested = {k: v for k, v in choices.items() if training[k] == "rd"}
+            context = dict(question=question, universe=meta["market"], periods=meta["periods"],
+                           partner=meta.get("partner_proposal", {}).get("idea"), fixed=training, choices=requested)
+            answer = json.loads(APIBackend().build_messages_and_create_chat_completion(
+                json.dumps(context, ensure_ascii=False),
+                "为本轮量化研究选择训练方案。只能从 choices 里选择。group 是按训练期相关性选单特征后五分组，"
+                "logistic 是方向分类并转为收益预测。结合样本量与问题给出简洁中文理由。返回 JSON 含所选字段和 reason。",
+                json_mode=True))
+            for k, values in requested.items():
+                if answer.get(k) not in values:
+                    raise ValueError("RD 返回了不支持的训练配置：" + k)
+                training[k] = answer[k]
+            meta["training_reason"] = str(answer.get("reason", ""))
+        meta["training_effective"] = training
+        if training["trainer"] != "official":
+            params = {k:training[k] for k in ("validation", "refit_days", "window_days", "horizon")}
+            os.environ["RD_FACTOR_TRAINING"] = json.dumps(dict(method=training["trainer"], **params,
+                                                                tuning=options.tuning.model_dump(exclude_none=True)))
+        instruction += "\nResearch protocol: " + json.dumps(training)
+        if options.model_brief:
+            instruction += "\nFor model experiments follow this architecture brief: " + options.model_brief
+            os.environ["RD_MODEL_BRIEF"] = options.model_brief
+        else:
+            os.environ.pop("RD_MODEL_BRIEF", None)
+        save()
         loop = QuantRDLoop(QUANT_PROP_SETTING)
         loop._init_base_features(None)
         if instruction:
             loop.plan["user_instruction"] = instruction
         meta["stage"] = "运行官方研究循环"
         save()
-        asyncio.run(loop.run(loop_n=rounds))
+        from loguru import logger
+        from rdagent.log import rdagent_logger
+        if __package__:
+            from .rd_progress import ProgressStorage
+        else:
+            from rd_progress import ProgressStorage
+        progress = ProgressStorage(destination)
+        rdagent_logger.other_storages.append(progress)
+        sink = logger.add(progress.start, filter=lambda r: r["message"].startswith("Start Loop "))
+        try:
+            asyncio.run(loop.run(loop_n=rounds))
+        finally:
+            logger.remove(sink)
+            rdagent_logger.other_storages.remove(progress)
         for experiment, feedback in loop.trace.hist:
             hypothesis = getattr(experiment, "hypothesis", None)
             result = getattr(experiment, "result", None)
@@ -207,8 +284,9 @@ def run(destination, rounds, question, config, strategy_mode="independent", trad
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", required=True, type=Path)
-    parser.add_argument("--rounds", choices=(1, 2, 3), default=1, type=int)
+    parser.add_argument("--rounds", default=1, type=int)
     parser.add_argument("--question", default="")
+    parser.add_argument("--training-options", type=json.loads, default={})
     parser.add_argument("--strategy-mode", choices=("joint", "independent"), default="independent")
     parser.add_argument("--trading-python", type=Path)
     parser.add_argument("--reports-db", type=Path)
@@ -217,5 +295,7 @@ if __name__ == "__main__":
     parser.add_argument("--symbols", nargs="+", help="自选的本地 Qlib 标的，例如 SH600000 SZ000001")
     parser.add_argument("--config", type=Path, default=Path(__file__).resolve().parents[1] / "configs/research.toml")
     args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error("--rounds must be positive")
     run(args.output_dir, args.rounds, args.question, args.config, args.strategy_mode, args.trading_python, args.reports_db,
-        args.etf, args.market, args.symbols)
+        args.etf, args.market, args.symbols, args.training_options)

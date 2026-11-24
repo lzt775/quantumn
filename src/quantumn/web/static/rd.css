@@ -14,4 +14,16 @@
 #detail summary { cursor: pointer; color: var(--text); font-weight: 600; }
 #detail details[open] summary { margin-bottom: 8px; }
 #detail a { color: var(--mint); text-decoration: underline; text-underline-offset: 3px; }
+#research-progress { overflow-wrap:anywhere; }
+#progress-count { color:var(--muted); font-variant-numeric:tabular-nums; }
+#round-progress h3 { font-size:1rem; }
+#round-progress p, #round-progress pre { white-space:pre-wrap; font-size:.88rem; line-height:1.65; }
+.research-round { border-top:1px solid var(--line); margin-top:1rem; padding-bottom:.75rem; }
+.research-round details { margin:.55rem 0; }
+.research-round summary { cursor:pointer; font-weight:600; }
+.research-stages { list-style:none; margin:.8rem 0; padding:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(90px,1fr)); gap:.4rem; }
+.research-stages li { border-top:3px solid var(--line); padding:.45rem .1rem; color:var(--muted); }
+.research-stages .ended { border-color:var(--mint); color:var(--text); }
+.research-stages .observed { border-color:var(--gold); color:var(--text); }
+.research-stages strong, .research-stages small { display:block; font-size:.8rem; }
 #detail blockquote { margin: 8px 0; padding: 4px 14px; border-left: 2px solid var(--field-border); white-space: pre-line; }

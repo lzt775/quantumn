@@ -14,6 +14,8 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from quantumn.web.etf import ROOT, interpreter
+from quantumn.rd_options import ResearchOptions
+from quantumn.web.rd_progress import snapshot as research_progress
 
 
 def research_window():
@@ -33,9 +35,10 @@ RUN_ID = re.compile(r"\d{8}T\d{6}(?:\d{6})?Z(?:_[a-f0-9]{8})?")
 
 
 class ResearchRequest(BaseModel):
+    training: ResearchOptions = Field(default_factory=ResearchOptions)
     mode: Kind = "explore"
     question: str = Field(default="", max_length=1200)
-    rounds: int = Field(default=1, ge=1, le=3)
+    rounds: int = Field(default=1, ge=1)
     strategy_mode: Literal["joint", "independent", "reports"] = "joint"
     trading_review: bool = False
     ticker: Literal["588170", "588060", "515050"] | None = None
@@ -67,7 +70,7 @@ def describe(folder, mode, *, detail=False):
     if not detail:
         return item
     if mode == "fin_quant":
-        return {**item, **meta, "files": []}
+        return {**item, **meta, "progress": research_progress(folder), "files": []}
     plan = read(folder / "plan.json", {})
     rounds = sorted(folder.glob("round-*/plan.json"))
     developments = []
@@ -146,6 +149,12 @@ def rd_router(outputs, jobs, base_config):
 
     @router.post("/jobs", status_code=202)
     def submit(req: ResearchRequest):
+        if req.mode != "fin_quant" and req.rounds > 3:
+            raise HTTPException(422, "规则探索和回放最多支持三轮")
+        try:
+            req.training.check_scope(req.mode, req.ticker)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         if req.symbols:
             if req.mode != "fin_quant" or req.market or req.ticker or any(not re.fullmatch(r"[A-Z]{2}\d{6}", s) for s in req.symbols):
                 raise HTTPException(422, "通用官方研究可填写交易所前缀和六位代码，例如 SH600000")
@@ -184,6 +193,8 @@ def rd_router(outputs, jobs, base_config):
                     cmd.extend(["--etf", req.ticker])
                 if req.market:
                     cmd.extend(["--market", req.market])
+                if req.training.model_dump(exclude_defaults=True):
+                    cmd.extend(["--training-options", req.training.model_dump_json()])
                 if req.symbols:
                     cmd.extend(["--symbols", *dict.fromkeys(req.symbols)])
                 if req.strategy_mode == "joint":

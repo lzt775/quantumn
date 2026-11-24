@@ -16,9 +16,13 @@ def prepare(folder, ticker):
     if len(sessions) < 40:
         raise ValueError("ETF 账本不足以划分训练、验证和评估期")
     dates = sessions
-    a, b = int(len(dates) * .6), int(len(dates) * .8)
-    # The training label uses the two next opens. Purge boundary labels.
-    periods = dict(train=[dates[0], dates[a-3]], valid=[dates[a], dates[b-3]], test=[dates[b], dates[-1]])
+    options = json.loads(os.getenv("RD_ETF_OPTIONS", "{}"))
+    horizon = options.get("horizon", 1)
+    a = len(dates) * options.get("train_pct", 60) // 100
+    b = len(dates) * (options.get("train_pct", 60) + options.get("valid_pct", 20)) // 100
+    if min(a, b-a, len(dates)-b) <= horizon+2:
+        raise ValueError("所选预测期限和分割比例使训练、验证或评估区间过短")
+    periods = dict(train=[dates[0], dates[a-horizon-2]], valid=[dates[a], dates[b-horizon-2]], test=[dates[b], dates[-1]])
     quotes, _, _, level, _, _ = market_inputs(dates[-1])
     q = quotes[ticker]
     adj = level[ticker] / (1000 * q.close)
@@ -44,7 +48,8 @@ def prepare(folder, ticker):
         target.mkdir()
         data.to_hdf(target / "daily_pv.h5", key="data")
         (target / "README.md").write_text("One ETF; split-adjusted OHLC and share volume, actual daily amount in CNY. Index: datetime, instrument.", encoding="utf-8")
-    config = dict(ticker=ticker, periods=periods, cutoff=dates[b-1], end=dates[-1], candidates=[{"id":"RD"}])
+    config = dict(ticker=ticker, periods=periods, cutoff=dates[b-1], end=dates[-1], candidates=[{"id":"RD"}],
+                  horizon=horizon, threshold_bp=options.get("threshold_bp", 0), retain_pct=options.get("retain_pct", 50))
     (folder / "etf_protocol.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
 
 
@@ -70,7 +75,7 @@ def evaluate():
     excess = relative.pct_change().dropna()
     quotes, _, _, level, _, _ = market_inputs(plan["end"])
     adjusted_open = quotes[ticker].open * level[ticker] / quotes[ticker].close
-    label = adjusted_open.shift(-2)/adjusted_open.shift(-1)-1
+    label = adjusted_open.shift(-1-plan.get("horizon", 1))/adjusted_open.shift(-1)-1
     ic = scores[ticker].corr(label.reindex(scores.index)) if scores[ticker].nunique() > 1 else np.nan
     metrics = {"IC":ic, "1day.excess_return_with_cost.annualized_return":relative.iloc[-1] ** (252/len(excess))-1,
                "1day.excess_return_with_cost.max_drawdown":float((relative/relative.cummax()-1).min()),

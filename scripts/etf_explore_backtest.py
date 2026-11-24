@@ -135,14 +135,14 @@ def simulate(plan, dest, phase, predictions=None):
                 if predictions is None:
                     cut = cohort & signal(spec["expression"], fields)
                 else:
-                    cut = cohort & predictions.reindex(index=gain.index, columns=gain.columns).lt(0)
+                    cut = cohort & predictions.reindex(index=gain.index, columns=gain.columns).lt(plan.get("threshold_bp", 0)/10000)
             except (SyntaxError, ValueError, ArithmeticError) as exc:
                 report.append({"id": key, "error": str(exc)})
                 continue
 
         def policy(values, i, core):
             base = weights("A", gain.iloc[i].gt(0).to_numpy(), ranks.iloc[i].to_numpy(), core)
-            return np.where(cut.iloc[i], core + (base - core) * .5, base)
+            return np.where(cut.iloc[i], core + (base - core) * (plan.get("retain_pct", 50)/100), base)
 
         if archived:
             daily, fills, targets = run_account(key, .10, nav, opening, closing, days, policy, band=.05)

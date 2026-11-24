@@ -20,7 +20,8 @@ async function request(path, options) {
   const response = await fetch(path, options);
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw Object.assign(new Error(typeof body.detail === "string" ? body.detail : "请求失败（" + response.status + "）"), {status: response.status});
+    const reason = Array.isArray(body.detail) ? body.detail.map(e => e.loc.slice(1).join(".") + " " + e.msg).join("，") : body.detail;
+    throw Object.assign(new Error(reason || "请求失败（" + response.status + "）"), {status: response.status});
   }
   return response.json();
 }
@@ -28,6 +29,19 @@ function configure() {
   const explore = el("mode").value === "explore";
   const nativeETF = el("mode").value === "etf_native";
   const official = el("mode").value === "fin_quant" || nativeETF;
+  el("official-fields").hidden = !official;
+  const factor = el("direction").value !== "model";
+  const selectable = factor && el("trainer").value !== "official";
+  el("factor-settings").hidden = !factor;
+  el("model-brief-field").hidden = el("direction").value === "factor";
+  el("validation-settings").hidden = !selectable;
+  el("refit-field").hidden = el("validation").value === "holdout";
+  el("window-field").hidden = !["rolling", "rd"].includes(el("validation").value);
+  el("etf-training").hidden = !nativeETF;
+  for (const label of el("training-options").querySelectorAll("[data-method]"))
+    label.hidden = !label.dataset.method.split(" ").includes(el("trainer").value);
+  for (const input of el("training-options").querySelectorAll("input"))
+    input.disabled = !official || !!input.closest("[hidden]");
   el("market-field").hidden = nativeETF;
   el("symbols-field").hidden = el("mode").value !== "fin_quant" || el("market").value !== "_symbols";
   el("symbols").required = !el("symbols-field").hidden;
@@ -37,9 +51,11 @@ function configure() {
   const prospective = el("strategy-mode").value === "reports";
   el("backtest-options").hidden = prospective;
   el("report-date-field").hidden = !prospective;
-  el("official-fields").hidden = !official;
   el("proposal-field").hidden = !official && !explore;
   el("rounds-field").hidden = prospective || (!official && !explore);
+  el("rounds").disabled = el("rounds-field").hidden;
+  if (official) el("rounds").removeAttribute("max");
+  else el("rounds").max = "3";
   el("explore-fields").hidden = !explore;
   el("mode-help").textContent = prospective ? "读取各 ETF 最新已完成报告，登记一个带引用的价量公式，供后续行情检验。" : explore ? (el("strategy-mode").value === "joint"
     ? "每轮先由 TradingAgents-CN 提出假设，再由 RD 选择采纳、修改或另提策略。"
@@ -106,7 +122,83 @@ function recordLink(parent, label, url) {
   link.href = url; link.target = "_blank"; link.rel = "noopener";
   parent.append(link);
 }
-function render(run) {
+const stageNames = {direct_exp_gen:"提出假设", coding:"编写与校验", running:"训练与回测", feedback:"研究评审", record:"归档"};
+const clockTime = value => new Date(value).toLocaleTimeString("zh-CN", {timeZone:"Asia/Shanghai", hour12:false});
+function renderProgress(run, live) {
+  const panel = el("research-progress"), body = el("round-progress");
+  panel.hidden = run.mode !== "fin_quant";
+  if (panel.hidden) return;
+  const events = run.progress?.events || [], records = run.progress?.recorders || [];
+  const signature = JSON.stringify([run.id, run.status, live, run.stage, run.source_versions, run.partner_proposal?.idea,
+    run.training_effective, events, records]);
+  if (panel.dataset.signature === signature) return;
+  const expanded = new Set(panel.dataset.run === run.id ? Array.from(body.querySelectorAll("details[open]"), d => d.dataset.key) : []);
+  panel.dataset.run = run.id;
+  panel.dataset.signature = signature;
+  body.replaceChildren();
+  body.append(node("p", "研究范围 · " + (run.ticker || run.market || "csi300") + (run.question ? "　｜　" + run.question : "")));
+  const training = run.training_effective || run.training_requested;
+  if (training) {
+    const label = (id, key) => Array.from(el(id).options).find(o => o.value === key)?.text || key;
+    body.append(node("p", [label("direction", training.direction), label("trainer", training.trainer), label("validation", training.validation)].join(" · ")));
+    if (["expanding","rolling"].includes(training.validation)) body.append(node("p", "每 " + training.refit_days + " 个交易日重训" +
+      (training.validation === "rolling" ? "，使用最近 " + training.window_days + " 个可用交易日" : "")));
+    if (run.training_reason) body.append(node("p", "RD 选择理由 · " + run.training_reason));
+    if (training.model_brief) body.append(node("p", "模型设计要求 · " + training.model_brief));
+    const overrides = Object.entries(training.tuning || {}).filter(([,v]) => v != null);
+    if (overrides.length) body.append(node("p", "训练参数 · " + overrides.map(([k,v]) => k + " = " + v).join("，")));
+  }
+  const versions = Object.entries(run.source_versions || {}).filter(([,v]) => v);
+  body.append(node("small", versions.length ? versions.map(([repo,v]) => repo + " " + v.commit.slice(0,8) + (v.local_changes ? "（含本地改动）" : "")).join(" · ")
+    : "本次记录未提供代码版本"));
+  if (run.partner_proposal?.idea) {
+    const d = fold(body, "Trading 研究经理的提案", run.partner_proposal.idea);
+    d.dataset.key = "trading"; d.open = expanded.has("trading");
+  }
+  const finished = events.filter(e => e.stage === "record" && e.kind === "timing").length;
+  el("progress-count").textContent = "已归档 " + Math.max(finished, run.experiments?.length || 0) + " / " + (run.rounds || "—") + " 轮";
+  if (!events.length) body.append(node("p", live ? (run.stage || "正在启动") : "此记录尚无逐阶段明细，可查看下方已保存的结果。"));
+  for (const round of [...new Set(events.map(e => e.round))].sort((a,b) => b-a)) {
+    const rows = events.filter(e => e.round === round), proposal = rows.find(e => e.kind === "proposal")?.value;
+    const section = node("article", undefined, "research-round");
+    const branch = {factor:"因子实验", model:"模型实验"}[proposal?.action] || "研究选题";
+    section.append(node("h3", "第 " + round + " 轮 · " + branch));
+    const stages = node("ol", undefined, "research-stages");
+    for (const [key, label] of Object.entries(stageNames)) {
+      const steps = rows.filter(e => e.stage === key);
+      const timing = steps.find(e => e.kind === "timing")?.value;
+      const start = steps.find(e => e.kind === "start")?.at;
+      const li = node("li", undefined, timing ? "ended" : steps.length ? "observed" : "");
+      li.append(node("strong", label), node("small", timing ? duration(Date.parse(timing.end_time)-Date.parse(timing.start_time))
+        : steps.length ? (live ? "执行中" : "已启动") : "暂无记录"));
+      if (start || timing) li.title = "开始于 " + clockTime(start || timing.start_time);
+      if (start && live && !timing) li.lastChild.dataset.started = start;
+      stages.append(li);
+    }
+    section.append(stages);
+    if (proposal) section.append(node("p", proposal.text, "hypothesis"));
+    for (const task of rows.find(e => e.kind === "tasks")?.value || []) {
+      const d = node("details"); d.dataset.key = round + ":" + task.name; d.open = expanded.has(d.dataset.key);
+      d.append(node("summary", task.name), node("p", task.description));
+      if (task.formula) d.append(node("pre", task.formula));
+      section.append(d);
+    }
+    const metrics = rows.find(e => e.kind === "metrics")?.value;
+    if (metrics) section.append(node("pre", metrics));
+    const review = rows.find(e => e.kind === "review")?.value;
+    if (review) section.append(node("strong", review.decision ? "评审采纳" : "评审未采纳"), node("p", review.reason));
+    body.append(section);
+  }
+  if (records.length) body.append(node("h3", "Qlib 实验记录（北京时间）"));
+  for (const r of records) {
+    const p = r.params;
+    body.append(node("p", [clockTime(r.start) + " – " + (r.end ? clockTime(r.end) : "尚无结束记录"),
+      p["model.kwargs.method"] || p["model.class"], p["model.kwargs.validation"], p["dataset.kwargs.handler.kwargs.instruments"], p["model.kwargs.n_epochs"] && "训练上限 " + p["model.kwargs.n_epochs"] + " 轮"
+    ].filter(Boolean).join(" · ")));
+  }
+}
+function render(run, live=false) {
+  renderProgress(run, live);
   const detail = el("detail"), links = el("downloads"), explore = run.mode === "explore";
   for (const panel of [detail, links, el("summary")]) panel.replaceChildren();
   el("result-title").textContent = run.mode === "fin_quant" ? "官方量化研究结果" : explore ? "研究结果" : "因子校验";
@@ -114,7 +206,7 @@ function render(run) {
   for (const [name, title] of [["report", "下载研究报告"], ["parity", "逐行对账 CSV"]]) {
     if (run.files.includes(name)) { const a = node("a", title); a.href = base + name; a.download = ""; links.append(a); }
   }
-  metric("运行状态", states[run.status] || run.status, true);
+  metric("运行状态", run.status === "running" && !live ? "上次记录为运行中" : states[run.status] || run.status, true);
   const archive = run.trading_evidence || run.research_context?.trading_evidence;
   if (archive && !explore) {
     const coverage = archive.reports.map(r => r.ticker + "（观察至 " + r.as_of.slice(0,10) + "）");
@@ -129,16 +221,18 @@ function render(run) {
     metric("研究范围", run.ticker || run.market || "csi300");
     if (run.ticker) {
       el("result-title").textContent = run.ticker + " · 官方 RD 机动仓研究";
-      detail.append(node("p", "负预测将这只 ETF 的机动仓减半；结果按整个组合扣费核算。后段指标会反馈给 RD，属于历史研究回顾。"));
+      const cfg = run.training_effective || run.training_requested || {};
+      detail.append(node("p", "预测从次日开盘起 " + (cfg.horizon ?? 1) + " 个交易日的收益。低于 " + (cfg.threshold_bp ?? 0) +
+        " 基点时保留 " + (cfg.retain_pct ?? 50) + "% 机动仓。结果按整个组合扣费核算，后段指标会反馈给 RD。"));
       if (run.periods) detail.append(node("p", "训练 " + run.periods.train.join(" 至 ") + "；验证 " + run.periods.valid.join(" 至 ") + "；评估 " + run.periods.test.join(" 至 ") + "。"));
     }
     metric("策略提案方式", modes[run.strategy_mode]);
     metric("已记录实验", String(run.experiments?.length || 0));
-    if (run.stage && run.status !== "completed") detail.append(node("h3", "执行阶段"), node("p", run.stage));
+    if (run.stage && run.status !== "completed") detail.append(node("h3", "任务记录的阶段"), node("p", run.stage));
     if (run.question) detail.append(node("h3", "研究问题"), node("p", run.question));
     if (run.research_context) {
       const {train, observations: obs} = run.research_context;
-      let text = train.join(" 至 ") + "，研究标的 " + obs.benchmark + "。";
+      let text = train.join(" 至 ") + "，行情基准 " + obs.benchmark + "。";
       if (obs.valid_closes != null) text += "共 " + obs.valid_closes + " 个有效收盘价。";
       if (Number.isFinite(obs.close_to_close_return)) {
         text += obs.first_close_date + " 至 " + obs.last_close_date + " 的基准涨跌幅为 "
@@ -231,6 +325,11 @@ async function openSelected() {
     if (version === selection) render(run);
   } catch (err) { if (version === selection) status(err.message, true); }
 }
+setInterval(() => {
+  for (const n of document.querySelectorAll("#research-progress [data-started]")) {
+    n.textContent = duration(Date.now() - Date.parse(n.dataset.started));
+  }
+}, 1000);
 async function historyList(prefer) {
   const version = ++listVersion;
   const rows = await request("/api/rd/runs");
@@ -241,7 +340,8 @@ async function historyList(prefer) {
     const utc = r.id.slice(0,8).replace(/(\d{4})(\d\d)(\d\d)/, "$1-$2-$3") + "T" + r.id.slice(9,15).replace(/(..)(..)(..)/,"$1:$2:$3") + "Z";
     const stamp = new Date(utc).toLocaleString("zh-CN", {timeZone:"Asia/Shanghai", hour12:false});
     const title = r.mode === "fin_quant" ? "官方量化研究 · " + modes[r.strategy_mode] : r.mode === "explore" ? modes[r.strategy_mode] : r.parity_mode === "replay" ? "回放" : "因子生成";
-    select.add(new Option(stamp + " · " + (r.ticker ? r.ticker + " · " : "") + title + " · " + (states[r.status] || r.status), r.mode + "/" + r.id));
+    select.add(new Option(stamp + " · " + (r.ticker ? r.ticker + " · " : "") + title + " · " +
+      (r.status === "running" ? "上次记录为运行中" : states[r.status] || r.status), r.mode + "/" + r.id));
   }
   if (Array.from(select.options).some(o => o.value === chosen)) select.value = chosen;
   if (rows.length) await openSelected();
@@ -250,6 +350,7 @@ async function historyList(prefer) {
 async function watch(job) {
   busy = true; configure();
   let ended = false;
+  let listed = false, rendered = "";
   while (!ended) {
     try {
       const task = await request("/api/jobs/" + job.id);
@@ -266,7 +367,15 @@ async function watch(job) {
       } else if (task.status === "queued") status("正在排队…");
       else if (job.mode === "fin_quant") {
         const run = await request("/api/rd/runs/fin_quant/" + job.run_id).catch(() => null);
-        status((run?.stage || "启动官方研究循环") + "…");
+        const path = job.mode + "/" + job.run_id;
+        if (run && !listed) { await historyList(path); listed = true; }
+        if (run && el("history").value === path) {
+          const version = JSON.stringify([selection, run.stage, run.progress, run.status]);
+          if (version !== rendered) { render(run, true); rendered = version; }
+        }
+        const last = run?.progress?.events.at(-1);
+        status(last ? "第 " + last.round + " 轮 · " + stageNames[last.stage] + " · 最近记录 " + clockTime(last.at)
+          : (run?.stage || "启动官方研究循环") + "…");
       }
       else if (job.mode === "replay") status("正在逐行核对行情与边界样本…");
       else {
@@ -276,6 +385,12 @@ async function watch(job) {
         if (run?.candidates.length) stage = "已登记 " + run.candidates.length + " 个候选，正在回测和评审…";
         if (run?.decision.assessment) stage = "开发期已有评审，正在继续实验…";
         if (run?.validation.length && run.trading_review) stage = "后段指标已生成，正在进行独立风险复核…";
+        const path = job.mode + "/" + job.run_id;
+        if (run && !listed) { await historyList(path); listed = true; }
+        if (run && el("history").value === path) {
+          const version = JSON.stringify([selection, run]);
+          if (version !== rendered) { render(run, true); rendered = version; }
+        }
         status(stage);
       }
     } catch (err) {
@@ -290,7 +405,26 @@ el("rd-form").onsubmit = async event => {
   event.preventDefault(); if (busy) return;
   busy = true; configure(); status("正在提交…");
   try {
+    const training = {direction:el("direction").value};
+    if (training.direction !== "factor" && el("model-brief").value.trim()) training.model_brief = el("model-brief").value.trim();
+    if (training.direction !== "model") {
+      training.trainer = el("trainer").value;
+      if (training.trainer !== "official") {
+        training.tuning = {};
+        for (const input of el("factor-settings").querySelectorAll("[data-param]:not(:disabled)"))
+          if (input.value !== "") training.tuning[input.dataset.param] = Number(input.value);
+        training.validation = el("validation").value;
+        if (!el("refit-days").disabled) training.refit_days = Number(el("refit-days").value);
+        if (!el("window-days").disabled) training.window_days = Number(el("window-days").value);
+      }
+    }
+    if (el("mode").value === "etf_native") {
+      for (const id of ["horizon","train-pct","valid-pct","threshold-bp","retain-pct"])
+        training[id.replace("-", "_")] = Number(el(id).value);
+      if (training.train_pct + training.valid_pct >= 100) throw new Error("训练和验证比例之和须小于 100%，以留出评估期");
+    }
     const job = await request("/api/rd/jobs", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({
+      ...(["fin_quant","etf_native"].includes(el("mode").value) ? {training} : {}),
       mode:el("mode").value === "etf_native" ? "fin_quant" : el("mode").value, strategy_mode:el("strategy-mode").value,
       ...(el("mode").value === "etf_native" ? {ticker:el("native-ticker").value} : {}),
       ...(el("mode").value === "fin_quant" ? (el("market").value === "_symbols" ?
@@ -299,13 +433,20 @@ el("rd-form").onsubmit = async event => {
         ...(el("strategy-mode").value === "reports" ? {report_as_of:el("report-date").value || null}
           : {cutoff:el("cutoff").value, end:el("end").value})} : {}),
       question:el(["fin_quant","etf_native"].includes(el("mode").value) ? "official-question" : "question").value.trim(),
-      rounds:el("strategy-mode").value === "reports" ? 1 : Number(el("rounds").value),
+      rounds:el("rounds").disabled ? 1 : Number(el("rounds").value),
       trading_review:el("mode").value === "explore" && el("strategy-mode").value !== "reports" && el("trading").checked})});
     sessionStorage.setItem(key, JSON.stringify(job));
     await watch(job);
   } catch (err) { busy = false; configure(); status(err.message, true); }
 };
 el("mode").onchange = configure;
+for (const id of ["direction","trainer","validation"]) el(id).onchange = configure;
+el("rd-select-training").onclick = () => {
+  el("direction").value = "llm";
+  el("trainer").value = "rd";
+  el("validation").value = "rd";
+  configure();
+};
 el("market").onchange = configure;
 el("strategy-mode").onchange = configure;
 el("cutoff").onchange = () => updateEnd(el("end").value);

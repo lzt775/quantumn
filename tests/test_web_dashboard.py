@@ -280,6 +280,55 @@ class WebDashboardTest(unittest.TestCase):
         history = self.client.get("/api/rd/runs").json()
         self.assertEqual(next(item for item in history if item["id"] == rid)["strategy_mode"], "joint")
 
+    def test_official_training_request_reaches_runner(self):
+        from subprocess import CompletedProcess
+        options = dict(direction="factor", trainer="ridge", validation="rolling", tuning={"alpha": 0.25},
+                       horizon=3, retain_pct=25, threshold_bp=-5)
+        payload = dict(mode="fin_quant", ticker="588170", rounds=4, strategy_mode="independent", training=options)
+        with patch("quantumn.web.rd.interpreter", return_value=sys.executable), \
+                patch("quantumn.web.service.JobManager.run_process", return_value=CompletedProcess([], 0)) as run:
+            response = self.client.post("/api/rd/jobs", json=payload)
+            self.assertEqual(response.status_code, 202)
+            job = response.json()
+            for _ in range(100):
+                if self.client.get("/api/jobs/" + job["id"]).json()["status"] == "completed":
+                    break
+                time.sleep(.02)
+            cmd = run.call_args.args[1]
+            settings = json.loads(cmd[cmd.index("--training-options") + 1])
+            self.assertEqual(settings["tuning"]["alpha"], .25)
+            self.assertEqual(settings["validation"], "rolling")
+            self.assertEqual(cmd[cmd.index("--rounds") + 1], "4")
+        for invalid in (dict(train_pct=80, valid_pct=20), dict(validation="rolling"),
+                        dict(trainer="group", tuning={"C": 2})):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.client.post("/api/rd/jobs", json={**payload, "training":invalid}).status_code, 422)
+
+    def test_official_progress_before_results_and_after_stop(self):
+        from types import SimpleNamespace
+        from scripts.rd_progress import ProgressStorage
+
+        rid = "20261124T015000Z_bbbbbbbb"
+        folder = self.root / "outputs" / "rdagent_fin_quant" / rid
+        folder.mkdir(parents=True)
+        (folder / "run.json").write_text(json.dumps(dict(status="running", ticker="588170", rounds=3, experiments=[])))
+        store = ProgressStorage(folder)
+        store.start(SimpleNamespace(record={"message": "Start Loop 0, Step 0: direct_exp_gen"}))
+        store.log(SimpleNamespace(action="factor", hypothesis="成交集中", reason="测试"),
+                  tag="Loop_0.direct_exp_gen.hypothesis generation.123")
+        store.log([SimpleNamespace(name="集中度", description="成交额占比", factor_formulation="x/y")],
+                  tag="Loop_0.direct_exp_gen.experiment generation.123")
+        data = self.client.get("/api/rd/runs/fin_quant/" + rid).json()
+        self.assertEqual(data["ticker"], "588170")
+        by_kind = {event["kind"]:event for event in data["progress"]["events"]}
+        self.assertEqual(by_kind["start"]["round"], 1)
+        self.assertEqual(by_kind["proposal"]["value"]["text"], "成交集中")
+        self.assertEqual(by_kind["tasks"]["value"][0]["formula"], "x/y")
+        (folder / "cancelled").touch()
+        stopped = self.client.get("/api/rd/runs/fin_quant/" + rid).json()
+        self.assertEqual(stopped["status"], "cancelled")
+        self.assertEqual(stopped["progress"], data["progress"])
+
     def test_existing_comparison_and_preview_pagination(self):
         comparisons = self.client.get("/api/comparisons").json()
         self.assertTrue(comparisons)

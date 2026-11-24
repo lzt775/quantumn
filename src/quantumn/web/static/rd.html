@@ -29,6 +29,43 @@
           <label id="symbols-field" hidden>本地标的代码<input id="symbols" placeholder="SH600000, SZ000001"></label>
           <label id="native-etf-field">研究 ETF<select id="native-ticker"><option>588170</option><option>588060</option><option>515050</option></select></label>
           <label>研究问题（可选）<textarea id="official-question" rows="3" maxlength="1200" placeholder="例如：成交量能否帮助区分短期反转和持续下跌？"></textarea></label>
+          <details id="training-options"><summary>研究方向、训练与评估</summary>
+            <button type="button" class="ghost-button" id="rd-select-training">让 RD 选择方向、训练器和验证方法</button>
+            <label>研究方向<select id="direction">
+              <option value="bandit">官方自动调度 · 根据前轮反馈选择</option><option value="llm">交给 RD 模型选择方向</option>
+              <option value="random">随机探索因子或模型</option><option value="factor">只研究因子 · 可指定训练器</option>
+              <option value="model">只研究模型 · RD 设计网络</option>
+            </select></label>
+            <label id="model-brief-field">模型设计要求（可选）<input id="model-brief" maxlength="1000" list="model-architectures" placeholder="由 RD 设计，或输入架构与训练要求"></label>
+            <datalist id="model-architectures"><option value="单层 GRU，使用提前停止"><option value="LSTM 时序回归"><option value="一维因果卷积网络"><option value="浅层 MLP，使用权重衰减"></datalist>
+            <div id="factor-settings">
+              <p class="hint">因子轮使用下列训练设置。模型轮由 RD 编写网络，按官方训练流程评估。</p>
+              <label>因子训练器<select id="trainer"><option value="official">沿用官方训练器</option><option value="rd">交给 RD 选择训练器</option>
+                <option value="group">单因子五分组预测</option><option value="linear">线性回归</option><option value="ridge">岭回归</option>
+                <option value="elastic">弹性网回归</option><option value="logistic">逻辑回归 · 方向分类</option>
+                <option value="forest">随机森林回归</option><option value="lightgbm">LightGBM 回归</option>
+              </select></label>
+              <label data-method="group">因子分组数<input data-param="groups" type="number" min="2" placeholder="5"></label>
+              <label data-method="ridge elastic">正则强度 α<input data-param="alpha" type="number" min="0" step="any" placeholder="使用训练器默认值"></label>
+              <label data-method="logistic">逻辑回归 C<input data-param="C" type="number" min="0" step="any" placeholder="1"></label>
+              <label data-method="forest lightgbm">树的数量<input data-param="n_estimators" type="number" min="1" placeholder="使用训练器默认值"></label>
+              <label data-method="forest lightgbm">最大树深<input data-param="max_depth" type="number" min="1" placeholder="使用训练器默认值"></label>
+              <label data-method="lightgbm">学习率<input data-param="learning_rate" type="number" min="0" step="any" placeholder="0.1"></label>
+              <div id="validation-settings"><label>验证与重训<select id="validation">
+                <option value="holdout">固定训练期，后段检验</option><option value="expanding">扩展历史窗口，向前重训</option>
+                <option value="rolling">固定长度窗口，向前重训</option><option value="rd">交给 RD 选择验证方法</option>
+              </select></label>
+              <label id="refit-field">每隔多少个交易日重训<input id="refit-days" type="number" min="1" max="252" value="20"></label>
+              <label id="window-field">滚动窗口交易日数<input id="window-days" type="number" min="20" max="2520" value="120"></label></div>
+            </div>
+            <fieldset id="etf-training"><legend>ETF 预测与机动仓</legend>
+              <label>从次日开盘起预测几个交易日<input id="horizon" type="number" min="1" max="60" value="1"></label>
+              <label>训练期占比（%）<input id="train-pct" type="number" min="10" max="90" value="60"></label>
+              <label>验证期占比（%，余下为评估期）<input id="valid-pct" type="number" min="5" max="60" value="20"></label>
+              <label>预测低于多少基点时调整（1 基点 = 0.01%）<input id="threshold-bp" type="number" step="any" min="-10000" max="10000" value="0"></label>
+              <label>触发后保留多少机动仓（%）<input id="retain-pct" type="number" min="0" max="100" step="any" value="50"></label>
+            </fieldset>
+          </details>
         </div>
         <div id="explore-fields">
           <label>调整机动仓的 ETF<select id="ticker"><option value="">三只 ETF</option><option>588170</option><option>588060</option><option>515050</option></select></label>
@@ -42,7 +79,7 @@
             <p class="hint">冻结候选后，把公式和两段实测指标交给模型独立评审。</p>
           </fieldset>
         </div>
-        <label id="rounds-field">探索轮数<select id="rounds"><option value="1">1 轮</option><option value="2">2 轮</option><option value="3">3 轮</option></select></label>
+        <label id="rounds-field">探索轮数<input id="rounds" type="number" min="1" required value="1"></label>
         <p class="hint" id="mode-help"></p>
         <button class="run-button" id="submit">开始实验 <span aria-hidden="true">→</span></button>
           <button type="button" id="stop-job" class="ghost-button" hidden>停止任务</button>
@@ -58,6 +95,10 @@
           <label for="history" class="history-label">选择实验</label><select id="history"></select>
         </section>
         <div id="summary" class="metrics-grid"></div>
+        <section class="panel" id="research-progress" hidden aria-labelledby="progress-title">
+          <div class="section-head"><h2 id="progress-title">研究进度</h2><span id="progress-count"></span></div>
+          <div id="round-progress"></div>
+        </section>
         <section class="panel"><div class="section-head"><h2 id="result-title">实验结果</h2><div class="downloads" id="downloads"></div></div>
           <div id="detail" aria-live="polite">正在读取实验记录…</div>
         </section>
