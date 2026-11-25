@@ -280,6 +280,43 @@ class WebDashboardTest(unittest.TestCase):
         history = self.client.get("/api/rd/runs").json()
         self.assertEqual(next(item for item in history if item["id"] == rid)["strategy_mode"], "joint")
 
+    def test_resume_pins_completed_round_and_rejects_changed_settings(self):
+        from subprocess import CompletedProcess
+        rid = "20251124T010000Z_eeeeeeee"
+        root = self.root / "outputs/rdagent_fin_quant" / rid
+        root.mkdir(parents=True)
+        req = dict(mode="fin_quant", resume_from=rid, rounds=2)
+        self.assertEqual(self.client.post("/api/rd/jobs", json=req).status_code, 409)
+        saved = root / "trace/__session__/0/4_record"
+        saved.parent.mkdir(parents=True)
+        saved.touch()
+        self.assertEqual(self.client.post("/api/rd/jobs", json={**req, "use_history":True}).status_code, 422)
+        with patch("quantumn.web.rd.interpreter", return_value=sys.executable), \
+                patch("quantumn.web.service.JobManager.run_process", return_value=CompletedProcess([],0)) as launch:
+            job = self.client.post("/api/rd/jobs", json=req).json()
+            for _ in range(100):
+                if self.client.get("/api/jobs/" + job["id"]).json()["status"] == "completed":
+                    break
+                time.sleep(.02)
+            cmd = launch.call_args.args[1]
+            self.assertEqual(cmd[cmd.index("--checkpoint-round")+1], "1")
+            self.assertEqual(cmd[cmd.index("--resume-from")+1], rid)
+            self.assertNotEqual(job["run_id"], rid)
+
+    def test_history_matches_scope_and_skips_inherited_rounds(self):
+        from quantumn.rd_history import matching_history
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for i, (ticker, horizon) in enumerate([("588170",1),("588170",3),("515050",1)]):
+                folder = root / f"2026112{i}T010000Z_aaaaaaaa"
+                folder.mkdir()
+                meta = dict(status="completed", ticker=ticker, market=ticker, inherited_rounds=1,
+                            training_effective={"horizon":horizon},
+                            experiments=[{}, {"decision":False, "reason":"未改善", "metrics":"IC=-0.02"}])
+                (folder / "run.json").write_text(json.dumps(meta))
+            rows = matching_history(root/"20261125T000000Z_aaaa0000","588170","588170",1)
+            self.assertEqual([(e["round"],e["reason"]) for e in rows], [(2,"未改善")])
+
     def test_official_training_request_reaches_runner(self):
         from subprocess import CompletedProcess
         options = dict(direction="factor", trainer="ridge", validation="rolling", tuning={"alpha": 0.25},

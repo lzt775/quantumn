@@ -26,6 +26,7 @@ async function request(path, options) {
   return response.json();
 }
 function configure() {
+  el("resume-submit").disabled = busy;
   const explore = el("mode").value === "explore";
   const nativeETF = el("mode").value === "etf_native";
   const official = el("mode").value === "fin_quant" || nativeETF;
@@ -125,17 +126,31 @@ function recordLink(parent, label, url) {
 const stageNames = {direct_exp_gen:"提出假设", coding:"编写与校验", running:"训练与回测", feedback:"研究评审", record:"归档"};
 const clockTime = value => new Date(value).toLocaleTimeString("zh-CN", {timeZone:"Asia/Shanghai", hour12:false});
 function renderProgress(run, live) {
+  el("resume-form").hidden = !run.checkpoint_round || run.mode !== "fin_quant";
+  el("resume-form").dataset.source = run.id;
+  el("resume-label").textContent = "从第 " + run.checkpoint_round + " 轮归档继续，追加轮数";
   const panel = el("research-progress"), body = el("round-progress");
   panel.hidden = run.mode !== "fin_quant";
   if (panel.hidden) return;
   const events = run.progress?.events || [], records = run.progress?.recorders || [];
   const signature = JSON.stringify([run.id, run.status, live, run.stage, run.source_versions, run.partner_proposal?.idea,
-    run.training_effective, events, records]);
+    run.training_effective, run.history_evidence, events, records]);
   if (panel.dataset.signature === signature) return;
   const expanded = new Set(panel.dataset.run === run.id ? Array.from(body.querySelectorAll("details[open]"), d => d.dataset.key) : []);
   panel.dataset.run = run.id;
   panel.dataset.signature = signature;
   body.replaceChildren();
+  if (run.resume_from) recordLink(body, "查看来源实验（继承 " + run.inherited_rounds + " 轮）", "/rd?run=fin_quant/" + run.resume_from);
+  if (run.history_evidence) {
+    const d = fold(body, "引用历史实验 · " + run.history_evidence.length + " 条", "");
+    d.dataset.key = "history"; d.open = expanded.has("history");
+    for (const h of run.history_evidence) {
+      recordLink(d, h.run_id + " · 第 " + h.round + " 轮", "/rd?run=fin_quant/" + h.run_id);
+      d.append(node("p", h.hypothesis));
+      for (const task of h.tasks || []) d.append(node("pre", [task.name, task.formula].filter(Boolean).join("\n")));
+      d.append(node("pre", h.metrics), node("p", h.reason));
+    }
+  }
   body.append(node("p", "研究范围 · " + (run.ticker || run.market || "csi300") + (run.question ? "　｜　" + run.question : "")));
   const training = run.training_effective || run.training_requested;
   if (training) {
@@ -156,7 +171,7 @@ function renderProgress(run, live) {
     d.dataset.key = "trading"; d.open = expanded.has("trading");
   }
   const finished = events.filter(e => e.stage === "record" && e.kind === "timing").length;
-  el("progress-count").textContent = "已归档 " + Math.max(finished, run.experiments?.length || 0) + " / " + (run.rounds || "—") + " 轮";
+  el("progress-count").textContent = "已归档 " + Math.max((run.inherited_rounds || 0)+finished, run.experiments?.length || 0) + " / " + (run.rounds || "—") + " 轮";
   if (!events.length) body.append(node("p", live ? (run.stage || "正在启动") : "此记录尚无逐阶段明细，可查看下方已保存的结果。"));
   for (const round of [...new Set(events.map(e => e.round))].sort((a,b) => b-a)) {
     const rows = events.filter(e => e.round === round), proposal = rows.find(e => e.kind === "proposal")?.value;
@@ -222,8 +237,12 @@ function render(run, live=false) {
     if (run.ticker) {
       el("result-title").textContent = run.ticker + " · 官方 RD 机动仓研究";
       const cfg = run.training_effective || run.training_requested || {};
-      detail.append(node("p", "预测从次日开盘起 " + (cfg.horizon ?? 1) + " 个交易日的收益。低于 " + (cfg.threshold_bp ?? 0) +
-        " 基点时保留 " + (cfg.retain_pct ?? 50) + "% 机动仓。结果按整个组合扣费核算，后段指标会反馈给 RD。"));
+      if (run.protocol_type === "opening_gap") {
+        detail.append(node("p", "开盘后计算因子，预测约 09:35 成交至当日收盘的收益。高开且预测为负时，最多卖出组合资产的 2%，保留 10% 底仓。"));
+      } else {
+        detail.append(node("p", "预测从次日开盘起 " + (cfg.horizon ?? 1) + " 个交易日的收益。低于 " + (cfg.threshold_bp ?? 0) +
+          " 基点时保留 " + (cfg.retain_pct ?? 50) + "% 机动仓。结果按整个组合扣费核算，后段指标会反馈给 RD。"));
+      }
       if (run.periods) detail.append(node("p", "训练 " + run.periods.train.join(" 至 ") + "；验证 " + run.periods.valid.join(" 至 ") + "；评估 " + run.periods.test.join(" 至 ") + "。"));
     }
     metric("策略提案方式", modes[run.strategy_mode]);
@@ -318,6 +337,7 @@ function render(run, live=false) {
   }
 }
 async function openSelected() {
+  el("resume-form").hidden = true;
   const version = ++selection, path = el("history").value;
   if (!path) return;
   try {
@@ -424,7 +444,7 @@ el("rd-form").onsubmit = async event => {
       if (training.train_pct + training.valid_pct >= 100) throw new Error("训练和验证比例之和须小于 100%，以留出评估期");
     }
     const job = await request("/api/rd/jobs", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({
-      ...(["fin_quant","etf_native"].includes(el("mode").value) ? {training} : {}),
+      ...(["fin_quant","etf_native"].includes(el("mode").value) ? {training, use_history:el("use-history").checked} : {}),
       mode:el("mode").value === "etf_native" ? "fin_quant" : el("mode").value, strategy_mode:el("strategy-mode").value,
       ...(el("mode").value === "etf_native" ? {ticker:el("native-ticker").value} : {}),
       ...(el("mode").value === "fin_quant" ? (el("market").value === "_symbols" ?
@@ -440,6 +460,17 @@ el("rd-form").onsubmit = async event => {
   } catch (err) { busy = false; configure(); status(err.message, true); }
 };
 el("mode").onchange = configure;
+el("resume-form").onsubmit = async event => {
+  event.preventDefault();
+  if (busy || el("history").value !== "fin_quant/" + el("resume-form").dataset.source) return;
+  busy = true; configure();
+  try {
+    const job = await request("/api/rd/jobs", {method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({mode:"fin_quant",resume_from:el("resume-form").dataset.source,rounds:Number(el("append-rounds").value)})});
+    sessionStorage.setItem(key, JSON.stringify(job));
+    await watch(job);
+  } catch (err) { busy = false; configure(); status(err.message,true); }
+};
 for (const id of ["direction","trainer","validation"]) el(id).onchange = configure;
 el("rd-select-training").onclick = () => {
   el("direction").value = "llm";

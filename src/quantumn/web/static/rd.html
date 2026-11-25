@@ -29,6 +29,7 @@
           <label id="symbols-field" hidden>本地标的代码<input id="symbols" placeholder="SH600000, SZ000001"></label>
           <label id="native-etf-field">研究 ETF<select id="native-ticker"><option>588170</option><option>588060</option><option>515050</option></select></label>
           <label>研究问题（可选）<textarea id="official-question" rows="3" maxlength="1200" placeholder="例如：成交量能否帮助区分短期反转和持续下跌？"></textarea></label>
+          <label><input type="checkbox" id="use-history">新研究引用同标的、同预测期限的历史实验</label>
           <details id="training-options"><summary>研究方向、训练与评估</summary>
             <button type="button" class="ghost-button" id="rd-select-training">让 RD 选择方向、训练器和验证方法</button>
             <label>研究方向<select id="direction">
@@ -93,6 +94,11 @@
         <section class="panel library">
           <div class="section-head"><h2>实验记录</h2><button type="button" class="ghost-button" id="refresh">刷新</button></div>
           <label for="history" class="history-label">选择实验</label><select id="history"></select>
+          <form id="resume-form" hidden>
+            <label id="resume-label" for="append-rounds">追加研究轮数</label>
+            <input id="append-rounds" type="number" min="1" required value="1">
+            <button class="ghost-button" id="resume-submit">继续这次研究</button>
+          </form>
         </section>
         <div id="summary" class="metrics-grid"></div>
         <section class="panel" id="research-progress" hidden aria-labelledby="progress-title">

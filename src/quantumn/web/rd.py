@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from quantumn.web.etf import ROOT, interpreter
 from quantumn.rd_options import ResearchOptions
+from quantumn.rd_history import RUN_ID, checkpoint
 from quantumn.web.rd_progress import snapshot as research_progress
 
 
@@ -31,10 +32,11 @@ def research_window():
 Kind = Literal["explore", "replay", "fin_quant"]
 FOLDERS = {"explore": "rdagent_exploration", "replay": "rdagent_etf", "fin_quant": "rdagent_fin_quant"}
 FILES = {"report": "报告.md", "chart": "validation/comparison.png", "parity": "daily_parity.csv"}
-RUN_ID = re.compile(r"\d{8}T\d{6}(?:\d{6})?Z(?:_[a-f0-9]{8})?")
 
 
 class ResearchRequest(BaseModel):
+    resume_from: str | None = None
+    use_history: bool = False
     training: ResearchOptions = Field(default_factory=ResearchOptions)
     mode: Kind = "explore"
     question: str = Field(default="", max_length=1200)
@@ -70,7 +72,9 @@ def describe(folder, mode, *, detail=False):
     if not detail:
         return item
     if mode == "fin_quant":
-        return {**item, **meta, "progress": research_progress(folder), "files": []}
+        saved = checkpoint(folder)
+        return {**item, **meta, "checkpoint_round": int(saved.parent.name)+1 if saved else None,
+                "progress": research_progress(folder), "files": []}
     plan = read(folder / "plan.json", {})
     rounds = sorted(folder.glob("round-*/plan.json"))
     developments = []
@@ -149,6 +153,14 @@ def rd_router(outputs, jobs, base_config):
 
     @router.post("/jobs", status_code=202)
     def submit(req: ResearchRequest):
+        if (req.resume_from or req.use_history) and req.mode != "fin_quant":
+            raise HTTPException(422, "续跑和历史经验用于官方 RD 研究")
+        if req.resume_from:
+            if req.model_fields_set - {"resume_from","mode","rounds"}:
+                raise HTTPException(422, "续跑沿用原实验设置，只需指定追加轮数")
+            selected_checkpoint = checkpoint(directory("fin_quant", req.resume_from))
+            if selected_checkpoint is None:
+                raise HTTPException(409, "此实验尚无已归档轮次")
         if req.mode != "fin_quant" and req.rounds > 3:
             raise HTTPException(422, "规则探索和回放最多支持三轮")
         try:
@@ -195,9 +207,13 @@ def rd_router(outputs, jobs, base_config):
                     cmd.extend(["--market", req.market])
                 if req.training.model_dump(exclude_defaults=True):
                     cmd.extend(["--training-options", req.training.model_dump_json()])
+                if req.use_history:
+                    cmd.append("--use-history")
+                if req.resume_from:
+                    cmd.extend(["--resume-from", req.resume_from, "--checkpoint-round", str(int(selected_checkpoint.parent.name)+1)])
                 if req.symbols:
                     cmd.extend(["--symbols", *dict.fromkeys(req.symbols)])
-                if req.strategy_mode == "joint":
+                if req.strategy_mode == "joint" and not req.resume_from:
                     cmd.extend(["--trading-python", interpreter("tradingagents-cn", "ETF_RESEARCH_PYTHON")])
             elif req.mode == "explore":
                 cmd = [python, str(ROOT/"scripts/explore_etf.py"), "--rounds", str(req.rounds),
