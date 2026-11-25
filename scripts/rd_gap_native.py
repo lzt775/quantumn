@@ -23,7 +23,7 @@ DESCRIPTION = ("Each row is a snapshot just after today's auction. $gap is today
                "Only these features are observable. No negative shifts or future rolling windows.")
 
 
-def prepare(folder):
+def archived_inputs():
     frames = history()
     c = "588170"
     volume = pd.read_csv(ARCHIVE / "history/588170_exchange.csv", index_col="date").volume_lots * 100
@@ -42,6 +42,25 @@ def prepare(folder):
     closes = pd.DataFrame({code: frames[code].close for code in CODES})
     audit = pd.read_csv(ARCHIVE / "allocation_signals/close_signal/price_audit.csv", dtype={"etf": str})
     mult = audit.pivot(index="date", columns="etf", values="multiplier").reindex_like(closes).ffill()
+    saved = pd.read_csv(ARCHIVE / "allocation_signals/trend_zone/accounts.csv").query("scenario=='daily_binary_0.00'").set_index("date")
+    start = saved.loc[PERIODS["valid"][1]]
+    directory = ARCHIVE / "intraday"
+    bars = pd.read_csv(directory / "bars.csv").query("etf==588170 and source=='sina' and minutes==5")
+    bars = bars.rename(columns={"time":"day","lots":"volume"}).to_dict("records")
+    recent = read(PROJECT / "outputs/588170_opening_gap_20261125/recent_5min.json")
+    bars.extend(row for row in recent if row["day"]>"2026-11-18 15:00:00")
+    return frames, volume, mult, start, bars
+
+
+def prepare(folder):
+    snapshot = os.getenv("RD_GAP_MARKET_SNAPSHOT")
+    if snapshot:
+        from rebuild_auction_inputs import load_inputs
+        frames, volume, mult, start, bars = load_inputs(Path(snapshot), END, PERIODS["valid"][1])
+    else:
+        frames, volume, mult, start, bars = archived_inputs()
+    c = "588170"
+    closes = pd.DataFrame({code: frames[code].close for code in CODES})
     adj = mult[c]
     quote = frames[c]
     data = quote[["open","high","low","close"]].mul(adj, axis=0)
@@ -50,15 +69,8 @@ def prepare(folder):
     data["gap"] = data.auctionopen / data.close - 1
     data = data.loc[quote.index[1:]].astype("float32")
     assert np.isfinite(data.to_numpy()).all()
-    saved = pd.read_csv(ARCHIVE / "allocation_signals/trend_zone/accounts.csv").query("scenario=='daily_binary_0.00'").set_index("date")
-    start = saved.loc[PERIODS["valid"][1]]
     protocol = dict(ticker=c, protocol_type="opening_gap", periods=PERIODS, cutoff=PERIODS["valid"][1], end=END,
                     start=dict(cash=start.cash, shares=[int(start["shares_"+code]) for code in CODES], equity=start.equity))
-    directory = ARCHIVE / "intraday"
-    bars = pd.read_csv(directory / "bars.csv").query("etf==588170 and source=='sina' and minutes==5")
-    bars = bars.rename(columns={"time":"day","lots":"volume"}).to_dict("records")
-    recent = read(PROJECT / "outputs/588170_opening_gap_20261125/recent_5min.json")
-    bars.extend(row for row in recent if row["day"]>"2026-11-18 15:00:00")
     trend = ((closes*1000).round()*mult).pct_change(20).gt(0)
     ranks = close_location_scores(frames).rank(axis=1)
     sessions = {}

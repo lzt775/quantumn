@@ -6,6 +6,8 @@ const states = {cancelled:"已停止", completed:"已完成", registered:"已登
 let busy = false;
 let selection = 0;
 let listVersion = 0;
+let historyTimer;
+let watchedPath;
 let calendar;
 const modes = {joint:"联合探索", reports:"根据最新 Trading 报告登记因子", independent:"RD 独立探索", registered:"登记计划复算"};
 const decisions = {adopt:"采纳", adapt:"修改", independent:"另提策略"};
@@ -123,8 +125,65 @@ function recordLink(parent, label, url) {
   link.href = url; link.target = "_blank"; link.rel = "noopener";
   parent.append(link);
 }
+function accountSummary(parent, round, account, metrics, openingGap) {
+  parent.append(node("h3", "实验 " + round + " · 组合表现"));
+  const grid = node("dl", undefined, "rd-account-metrics");
+  function item(label, value, suffix, digits) {
+    if (!Number.isFinite(value)) return;
+    const entry = node("div");
+    entry.append(node("dt", label), node("dd", value.toFixed(digits) + suffix));
+    grid.append(entry);
+  }
+  item("模型组合扣费收益", account.portfolio_net_pct, "%", 3);
+  item("原组合扣费收益", account.baseline_net_pct, "%", 3);
+  item("相对原组合", account.gain_pp, " 个百分点", 3);
+  if (openingGap && metrics) {
+    const values = new Map(metrics.split(/\r?\n/).map(line => line.trim().split(/\s+/)).filter(row => row.length === 2));
+    item("逢高开减仓收益", Number(values.get("all_high_net_pct")), "%", 3);
+    const difference = Number(values.get("gain_over_all_high_pp"));
+    item("相对逢高开减仓", difference, " 个百分点", 3);
+    if (Number.isFinite(difference)) {
+      const comparison = difference === 0 ? "相同" : difference > 0 ? "更高" : "更低";
+      parent.append(node("p", "本段回测中，与每逢高开尝试减仓相比，模型筛选后的组合扣费收益" + comparison + "。"));
+    }
+  }
+  item("模型触发天数", account.triggers, " 天", 0);
+  item("费用含滑点", account.cost_cny, " 元", 2);
+  parent.append(grid);
+}
 const stageNames = {direct_exp_gen:"提出假设", coding:"编写与校验", running:"训练与回测", feedback:"研究评审", record:"归档"};
 const clockTime = value => new Date(value).toLocaleTimeString("zh-CN", {timeZone:"Asia/Shanghai", hour12:false});
+const auctionFactors = {
+  AU_GAP: ["开盘涨跌幅", "今天比昨收高开了多少？", "今日开盘价 ÷ 昨日收盘价 − 1", "例如昨天收在 1 元，今天开在 1.02 元，开盘涨幅就是 2%。用它检验高开的幅度能否区分随后上涨和回落。"],
+  AU_GAPATR14: ["高开幅度与近期波动", "同样的高开，对这只基金算大吗？", "开盘涨跌幅 ÷ 近 14 个交易日平均真实波幅", "每天将当日高低价差、最高价与前收价的绝对差、最低价与前收价的绝对差取最大值，再对 14 天取平均。这里分母是价格波幅，结果按模型原式计算；历史不足或分母为零时没有有效值。"],
+  AU_MOM5: ["近五日涨跌幅", "高开之前，过去五个交易日总体涨了还是跌了？", "昨日收盘价 ÷ 起点收盘价 − 1", "以昨天为终点，向前数五个交易日作为起点，比较两端的复权收盘价。用这项观察顺着原有走势高开和逆势高开是否有不同表现。"],
+  AU_CLOSEPOS: ["昨收在全天的位置", "昨天收盘更靠近最高价，还是最低价？", "（昨收 − 昨日最低价）÷（昨日最高价 − 昨日最低价）", "结果通常在 0 到 1 之间，越接近 1，说明昨天收盘越靠近全天高点。如果最高价等于最低价，本轮取中间值 0.5。"],
+  AU_VOLRATIO20: ["昨日成交量比", "昨天的成交量是平时的几倍？", "昨日成交量 ÷ 截至昨日的 20 个交易日平均成交量", "值为 2 表示昨天成交量是近 20 日均量的两倍。用它检验放量之后的高开是否更容易延续。历史不足或均量为零时没有有效值。"]
+};
+
+function addRoundFactors(section, tasks, run, round, expanded) {
+  if (!tasks.length) return;
+  section.append(node("h4", "候选因子 · " + tasks.length));
+  const grid = node("div", undefined, "rd-factor-list");
+  for (const task of tasks) {
+    const wording = run.protocol_type === "opening_gap" && Object.hasOwn(auctionFactors, task.name) ? auctionFactors[task.name] : null;
+    const card = node("details", undefined, "rd-factor");
+    card.dataset.key = round + ":" + task.name;
+    card.open = expanded.has(card.dataset.key);
+    const heading = node("summary");
+    heading.append(node("strong", wording?.[0] || task.name));
+    if (wording) heading.append(node("span", wording[1]));
+    card.append(heading);
+    if (wording && roundNote(run, round)) {
+      card.append(node("p", wording[2], "rd-formula"), node("p", wording[3]));
+    } else {
+      if (task.description) card.append(node("p", task.description));
+      if (task.formula) card.append(node("pre", task.formula));
+    }
+    grid.append(card);
+  }
+  section.append(grid);
+}
 function renderProgress(run, live) {
   el("resume-form").hidden = !run.checkpoint_round || run.mode !== "fin_quant";
   el("resume-form").dataset.source = run.id;
@@ -178,37 +237,49 @@ function renderProgress(run, live) {
     const section = node("article", undefined, "research-round");
     const branch = {factor:"因子实验", model:"模型实验"}[proposal?.action] || "研究选题";
     section.append(node("h3", "第 " + round + " 轮 · " + branch));
+    const note = roundNote(run, round);
+    const review = rows.find(e => e.kind === "review")?.value;
+    if (note && review) {
+      const conclusion = node("section", undefined, "rd-verdict");
+      conclusion.append(node("small", review.decision ? "评审决定 · 采纳" : "评审决定 · 未采纳"), node("h4", note.verdict), node("p", note.review));
+      section.append(conclusion);
+    }
     const stages = node("ol", undefined, "research-stages");
     for (const [key, label] of Object.entries(stageNames)) {
       const steps = rows.filter(e => e.stage === key);
       const timing = steps.find(e => e.kind === "timing")?.value;
       const start = steps.find(e => e.kind === "start")?.at;
+      const milestone = key === "direct_exp_gen" && (steps.some(e => e.kind === "tasks") ? "候选已登记" : proposal ? "假设已生成" : "");
       const li = node("li", undefined, timing ? "ended" : steps.length ? "observed" : "");
       li.append(node("strong", label), node("small", timing ? duration(Date.parse(timing.end_time)-Date.parse(timing.start_time))
-        : steps.length ? (live ? "执行中" : "已启动") : "暂无记录"));
+        : milestone || (steps.length ? (live ? "执行中" : "已启动") : "暂无记录")));
       if (start || timing) li.title = "开始于 " + clockTime(start || timing.start_time);
-      if (start && live && !timing) li.lastChild.dataset.started = start;
+      if (start && live && !timing && !milestone) li.lastChild.dataset.started = start;
       stages.append(li);
     }
     section.append(stages);
-    if (proposal) section.append(node("p", proposal.text, "hypothesis"));
-    for (const task of rows.find(e => e.kind === "tasks")?.value || []) {
-      const d = node("details"); d.dataset.key = round + ":" + task.name; d.open = expanded.has(d.dataset.key);
-      d.append(node("summary", task.name), node("p", task.description));
-      if (task.formula) d.append(node("pre", task.formula));
-      section.append(d);
+    addRoundFactors(section, rows.find(e => e.kind === "tasks")?.value || [], run, round, expanded);
+    function roundSource(label, text) {
+      const d = fold(section, label, text);
+      d.dataset.key = round + ":" + label;
+      d.open = expanded.has(d.dataset.key);
+      return d;
     }
+    if (proposal?.text) roundSource("这轮想验证什么", note ? note.hypothesis + "\n\n" + note.rationale : proposal.text);
     const metrics = rows.find(e => e.kind === "metrics")?.value;
-    if (metrics) section.append(node("pre", metrics));
-    const review = rows.find(e => e.kind === "review")?.value;
-    if (review) section.append(node("strong", review.decision ? "评审采纳" : "评审未采纳"), node("p", review.reason));
+    if (metrics) showMeasures(roundSource("各项指标怎么看"), metrics, run.protocol_type === "opening_gap");
+    if (review && note) roundSource("评审建议下一轮怎么试", note.next);
+    else if (review) roundSource(review.decision ? "评审采纳 · 查看理由" : "评审未采纳 · 查看理由", review.reason);
     body.append(section);
   }
   if (records.length) body.append(node("h3", "Qlib 实验记录（北京时间）"));
   for (const r of records) {
     const p = r.params;
+    const method = p["model.kwargs.method"] || p["model.class"], validation = p["model.kwargs.validation"], market = p["dataset.kwargs.handler.kwargs.instruments"];
     body.append(node("p", [clockTime(r.start) + " – " + (r.end ? clockTime(r.end) : "尚无结束记录"),
-      p["model.kwargs.method"] || p["model.class"], p["model.kwargs.validation"], p["dataset.kwargs.handler.kwargs.instruments"], p["model.kwargs.n_epochs"] && "训练上限 " + p["model.kwargs.n_epochs"] + " 轮"
+      Array.from(el("trainer").options).find(o => o.value === method)?.text || method,
+      Array.from(el("validation").options).find(o => o.value === validation)?.text || validation,
+      market === "all" ? (run.ticker || "全部标的") : market, p["model.kwargs.n_epochs"] && "训练上限 " + p["model.kwargs.n_epochs"] + " 轮"
     ].filter(Boolean).join(" · ")));
   }
 }
@@ -262,13 +333,14 @@ function render(run, live=false) {
     if (run.partner_proposal) detail.append(node("h3", "TradingAgents-CN 研究经理的提案"), node("p", run.partner_proposal.idea));
     if (run.error) detail.append(node("h3", "中断原因"), node("p", run.error));
     for (const [i, e] of (run.experiments || []).entries()) {
-      if (e.account) detail.append(node("h3", "实验 " + (i+1) + " · 机动仓账本"),
-        node("p", "组合扣费收益 " + e.account.portfolio_net_pct.toFixed(3) + "%，原组合 " +
-          e.account.baseline_net_pct.toFixed(3) + "%，差额 " + e.account.gain_pp.toFixed(3) +
-          " 个百分点；触发 " + e.account.triggers + " 次。"));
-      detail.append(node("h3", "RD 实际检验的假设 · 实验 " + (i+1)), node("p", e.hypothesis), node("pre", e.metrics || "本轮未生成指标"),
-        node("strong", e.decision ? "官方研究反馈 · 采纳候选" : "官方研究反馈 · 未采纳"), node("p", e.reason));
-      if (e.account) detail.append(node("strong", e.account.gain_pp > 0
+      const note = roundNote(run, i+1);
+      if (e.account) accountSummary(detail, i+1, e.account, e.metrics, run.protocol_type === "opening_gap");
+      detail.append(node("h3", "实验 " + (i+1) + " · " + (e.decision ? "采纳候选" : "未采纳候选")));
+      if (e.reason) fold(detail, "评审意见", note ? note.review + "\n\n" + note.next : e.reason);
+      if (e.hypothesis) fold(detail, "实际检验的假设", note ? note.hypothesis + "\n\n" + note.rationale : e.hypothesis);
+      if (e.metrics) showMeasures(fold(detail, "完整回测指标"), e.metrics, run.protocol_type === "opening_gap");
+      else detail.append(node("p", "本轮未生成指标"));
+      if (e.account && run.protocol_type !== "opening_gap") detail.append(node("strong", e.account.gain_pp > 0
         ? "历史组合扣费收益高于原账本，待前瞻检验" : "历史组合扣费收益未超过原账本"));
     }
     return;
@@ -336,14 +408,39 @@ function render(run, live=false) {
     if (entries.length) detail.append(node("p", entries.filter(([k]) => k !== "fixture").map(([k,v]) => k + " · " + v + " 行").join("　")));
   }
 }
+function showSync(run) {
+  const last = run.progress?.events?.at(-1);
+  el("progress-sync").textContent = "最近查询 " + clockTime(Date.now())
+    + (last ? " · 最近阶段记录 " + clockTime(last.at) : "")
+    + (run.status === "running" ? " · 自动更新中" : "");
+}
 async function openSelected() {
-  el("resume-form").hidden = true;
+  clearTimeout(historyTimer);
   const version = ++selection, path = el("history").value;
   if (!path) return;
-  try {
-    const run = await request("/api/rd/runs/" + path);
-    if (version === selection) render(run);
-  } catch (err) { if (version === selection) status(err.message, true); }
+  let previous;
+  async function refreshSelected() {
+    if (version !== selection) return;
+    try {
+      const run = await request("/api/rd/runs/" + path, {cache:"no-store"});
+      if (version !== selection) return;
+      const snapshot = JSON.stringify(run);
+      if (snapshot !== previous) {
+        render(run, path === watchedPath && run.status === "running");
+        const option = el("history").selectedOptions[0];
+        if (run.status !== "running" && option) option.textContent = option.textContent.replace(/上次记录为运行中$/, states[run.status] || run.status);
+        previous = snapshot;
+      }
+      showSync(run);
+      if (run.status !== "running") return;
+    } catch (err) {
+      if (version !== selection) return;
+      el("progress-sync").textContent = "查询失败 · " + err.message;
+      if (!previous || err.status === 404) { status(err.message, true); return; }
+    }
+    historyTimer = setTimeout(refreshSelected, 5000);
+  }
+  await refreshSelected();
 }
 setInterval(() => {
   for (const n of document.querySelectorAll("#research-progress [data-started]")) {
@@ -368,6 +465,7 @@ async function historyList(prefer) {
   else el("detail").textContent = "暂无实验记录。可以直接运行第一轮研究。";
 }
 async function watch(job) {
+  watchedPath = job.mode + "/" + job.run_id;
   busy = true; configure();
   let ended = false;
   let listed = false, rendered = "";
@@ -419,6 +517,7 @@ async function watch(job) {
     }
     if (!ended) await new Promise(resolve => setTimeout(resolve, 1700));
   }
+  watchedPath = undefined;
   hideJobStop(); sessionStorage.removeItem(key); busy = false; configure();
 }
 el("rd-form").onsubmit = async event => {

@@ -64,6 +64,23 @@ def capture():
         stage.rename(SNAPSHOT)
 
 
+def read_share_volume(code, dates):
+    """Recover exchange share counts omitted from the derived OHLC/amount CSV."""
+    sources = json.loads((SNAPSHOT / "sources.json").read_bytes())
+    raw = (SNAPSHOT / f"{code}.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != sources[code]["raw_sha256"]:
+        raise ValueError(f"Exchange raw snapshot changed for {code}")
+    payload = json.loads(raw)
+    if payload["code"] != code:
+        raise ValueError(f"Wrong volume symbol for {code}")
+    bars = pd.DataFrame(payload["kline"], columns=["date", "open", "high", "low", "close", "shares", "amount"])
+    index = pd.to_datetime(bars.date.astype(str), format="%Y%m%d").dt.strftime("%Y-%m-%d")
+    shares = pd.to_numeric(bars.set_index(index, verify_integrity=True)["shares"]).reindex(dates)
+    if not np.isfinite(shares).all() or (shares < 0).any():
+        raise ValueError(f"Missing or invalid exchange share volume for {code}")
+    return shares
+
+
 def read_snapshot():
     if not (SNAPSHOT / "sources.json").is_file():
         raise FileNotFoundError("请先运行 scripts/rebuild_etf_inputs.py 获取交易所日线")

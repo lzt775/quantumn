@@ -299,6 +299,10 @@ def run(destination, rounds, question, config, strategy_mode="independent", trad
             loop = QuantRDLoop(QUANT_PROP_SETTING)
             loop._init_base_features(None)
             loop.plan["user_instruction"] = instruction
+        language_instruction = ("Write user-facing hypotheses, factor descriptions and review explanations in plain "
+                                "Simplified Chinese. Keep schema keys, factor identifiers, formulas and runnable code intact.")
+        if language_instruction not in loop.plan.get("user_instruction", ""):
+            loop.plan["user_instruction"] = (loop.plan.get("user_instruction", "") + "\n" + language_instruction).strip()
         meta["stage"] = "运行官方研究循环"
         save()
         from loguru import logger

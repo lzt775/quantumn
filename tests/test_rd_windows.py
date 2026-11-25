@@ -1,4 +1,6 @@
 import os
+import hashlib
+import json
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,10 +9,29 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts.rd_windows import prepare
+from scripts import rebuild_etf_inputs
 from scripts.run_rd_quant import proposal_window
 
 
 class NativeInputCacheTest(unittest.TestCase):
+    def test_frozen_exchange_volume_is_in_shares_and_date_aligned(self):
+        with TemporaryDirectory() as temp, patch.object(rebuild_etf_inputs, "SNAPSHOT", Path(temp)):
+            root = Path(temp)
+            path = root / "588170.json"
+            raw = json.dumps({"code": "588170", "kline": [
+                [20250408, .922, .958, .901, .933, 21205400, 19771532],
+                [20250409, .93, .94, .92, .93, 12300, 11439],
+            ]}).encode()
+            path.write_bytes(raw)
+            (root / "sources.json").write_text(json.dumps({"588170": {"raw_sha256": hashlib.sha256(raw).hexdigest()}}))
+            volume = rebuild_etf_inputs.read_share_volume("588170", ["2025-04-09", "2025-04-08"])
+            self.assertEqual(volume.tolist(), [12300, 21205400])
+            with self.assertRaisesRegex(ValueError, "Missing"):
+                rebuild_etf_inputs.read_share_volume("588170", ["2025-04-10"])
+            path.write_bytes(raw + b" ")
+            with self.assertRaisesRegex(ValueError, "changed"):
+                rebuild_etf_inputs.read_share_volume("588170", ["2025-04-08"])
+
     def test_partner_only_receives_shared_training_dates(self):
         official = SimpleNamespace(train_start="2022-01-01", train_end="2023-12-31",
                                    valid_start="2024-01-01", test_start="2025-01-01")

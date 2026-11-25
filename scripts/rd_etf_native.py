@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from etf_explore_backtest import market_inputs, simulate
+from rebuild_etf_inputs import read_share_volume
 from quantumn.strategies.etf_research_window import account_sessions
 
 
@@ -27,9 +28,8 @@ def prepare(folder, ticker):
     q = quotes[ticker]
     adj = level[ticker] / (1000 * q.close)
     fields = {f: q[f] * adj for f in ("open", "high", "low", "close")}
-    if "volume_lots" not in q:
-        raise ValueError("官方 ETF 研究需要真实成交量，请提供含 volume_lots 的交易所行情归档")
-    fields.update(volume=q.volume_lots * 100 / adj, factor=adj, amount=q.amount_cny)
+    shares = q.volume_lots * 100 if "volume_lots" in q else read_share_volume(ticker, q.index)
+    fields.update(volume=shares / adj, factor=adj, amount=q.amount_cny)
     frame = pd.DataFrame(fields).astype("float32")
     if not frame.index.is_unique or not frame.index.is_monotonic_increasing or frame[["open","close"]].isna().any().any():
         raise ValueError("ETF 日线索引或开收盘价不完整")

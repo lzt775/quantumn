@@ -1,0 +1,65 @@
+"use strict";
+
+// 人工译注按已归档的轮次保存，独立于研究输入和模型输出。
+const archivedRoundNotes = {
+  "20261125T125452Z_24f2724f": {
+    1: {
+      hypothesis: "高开后，价格会继续上涨，还是回落？这轮从五个角度找线索：今天高开多少、相对近期波动有多大、过去一周的走势、昨天收在哪里，以及昨天是否放量。只使用开盘竞价时已知的数据，预测约 9:35 至收盘的涨跌。",
+      rationale: "单只基金的历史样本较短，第一轮先试参数少、容易解释的因子。前两项直接衡量高开的幅度，后三项描述高开时的市场背景。模型先用较早的数据训练，再用后续日期检验。",
+      verdict: "加了五个因子，减仓时点没有改变",
+      review: "在 44 个评估交易日里，模型和“逢高开就尝试减仓”的规则都实际减仓了 4 天，逐日订单和净值相同。相比加入因子前的模型，评分与后续收益的相关性还下降了约 61%。这组因子没有提供额外的择时帮助。",
+      next: "评审建议下一轮只比较高开的日子，集中检验一两个更具体的问题。例如，高开幅度是否远高于这只基金过去 60 天的常态？同时放量时，表现是否不同？若仍无改善，再观察竞价开盘相对近期成交均价的位置，或分高波动、低波动时期检验。"
+    }
+  }
+};
+
+function roundNote(run, round) {
+  return archivedRoundNotes[run.id]?.[round] ||
+    (round <= run.inherited_rounds && archivedRoundNotes[run.resume_from]?.[round]);
+}
+
+// 百分比字段在账本中已乘以 100；Qlib 的 return/drawdown 字段以小数保存。
+const reportMeasures = {
+  IC: ["预测分数与收益的相关性", "", 4, "越接近 1，分数高时后续收益越倾向于更高；接近 0 表示线性关系较弱。"],
+  ICIR: ["预测相关性的稳定程度", "", 3],
+  "Rank IC": ["预测排名与收益排名的相关性", "", 4],
+  "Rank ICIR": ["排名相关性的稳定程度", "", 3],
+  portfolio_net_pct: ["模型组合扣费收益", "%", 3, "按整个组合计算，负数表示这段时间亏损。"],
+  baseline_net_pct: ["原组合扣费收益", "%", 3, "沿用原来的仓位规则时，组合的区间收益。"],
+  gain_pp: ["比原组合多赚多少", " 个百分点", 3, "模型组合收益减去原组合收益。"],
+  all_high_net_pct: ["逢高开减仓的扣费收益", "%", 3, "每逢高开就尝试减仓，使用相同资金和费用规则。"],
+  gain_over_all_high_pp: ["比逢高开减仓多赚多少", " 个百分点", 3, "数值为零表示两种做法的区间收益相同。"],
+  max_drawdown_pct: ["模型组合最大回撤", "%", 3, "这段时间里，组合从高点跌到随后低点的最大跌幅。"],
+  triggers: ["实际触发天数", " 天", 0],
+  cost_cny: ["模拟费用及滑点", " 元", 2, "滑点是模拟成交价格相对参考价格的偏差成本。"]
+};
+
+function measureSpec(key, openingGap) {
+  if (Object.hasOwn(reportMeasures, key)) return reportMeasures[key];
+  const match = /^1day\.excess_return_(with|without)_cost\.(annualized_return|max_drawdown|information_ratio|mean|std)$/.exec(key);
+  if (!match) return null;
+  const name = {annualized_return:"年化超额收益", max_drawdown:"最大相对回撤", information_ratio:"超额收益信息比率", mean:"日均超额收益", std:"日超额收益标准差"}[match[2]];
+  const ratio = match[2] === "information_ratio";
+  const hint = openingGap && match[2] === "max_drawdown" ? "按模型净值与原组合净值的比值计算，负号表示从高点向下回落。"
+    : openingGap && match[2] === "annualized_return" ? "把模型相对原组合的这段表现折算为一年。" : "";
+  return [(match[1] === "with" ? "扣费后" : "扣费前") + name, ratio ? "" : "%", 3, hint, ratio ? 1 : 100];
+}
+
+function showMeasures(panel, text, openingGap) {
+  const table = node("dl", undefined, "rd-measures");
+  const other = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim() || /^(metric\s*$|Name:|dtype:|Length:)/.test(line.trim())) continue;
+    const row = /^\s*(.+?)\s+([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?|nan|[-+]?inf)\s*$/i.exec(line);
+    const spec = row && measureSpec(row[1], openingGap);
+    if (!spec) { other.push(line); continue; }
+    const [label, unit, digits, hint, multiplier=1] = spec;
+    const value = Number(row[2]) * multiplier;
+    const entry = node("div"), term = node("dt", label);
+    if (hint) term.append(node("small", hint));
+    entry.append(term, node("dd", Number.isFinite(value) ? value.toLocaleString("zh-CN", {minimumFractionDigits:digits, maximumFractionDigits:digits}) + unit : "缺少有效数值"));
+    table.append(entry);
+  }
+  if (table.children.length) panel.append(table);
+  if (other.length) fold(panel, "其他技术指标 · 原始记录", other.join("\n"));
+}

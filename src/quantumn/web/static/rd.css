@@ -21,9 +21,47 @@
 .research-round { border-top:1px solid var(--line); margin-top:1rem; padding-bottom:.75rem; }
 .research-round details { margin:.55rem 0; }
 .research-round summary { cursor:pointer; font-weight:600; }
+.research-round h4 { margin:1rem 0 .65rem; font-size:.9rem; }
+.rd-factor-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:.6rem; align-items:start; margin-bottom:1rem; }
+.research-round .rd-factor { margin:0; border:1px solid var(--line); border-radius:8px; background:var(--field-bg); overflow:hidden; }
+.rd-factor summary { padding:.65rem .75rem; line-height:1.5; }
+.rd-factor summary strong { font-size:.91rem; }
+.rd-factor summary code { color:var(--mint); font-size:.7rem; font-weight:500; margin-left:.5rem; }
+.rd-factor summary span { display:block; color:var(--muted); font-weight:400; font-size:.8rem; margin-top:.25rem; }
+.rd-factor p, .rd-factor pre { margin:.2rem .75rem .75rem; overflow-wrap:anywhere; }
+.rd-factor[open] summary { border-bottom:1px solid var(--line); margin-bottom:.6rem; }
+.rd-account-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); gap:1px; background:var(--line); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+.rd-account-metrics div { background:var(--field-bg); padding:.65rem .8rem; }
+.rd-account-metrics dt { font-size:.76rem; }
+.rd-account-metrics dd { color:var(--text); margin:0; font-size:.95rem; font-variant-numeric:tabular-nums; }
 .research-stages { list-style:none; margin:.8rem 0; padding:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(90px,1fr)); gap:.4rem; }
 .research-stages li { border-top:3px solid var(--line); padding:.45rem .1rem; color:var(--muted); }
 .research-stages .ended { border-color:var(--mint); color:var(--text); }
 .research-stages .observed { border-color:var(--gold); color:var(--text); }
 .research-stages strong, .research-stages small { display:block; font-size:.8rem; }
 #detail blockquote { margin: 8px 0; padding: 4px 14px; border-left: 2px solid var(--field-border); white-space: pre-line; }
+
+#results { font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif; }
+.research-round .rd-verdict { margin:.85rem 0 1.1rem; padding:1rem 1.15rem; border:1px solid var(--line); border-inline-start:3px solid var(--gold); border-radius:8px; background:linear-gradient(115deg,rgba(214,174,100,.09),transparent 85%); }
+.rd-verdict small { color:var(--gold); font-weight:600; }
+.research-round .rd-verdict h4 { margin:.35rem 0; font-size:clamp(1.05rem,2vw,1.3rem); }
+#round-progress .rd-verdict p { margin:.5rem 0 0; max-width:62ch; color:var(--muted); line-height:1.8; }
+.rd-factor-list { grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:.65rem; }
+.rd-factor summary { display:grid; grid-template-columns:1fr auto; align-items:center; gap:.25rem .6rem; padding:.85rem 1rem; list-style:none; }
+.rd-factor summary::-webkit-details-marker { display:none; }
+.rd-factor summary::after { content:"＋"; grid-column:2; grid-row:1; color:var(--mint); font-weight:400; }
+.rd-factor[open] summary::after { content:"−"; }
+.rd-factor summary span { grid-column:1 / -1; line-height:1.65; margin:0; }
+.rd-factor summary:hover, .rd-factor summary:focus-visible { background:rgba(103,218,193,.07); }
+#round-progress .rd-formula { color:var(--mint); background:var(--bg); padding:.6rem .75rem; border-radius:5px; }
+.research-round > details { margin:0; padding:.7rem .15rem; border-bottom:1px solid var(--line); }
+.rd-measures { margin:.7rem 0; font-variant-numeric:tabular-nums; }
+.rd-measures > div { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:.8rem; padding:.65rem .75rem; border-bottom:1px solid var(--line); }
+.rd-measures > div:nth-child(odd) { background:var(--field-bg); }
+.rd-measures dt { color:var(--text); font-size:.88rem; }
+.rd-measures dt small { display:block; margin-top:.2rem; color:var(--muted); font-size:.78rem; line-height:1.55; }
+.rd-measures dd { margin:0; color:var(--text); font-weight:600; font-size:.88rem; }
+@media(max-width:620px) {
+  .research-stages { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .rd-measures > div { padding:.55rem .3rem; }
+}
