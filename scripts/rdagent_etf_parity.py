@@ -222,6 +222,9 @@ def main():
     as_of = str(args.as_of or original.get("as_of") or datetime.now().date())
     dest = (args.output_dir or ROOT / "outputs/rdagent_etf" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")).resolve()
     dest.mkdir(parents=True)
+    if __name__ == "__main__":
+        from quantumn.rd_runner import register_runner
+        register_runner(dest)
     os.chdir(dest)
     start = perf_counter()
     meta = {"mode": "replay" if saved else "upstream_factor_coder", "status": "incomplete", "calls": Gateway.calls,

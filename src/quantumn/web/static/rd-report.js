@@ -1,5 +1,106 @@
 "use strict";
 
+function typeset(tex, display, original) {
+  const box = node("span", undefined, display ? "factor-equation" : "math-inline");
+  const multiline = display && tex.includes("\\\\") && !tex.includes("\\begin{");
+  try {
+    katex.render(multiline ? "\\begin{gathered}" + tex + "\\end{gathered}" : tex, box,
+      {output: "mathml", displayMode: display, trust: false, strict: "ignore"});
+  } catch {
+    box.textContent = original;
+  }
+  return box;
+}
+
+function factorFormula(source) {
+  const tex = source.trim().replace(/^\$\$([\s\S]+)\$\$$|^\\\[([\s\S]+)\\\]$/, "$1$2");
+  return typeset(tex, true, source);
+}
+
+// Expressions in older reports mix Qlib fields ($high) and prose with real TeX.
+// Recognize simple price equations separately so a field prefix never opens a
+// math span that consumes the prose up to the next field.
+const priceAtom = String.raw`(?:\$(?:[a-zA-Z_]\w*)|[A-Za-z][A-Za-z_0-9]*|当日开盘价?|昨收价?|[-+]?\d+(?:\.\d+)?)(?:\((?:T(?:-\d+)?|\d+)\))?`;
+const priceEquation = new RegExp("(?=[A-Za-z$])" + priceAtom + "\\s*(?:<=|>=|=|<|>)\\s*" + priceAtom +
+  "(?:[ \\t]*[*/+-][ \\t]*" + priceAtom + ")*", "y");
+
+function priceNotation(expression) {
+  const identifiers = expression.replace(/\$?([A-Za-z][A-Za-z_0-9]*)|当日开盘价?|昨收价?/g, (word, id) =>
+    id ? "\\mathrm{" + id.replaceAll("_", "\\_") + "}" : "\\text{" + word + "}");
+  // Render quotients only when both operands are atomic, including a date index.
+  const operand = "(?:\\\\(?:mathrm|text)\\{[^{}]+\\}|\\d+(?:\\.\\d+)?)(?:\\(\\\\mathrm\\{T\\}(?:-\\d+)?\\))?";
+  return identifiers.replace(new RegExp("(" + operand + ")\\s*/\\s*(" + operand + ")", "g"), "\\frac{$1}{$2}")
+    .replaceAll("<=", "\\le ").replaceAll(">=", "\\ge ").replaceAll("*", "\\cdot ");
+}
+
+function reportText(source) {
+  const result = document.createDocumentFragment();
+  const start = /\\\(|\\\[|\$|[A-Za-z][A-Za-z_0-9]*/g;
+  const dollarMath = /\$(?![\s$])((?:\\.|[^$\n\\])+?)(?<!\s)\$(?![A-Za-z_$])/y;
+  let cursor = 0, match;
+  while ((match = start.exec(source))) {
+    const at = match.index;
+    const delimiter = source.startsWith("$$", at) ? "$$" : match[0];
+    let end, tex, display = false;
+    if (["$$", "\\[", "\\("].includes(delimiter)) {
+      const close = {"$$":"$$", "\\[":"\\]", "\\(":"\\)"}[delimiter];
+      const until = source.indexOf(close, at + 2);
+      if (until < 0) continue;
+      end = until + 2;
+      tex = source.slice(at + 2, until);
+      display = delimiter !== "\\(";
+    } else {
+      dollarMath.lastIndex = priceEquation.lastIndex = at;
+      const inline = delimiter === "$" && dollarMath.exec(source);
+      const equation = !inline && priceEquation.exec(source);
+      const field = !inline && !equation && delimiter === "$" && /^\$[A-Za-z_]\w*/.exec(source.slice(at));
+      if (!inline && !equation && !field) continue;
+      end = at + (inline || equation || field)[0].length;
+      tex = inline ? inline[1] : priceNotation((equation || field)[0]);
+    }
+    result.append(source.slice(cursor, at), typeset(tex, display, source.slice(at, end)));
+    cursor = start.lastIndex = end;
+  }
+  result.append(source.slice(cursor));
+  return result;
+}
+
+function reportParagraph(text = "") {
+  const p = node("p");
+  p.append(reportText(text));
+  return p;
+}
+
+function showHypothesis(parent, source, tasks = []) {
+  const fields = {description:"定义", formulation:"计算公式", variables:"变量",
+    hyperparameters:"参数", "机制":"待验证机制"};
+  for (const paragraph of source.split(/\n\s*\n/)) {
+    const header = paragraph.match(/^【([^】]+)】\s*/);
+    if (header) parent.append(node("h4", header[1]));
+    const body = paragraph.slice(header?.[0].length || 0);
+    const parts = body.split(/\b(Name|Description|Formulation|Variables|Hyperparameters)\s*[:：]\s*|(机制)\s*[:：]\s*/ig);
+    if (parts[0].trim()) parent.append(reportParagraph(parts[0].trim()));
+    const nameIndex = parts.findIndex(part => part?.toLowerCase() === "name");
+    const taskName = nameIndex >= 0 && parts[nameIndex+2]?.trim().replace(/[;；]$/, "");
+    const task = tasks.find(item => item.name === taskName);
+    for (let i = 1; i < parts.length; i += 3) {
+      const key = (parts[i] || parts[i+1]).toLowerCase();
+      const value = parts[i+2].trim().replace(/[;；]$/, "");
+      if (key === "name" && header?.[1].includes(value)) continue;
+      const field = node("div", undefined, "hypothesis-field");
+      const content = node("div");
+      if (key === "formulation" && task?.formula) {
+        content.append(factorFormula(task.formula));
+        content.title = value;
+      } else {
+        content.append(reportText(value));
+      }
+      field.append(node("strong", fields[key] || "名称"), content);
+      parent.append(field);
+    }
+  }
+}
+
 // 人工译注按已归档的轮次保存，独立于研究输入和模型输出。
 const archivedRoundNotes = {
   "20261125T125452Z_24f2724f": {
@@ -61,5 +162,5 @@ function showMeasures(panel, text, openingGap) {
     table.append(entry);
   }
   if (table.children.length) panel.append(table);
-  if (other.length) fold(panel, "其他技术指标 · 原始记录", other.join("\n"));
+  if (other.length) fold(panel, "其他技术指标 · 原始记录").append(node("pre", other.join("\n")));
 }

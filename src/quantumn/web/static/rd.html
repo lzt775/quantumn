@@ -8,10 +8,11 @@
   <link rel="stylesheet" href="/assets/style.css">
   <link rel="stylesheet" href="/assets/workspace.css">
   <link rel="stylesheet" href="/assets/etf.css">
-  <link rel="stylesheet" href="/assets/rd.css?v=zh-report-2">
+  <link rel="stylesheet" href="/assets/rd.css?v=report-math-2">
   <script defer src="/assets/job-controls.js"></script>
-  <script defer src="/assets/rd-report.js?v=zh-report-2"></script>
-  <script defer src="/assets/rd.js?v=zh-report-2"></script>
+  <script defer src="/assets/katex.min.js"></script>
+  <script defer src="/assets/rd-report.js?v=report-math-2"></script>
+  <script defer src="/assets/rd.js?v=team-graph-1"></script>
 </head>
 <body>
   <header class="workspace-bar">
@@ -24,7 +25,7 @@
       <div class="sidebar-heading"><h2>新建实验</h2><a class="jump-link" href="#results">查看结果 ↓</a></div>
       <form id="rd-form">
         <label>任务<select id="mode"><option value="fin_quant">官方因子与模型研究 · 股票池</option><option value="etf_native">ETF 官方因子与模型研究 · 机动仓</option><option value="explore">ETF 规则探索与前瞻登记</option><option value="replay">离线公式回放</option></select></label>
-        <label id="proposal-field">策略提案方式<select id="strategy-mode"><option value="joint">联合探索 · TradingAgents-CN + RD</option><option value="reports" id="reports-option">根据最新 Trading 报告登记因子</option><option value="independent">RD 独立探索</option></select></label>
+        <label id="proposal-field">策略提案方式<select id="strategy-mode"><option value="joint">Trading 先分析 → RD 实验</option><option value="reports" id="reports-option">根据最新 Trading 报告登记因子</option></select></label>
         <div id="official-fields">
           <label id="market-field">Qlib 研究池<select id="market"><option>csi300</option></select></label>
           <label id="symbols-field" hidden>本地标的代码<input id="symbols" placeholder="SH600000, SZ000001"></label>
@@ -95,6 +96,11 @@
         <section class="panel library">
           <div class="section-head"><h2>实验记录</h2><button type="button" class="ghost-button" id="refresh">刷新</button></div>
           <label for="history" class="history-label">选择实验</label><select id="history"></select>
+          <div class="run-control-bar">
+            <button type="button" class="ghost-button" id="pause-run" disabled>暂停实验</button>
+            <button type="button" class="ghost-button" id="interrupt-run" disabled>中断实验</button>
+            <small id="interrupt-state" role="status">请选择实验</small>
+          </div>
           <form id="resume-form" hidden>
             <label id="resume-label" for="append-rounds">追加研究轮数</label>
             <input id="append-rounds" type="number" min="1" required value="1">

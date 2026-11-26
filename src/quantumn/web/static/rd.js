@@ -1,7 +1,7 @@
 "use strict";
 const el = id => document.getElementById(id);
 const key = "quantumn.rd.job";
-const states = {cancelled:"已停止", completed:"已完成", registered:"已登记，待前瞻验证", abstained:"依据不足，本次弃权", running:"运行中", failed:"运行失败", pass:"校验通过", mismatch:"存在差异", incomplete:"未完成",
+const states = {queued:"排队中", paused:"已暂停", stopping:"正在中断", cancelled:"已停止", completed:"已完成", registered:"已登记，待前瞻验证", abstained:"依据不足，本次弃权", running:"运行中", failed:"运行失败", pass:"校验通过", mismatch:"存在差异", incomplete:"未完成",
   unfinished:"尚无结论", no_valid_candidate:"候选均未通过计算", review_failed:"回测完成，独立复核失败"};
 let busy = false;
 let selection = 0;
@@ -60,13 +60,9 @@ function configure() {
   if (official) el("rounds").removeAttribute("max");
   else el("rounds").max = "3";
   el("explore-fields").hidden = !explore;
-  el("mode-help").textContent = prospective ? "读取各 ETF 最新已完成报告，登记一个带引用的价量公式，供后续行情检验。" : explore ? (el("strategy-mode").value === "joint"
-    ? "每轮先由 TradingAgents-CN 提出假设，再由 RD 选择采纳、修改或另提策略。"
-    : "每轮由 RD 自己提出假设、设计公式，并根据开发期回测决定是否继续。")
-    : nativeETF ? "官方 RD 研究所选 ETF 的因子或模型，用原组合的机动仓账本核算收益。联合模式自动补齐最新 Trading 报告，历史指标用于研究回顾。"
-    : official ? (el("strategy-mode").value === "joint"
-      ? "TradingAgents-CN 研究经理读取 Quantumn 训练期行情摘要，先提一次假设。RD 据此选择研究方向，编写代码并用 Qlib 回测、评审。"
-      : "RD 自主提出因子或模型假设，使用 Quantumn 的行情运行 Qlib 实验并评审。")
+  el("mode-help").textContent = prospective ? "读取各 ETF 最新已完成报告，登记一个带引用的价量公式，供后续行情检验。"
+    : explore ? "Trading 团队先查证、辩论并提出假设，RD 再设计公式和回测。"
+    : official ? "Trading 分析师查证后进行多空辩论、交易与风险评议。RD 读取各角色意见，复查数据并做实验。"
     : "回放已验证的五日成交额加权收盘位置公式，逐行核对截至 2026-11-20 的行情和边界样本，全程离线。";
   el("submit").disabled = busy || (explore && !prospective && !el("end").value);
 }
@@ -116,7 +112,7 @@ function resultTable(detail, rows, phase, ticker) {
 function fold(parent, label, text) {
   const panel = node("details");
   panel.append(node("summary", label));
-  if (text) panel.append(node("p", text));
+  if (text) panel.append(reportParagraph(text));
   parent.append(panel);
   return panel;
 }
@@ -177,8 +173,8 @@ function addRoundFactors(section, tasks, run, round, expanded) {
     if (wording && roundNote(run, round)) {
       card.append(node("p", wording[2], "rd-formula"), node("p", wording[3]));
     } else {
-      if (task.description) card.append(node("p", task.description));
-      if (task.formula) card.append(node("pre", task.formula));
+      if (task.formula) card.append(factorFormula(task.formula));
+      if (task.description) card.append(reportParagraph(task.description));
     }
     grid.append(card);
   }
@@ -192,7 +188,7 @@ function renderProgress(run, live) {
   panel.hidden = run.mode !== "fin_quant";
   if (panel.hidden) return;
   const events = run.progress?.events || [], records = run.progress?.recorders || [];
-  const signature = JSON.stringify([run.id, run.status, live, run.stage, run.source_versions, run.partner_proposal?.idea,
+  const signature = JSON.stringify([run.id, run.status, live, run.stage, run.source_versions, run.partner_proposal?.idea, run.research_rounds,
     run.training_effective, run.history_evidence, events, records]);
   if (panel.dataset.signature === signature) return;
   const expanded = new Set(panel.dataset.run === run.id ? Array.from(body.querySelectorAll("details[open]"), d => d.dataset.key) : []);
@@ -205,9 +201,12 @@ function renderProgress(run, live) {
     d.dataset.key = "history"; d.open = expanded.has("history");
     for (const h of run.history_evidence) {
       recordLink(d, h.run_id + " · 第 " + h.round + " 轮", "/rd?run=fin_quant/" + h.run_id);
-      d.append(node("p", h.hypothesis));
-      for (const task of h.tasks || []) d.append(node("pre", [task.name, task.formula].filter(Boolean).join("\n")));
-      d.append(node("pre", h.metrics), node("p", h.reason));
+      d.append(reportParagraph(h.hypothesis));
+      for (const task of h.tasks || []) {
+        d.append(node("strong", task.name));
+        if (task.formula) d.append(factorFormula(task.formula));
+      }
+      d.append(node("pre", h.metrics), reportParagraph(h.reason));
     }
   }
   body.append(node("p", "研究范围 · " + (run.ticker || run.market || "csi300") + (run.question ? "　｜　" + run.question : "")));
@@ -228,6 +227,28 @@ function renderProgress(run, live) {
   if (run.partner_proposal?.idea) {
     const d = fold(body, "Trading 研究经理的提案", run.partner_proposal.idea);
     d.dataset.key = "trading"; d.open = expanded.has("trading");
+  }
+  for (const round of run.research_rounds || []) {
+    if (round.trading_team) {
+      const team = round.trading_team;
+      body.append(node("h4", "第 " + round.round + " 轮 · Trading 团队意见"));
+      const labels = {etf_analyst_v2:"ETF 产品", market_analyst_v2:"行情", fundamentals_analyst_v2:"基本面",
+        news_analyst_v2:"新闻", index:"指数与股票池", sector:"行业", financials:"财报", sentiment:"情绪",
+        bull:"多方", bear:"空方", research_manager_v2:"研究经理", trader_v2:"交易员",
+        risky:"激进风险", safe_analyst_v2:"保守风险", neutral:"中性风险", risk_manager_v2:"风险经理"};
+      for (const [role, report] of Object.entries(team.reports)) {
+        const d = fold(body, labels[role] || role, report);
+        d.dataset.key = round.round + ":trading:" + role;
+        d.open = expanded.has(d.dataset.key);
+      }
+    }
+    for (const [key, label] of [["trading_queries","Trading 查数"], ["rd_queries","RD 查数"]]) {
+      if (!round[key]) continue;
+      const d = fold(body, "第 " + round.round + " 轮 · " + label);
+      d.append(node("pre", JSON.stringify(round[key], null, 2)));
+      d.dataset.key = key + round.round;
+      d.open = expanded.has(d.dataset.key);
+    }
   }
   const finished = events.filter(e => e.stage === "record" && e.kind === "timing").length;
   el("progress-count").textContent = "已归档 " + Math.max((run.inherited_rounds || 0)+finished, run.experiments?.length || 0) + " / " + (run.rounds || "—") + " 轮";
@@ -258,14 +279,15 @@ function renderProgress(run, live) {
       stages.append(li);
     }
     section.append(stages);
-    addRoundFactors(section, rows.find(e => e.kind === "tasks")?.value || [], run, round, expanded);
+    const tasks = rows.find(e => e.kind === "tasks")?.value || [];
+    addRoundFactors(section, tasks, run, round, expanded);
     function roundSource(label, text) {
       const d = fold(section, label, text);
       d.dataset.key = round + ":" + label;
       d.open = expanded.has(d.dataset.key);
       return d;
     }
-    if (proposal?.text) roundSource("这轮想验证什么", note ? note.hypothesis + "\n\n" + note.rationale : proposal.text);
+    if (proposal?.text) showHypothesis(roundSource("这轮想验证什么"), note ? note.hypothesis + "\n\n" + note.rationale : proposal.text, tasks);
     const metrics = rows.find(e => e.kind === "metrics")?.value;
     if (metrics) showMeasures(roundSource("各项指标怎么看"), metrics, run.protocol_type === "opening_gap");
     if (review && note) roundSource("评审建议下一轮怎么试", note.next);
@@ -284,7 +306,19 @@ function renderProgress(run, live) {
   }
 }
 function render(run, live=false) {
-  renderProgress(run, live);
+  const path = run.mode + "/" + run.id;
+  if (el("history").value === path) {
+    const pause = el("pause-run"), pending = pendingControls.get(path);
+    pause.dataset.action = run.status === "paused" ? "resume" : "pause";
+    pause.textContent = run.status === "paused" ? "继续运行" : "暂停实验";
+    pause.disabled = !!pending || !(run.can_pause || run.can_resume);
+    el("interrupt-run").disabled = !!pending || !run.can_stop;
+    el("interrupt-state").textContent = pending || (run.status === "running" && !run.can_stop ?
+      "仅有运行记录，未连接到可控制的进程" : states[run.status] || run.status);
+    const option = el("history").selectedOptions[0];
+    if (option) option.textContent = option.textContent.replace(/[^·]*$/, " " + runLabel(run));
+  }
+  renderProgress(run, live && run.status === "running");
   const detail = el("detail"), links = el("downloads"), explore = run.mode === "explore";
   for (const panel of [detail, links, el("summary")]) panel.replaceChildren();
   el("result-title").textContent = run.mode === "fin_quant" ? "官方量化研究结果" : explore ? "研究结果" : "因子校验";
@@ -320,7 +354,7 @@ function render(run, live=false) {
     metric("已记录实验", String(run.experiments?.length || 0));
     if (run.stage && run.status !== "completed") detail.append(node("h3", "任务记录的阶段"), node("p", run.stage));
     if (run.question) detail.append(node("h3", "研究问题"), node("p", run.question));
-    if (run.research_context) {
+    if (run.research_context?.observations?.benchmark) {
       const {train, observations: obs} = run.research_context;
       let text = train.join(" 至 ") + "，行情基准 " + obs.benchmark + "。";
       if (obs.valid_closes != null) text += "共 " + obs.valid_closes + " 个有效收盘价。";
@@ -330,14 +364,17 @@ function render(run, live=false) {
       }
       detail.append(node("h3", "Quantumn 提供的训练期行情"), node("p", text));
     }
-    if (run.partner_proposal) detail.append(node("h3", "TradingAgents-CN 研究经理的提案"), node("p", run.partner_proposal.idea));
+    if (run.partner_proposal) detail.append(node("h3", "TradingAgents-CN 研究经理的提案"), reportParagraph(run.partner_proposal.idea));
     if (run.error) detail.append(node("h3", "中断原因"), node("p", run.error));
     for (const [i, e] of (run.experiments || []).entries()) {
       const note = roundNote(run, i+1);
       if (e.account) accountSummary(detail, i+1, e.account, e.metrics, run.protocol_type === "opening_gap");
       detail.append(node("h3", "实验 " + (i+1) + " · " + (e.decision ? "采纳候选" : "未采纳候选")));
       if (e.reason) fold(detail, "评审意见", note ? note.review + "\n\n" + note.next : e.reason);
-      if (e.hypothesis) fold(detail, "实际检验的假设", note ? note.hypothesis + "\n\n" + note.rationale : e.hypothesis);
+      if (e.hypothesis) {
+        const tasks = run.progress?.events?.find(event => event.kind === "tasks" && event.round === i+1)?.value;
+        showHypothesis(fold(detail, "实际检验的假设"), note ? note.hypothesis + "\n\n" + note.rationale : e.hypothesis, tasks);
+      }
       if (e.metrics) showMeasures(fold(detail, "完整回测指标"), e.metrics, run.protocol_type === "opening_gap");
       else detail.append(node("p", "本轮未生成指标"));
       if (e.account && run.protocol_type !== "opening_gap") detail.append(node("strong", e.account.gain_pp > 0
@@ -376,12 +413,13 @@ function render(run, live=false) {
     if (run.abstention_reason) detail.append(node("h3", "本次弃权原因"), node("p", run.abstention_reason));
     for (const c of run.candidates) {
       const round = "/api/rd/runs/explore/" + run.id + "/rounds/" + c.id.slice(1) + "/";
-      detail.append(node("h3", c.id + " · RD 登记的公式"), node("pre", c.expression), node("p", c.hypothesis));
+      detail.append(node("h3", c.id + " · RD 登记的公式"), node("pre", c.expression), reportParagraph(c.hypothesis));
       if (c.trading_idea) {
         const trading = fold(detail, "Trading 研究经理的提案", c.trading_idea);
         if (run.ideas[c.id]) recordLink(trading, "查看 Trading 输入与原始回答", round + "trading");
       }
       const rd = fold(detail, "RD 的推理" + (c.idea_decision ? " · " + decisions[c.idea_decision] : ""), [c.idea_reason,c.rationale].filter(Boolean).join("\n\n"));
+      if (c.has_rd_queries) recordLink(rd, "查看 RD 查数记录", round + "rd_queries");
       recordLink(rd, "查看 RD 登记记录", round + "plan");
       if (c.evidence_ids?.length) {
         const evidence = fold(detail, "证据引用与公式的关系", c.evidence_reason);
@@ -414,8 +452,35 @@ function showSync(run) {
     + (last ? " · 最近阶段记录 " + clockTime(last.at) : "")
     + (run.status === "running" ? " · 自动更新中" : "");
 }
+const pendingControls = new Map();
+function runLabel(run) {
+  return run.status === "running" && !run.can_stop ? "上次记录为运行中" : states[run.status] || run.status;
+}
+async function controlRun(action) {
+  const path = el("history").value;
+  if (!path || pendingControls.has(path)) return;
+  const message = {stop:"正在中断…", pause:"正在暂停…", resume:"正在恢复…"}[action];
+  pendingControls.set(path, message);
+  el("pause-run").disabled = true;
+  el("interrupt-run").disabled = true;
+  el("interrupt-state").textContent = message;
+  let error;
+  try {
+    await request("/api/rd/runs/" + path + "/" + action, {method:"POST"});
+  } catch (err) { error = err.message; }
+  pendingControls.delete(path);
+  if (el("history").value === path) {
+    await openSelected();
+    if (error && el("history").value === path) el("interrupt-state").textContent = error;
+  }
+}
+el("interrupt-run").onclick = () => controlRun("stop");
+el("pause-run").onclick = () => controlRun(el("pause-run").dataset.action);
 async function openSelected() {
   clearTimeout(historyTimer);
+  el("pause-run").disabled = true;
+  el("interrupt-run").disabled = true;
+  el("interrupt-state").textContent = el("history").value ? "正在读取状态…" : "请选择实验";
   const version = ++selection, path = el("history").value;
   if (!path) return;
   let previous;
@@ -426,13 +491,11 @@ async function openSelected() {
       if (version !== selection) return;
       const snapshot = JSON.stringify(run);
       if (snapshot !== previous) {
-        render(run, path === watchedPath && run.status === "running");
-        const option = el("history").selectedOptions[0];
-        if (run.status !== "running" && option) option.textContent = option.textContent.replace(/上次记录为运行中$/, states[run.status] || run.status);
+        render(run, run.can_stop && run.status === "running");
         previous = snapshot;
       }
       showSync(run);
-      if (run.status !== "running") return;
+      if (!["queued","running","paused","stopping"].includes(run.status)) return;
     } catch (err) {
       if (version !== selection) return;
       el("progress-sync").textContent = "查询失败 · " + err.message;
@@ -458,7 +521,7 @@ async function historyList(prefer) {
     const stamp = new Date(utc).toLocaleString("zh-CN", {timeZone:"Asia/Shanghai", hour12:false});
     const title = r.mode === "fin_quant" ? "官方量化研究 · " + modes[r.strategy_mode] : r.mode === "explore" ? modes[r.strategy_mode] : r.parity_mode === "replay" ? "回放" : "因子生成";
     select.add(new Option(stamp + " · " + (r.ticker ? r.ticker + " · " : "") + title + " · " +
-      (r.status === "running" ? "上次记录为运行中" : states[r.status] || r.status), r.mode + "/" + r.id));
+      runLabel(r), r.mode + "/" + r.id));
   }
   if (Array.from(select.options).some(o => o.value === chosen)) select.value = chosen;
   if (rows.length) await openSelected();
@@ -492,10 +555,15 @@ async function watch(job) {
           if (version !== rendered) { render(run, true); rendered = version; }
         }
         const last = run?.progress?.events.at(-1);
-        status(last ? "第 " + last.round + " 轮 · " + stageNames[last.stage] + " · 最近记录 " + clockTime(last.at)
+        status(run?.status === "paused" ? "实验已暂停，可在实验记录中继续运行。" : last ? "第 " + last.round + " 轮 · " + stageNames[last.stage] + " · 最近记录 " + clockTime(last.at)
           : (run?.stage || "启动官方研究循环") + "…");
       }
-      else if (job.mode === "replay") status("正在逐行核对行情与边界样本…");
+      else if (job.mode === "replay") {
+        const path = job.mode + "/" + job.run_id;
+        if (!listed) { await historyList(path); listed = true; }
+        const run = await request("/api/rd/runs/" + path);
+        status(run.status === "paused" ? "实验已暂停，可在实验记录中继续运行。" : "正在逐行核对行情与边界样本…");
+      }
       else {
         const run = await request("/api/rd/runs/explore/" + job.run_id).catch(() => null);
         let stage = run?.strategy_mode === "joint" ? "正在准备开发期数据和 TradingAgents-CN 策略假设…" : "正在准备策略实验…";
@@ -509,7 +577,7 @@ async function watch(job) {
           const version = JSON.stringify([selection, run]);
           if (version !== rendered) { render(run, true); rendered = version; }
         }
-        status(stage);
+        status(run?.status === "paused" ? "实验已暂停，可在实验记录中继续运行。" : stage);
       }
     } catch (err) {
       if (err.status === 404) { status("任务状态已过期，可在实验记录中查看已保存结果。"); ended = true; }

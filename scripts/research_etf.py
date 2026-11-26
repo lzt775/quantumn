@@ -16,15 +16,11 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from quantumn.data.etf_market_context import archived_market_context
 from quantumn.data.etf_research import INDEX, SHANGHAI, evidence
-from quantumn.data.etf_research_feeds import supplement
+from quantumn.data.etf_research_feeds import FEEDS, supplement
 from quantumn.data.etf_research_facts import facts
 from quantumn.reporting.etf_review import freeze_views, review_due, review_window
 from quantumn.reporting.etf_research import MODES, export_run
 from quantumn.reporting.etf_event_log import event_log
-
-FEEDS = {"tencent": "腾讯行情（东财日线备用）", "eastmoney": "东方财富个股新闻", "baostock": "BaoStock 财务指标",
-         "tushare": "Tushare", "finnhub": "Finnhub 海外新闻", "alpha-vantage": "Alpha Vantage 海外新闻",
-         "funddata": "中证跟踪指数、天天基金净值"}
 
 ETF_SETTINGS = (
     "ETF_LLM_BASE_URL", "ETF_LLM_MODEL", "ETF_LLM_API_KEY",

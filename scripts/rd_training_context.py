@@ -24,4 +24,30 @@ def benchmark_context(config: Path, start: str, end: str) -> dict:
 
 
 if __name__ == "__main__":
-    print(json.dumps(benchmark_context(Path(sys.argv[1]), sys.argv[2], sys.argv[3]), allow_nan=False))
+    if sys.argv[1] == "--universe":
+        import qlib
+        from qlib.data import D
+        q = json.load(sys.stdin)
+        qlib.init(provider_uri=sys.argv[2], kernels=1)
+        result = dict(source="Qlib", day=q["day"], valid=0)
+        if q["symbols"]:
+            change = D.features(q["symbols"], ["$close/Ref($close,1)-1"], start_time=q["day"], end_time=q["day"])
+            values = change.iloc[:,0].replace([float("inf"), -float("inf")], float("nan")).dropna()
+            if len(values):
+                result.update(valid=len(values), advancing=int((values>0).sum()), declining=int((values<0).sum()),
+                              equal_weight_return=float(values.mean()))
+        if not result["valid"]:
+            result["gap"] = "该日无可用的股票池收益"
+    elif sys.argv[1] == "--bars":
+        import qlib
+        from qlib.data import D
+        q = json.load(sys.stdin)
+        qlib.init(provider_uri=sys.argv[2], kernels=1)
+        bars = D.features([q["symbol"]], ["$" + f for f in q["fields"]], start_time=q["start"], end_time=q["end"])
+        rows = bars.droplevel("instrument").sort_index().tail(40).copy()
+        rows.index = rows.index.strftime("%Y-%m-%d")
+        result = dict(source="Qlib", symbol=q["symbol"], available_sessions=len(bars),
+                      rows=json.loads(rows.to_json(orient="index")))
+    else:
+        result = benchmark_context(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+    print(json.dumps(result, allow_nan=False))

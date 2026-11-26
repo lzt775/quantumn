@@ -6,7 +6,6 @@ import sqlite3
 import os
 from pathlib import Path
 import subprocess
-from filelock import FileLock
 
 
 SHANGHAI = timezone(timedelta(hours=8))
@@ -16,6 +15,7 @@ TICKERS = ("588170", "588060", "515050")
 
 def refresh_snapshot(database, tickers, python, fork, now=None):
     """Reuse a completed report for the latest closed exchange session, or build it."""
+    from filelock import FileLock
     root = Path(__file__).resolve().parents[1]
     now = now or datetime.now(SHANGHAI)
     closed_by = now.date() - timedelta(days=now.time() < time(15))
@@ -56,6 +56,22 @@ def timestamp(value):
         return None
 
 
+def eligible_evidence(db, ticker, cutoff, modes, start=None):
+    candidates = []
+    for rid, as_of, created, mode in db.execute(
+        "SELECT id,as_of,created_at,mode FROM etf_research WHERE ticker=?", (ticker,)
+    ):
+        as_at, finished = timestamp(as_of), timestamp(created)
+        if mode in modes and as_at and finished and max(as_at, finished) <= cutoff:
+            if start is None or as_at.astimezone(SHANGHAI).date() >= date.fromisoformat(start):
+                candidates.append((as_at, finished, rid, mode))
+    for as_at, finished, rid, mode in sorted(candidates, reverse=True):
+        raw, sections = db.execute("SELECT evidence,reports FROM etf_research WHERE id=?", (rid,)).fetchone()
+        bundle = json.loads(raw)
+        if not bundle.get("replay_of"):
+            yield as_at, finished, rid, mode, bundle, json.loads(sections or "{}")
+
+
 def snapshot(database, cutoff, start=None, tickers=TICKERS):
     """One latest original report per ETF. Never read later review labels or outcomes."""
     if cutoff.utcoffset() is None:
@@ -68,19 +84,9 @@ def snapshot(database, cutoff, start=None, tickers=TICKERS):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='etf_research'").fetchone():
             return result
         for ticker in tickers:
-            candidates = []
-            for rid, as_of, created, mode in db.execute(
-                "SELECT id,as_of,created_at,mode FROM etf_research WHERE ticker=? AND mode IN ('daily','deep')",
-                (ticker,),
-            ):
-                as_at, finished = timestamp(as_of), timestamp(created)
-                if as_at and finished and max(as_at, finished) <= cutoff:
-                    if start is None or as_at.astimezone(SHANGHAI).date() >= date.fromisoformat(start):
-                        candidates.append((as_at, finished, rid, mode))
-            for as_at, finished, rid, mode in sorted(candidates, reverse=True):
-                raw, sections = db.execute("SELECT evidence,reports FROM etf_research WHERE id=?", (rid,)).fetchone()
-                bundle, sections = json.loads(raw), json.loads(sections)
-                if bundle.get("replay_of") or not sections:
+            for as_at, finished, rid, mode, bundle, sections in eligible_evidence(
+                    db, ticker, cutoff, ("daily", "deep"), start):
+                if not sections:
                     continue
                 excerpts = []
                 for role in ("research_manager_v2", "market_analyst_v2", "sector", "news_analyst_v2", "risk_manager_v2", "trader_v2"):

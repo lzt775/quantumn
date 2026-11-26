@@ -1,15 +1,31 @@
 """Optional online feeds. Failures are recorded separately from empty responses."""
 from datetime import datetime, timezone
 import os
+import re
 
 import requests
 
 from quantumn.data.etf_research import INDEX, SHANGHAI
 from quantumn.data.etf_research_market import market_history, nav_history, tracking_history
 
+FEEDS = {"tencent": "腾讯行情（东财日线备用）", "eastmoney": "东方财富个股新闻", "baostock": "BaoStock 财务指标",
+         "tushare": "Tushare 行情、份额、财报、快讯", "finnhub": "Finnhub 海外公司新闻",
+         "alpha-vantage": "Alpha Vantage 海外公司新闻", "funddata": "中证跟踪指数、天天基金净值"}
 
 class ProviderError(ValueError):
     """A diagnostic constructed locally, safe to include in a research report."""
+
+
+def latest_profit_report(bs, symbol, cutoff):
+    quarter = cutoff.year * 4 + (cutoff.month - 1) // 3 - 1
+    for q in (quarter, quarter - 1):
+        record = bs.query_profit_data(code=symbol, year=q // 4, quarter=q % 4 + 1)
+        if record.error_code != "0":
+            raise ProviderError(f"BaoStock 查询失败，代码 {record.error_code}")
+        if record.next():
+            row = dict(zip(record.fields, record.get_row_data(), strict=True))
+            if row.get("pubDate") and row["pubDate"] < cutoff.date().isoformat():
+                return row
 
 
 def supplement(bundle, feeds, overseas=()):
@@ -38,7 +54,7 @@ def supplement(bundle, feeds, overseas=()):
         online[name] = result
         return result
 
-    def news(title, published, source, url="", body=""):
+    def news(title, published, source, url="", body="", *, feed):
         title = str(title).strip() or str(body)[:100]
         stamp = datetime.fromisoformat(str(published))
         if stamp.tzinfo is None:
@@ -46,12 +62,12 @@ def supplement(bundle, feeds, overseas=()):
         if start <= stamp.astimezone(SHANGHAI).date().isoformat() and stamp <= cutoff and title:
             if title in news_seen:
                 copies = news_seen[title].setdefault("other_sources", [])
-                copy = {"source": source, "url": url, "published": stamp.isoformat()}
+                copy = {"source": source, "url": url, "published": stamp.isoformat(), "feed": feed}
                 if copy not in copies:
                     copies.append(copy)
             else:
                 item = {"title": title, "published": stamp.isoformat(), "source": source, "url": url,
-                        "excerpt": str(body)[:400], "obtained_at": datetime.now(SHANGHAI).isoformat()}
+                        "excerpt": str(body)[:400], "obtained_at": datetime.now(SHANGHAI).isoformat(), "feed": feed}
                 bundle["news"].append(item)
                 news_seen[title] = item
 
@@ -101,19 +117,6 @@ def supplement(bundle, feeds, overseas=()):
                 if status.error_code != "0":
                     raise ProviderError(f"BaoStock 登录失败，代码 {status.error_code}")
 
-            quarter = cutoff.year * 4 + (cutoff.month - 1) // 3 - 1
-
-            def latest_report(symbol):
-                for q in (quarter, quarter - 1):
-                    record = bs.query_profit_data(code=symbol, year=q // 4, quarter=q % 4 + 1)
-                    if record.error_code != "0":
-                        raise ProviderError(f"BaoStock 查询失败，代码 {record.error_code}")
-                    if record.next():
-                        row = dict(zip(record.fields, record.get_row_data(), strict=True))
-                        if row.get("pubDate") and row["pubDate"] < day:
-                            return row
-                return None
-
             login()
             try:
                 result = []
@@ -121,12 +124,12 @@ def supplement(bundle, feeds, overseas=()):
                     code = h["stock"]
                     symbol = ("sh." if code.startswith("6") else "sz.") + code
                     try:
-                        row = latest_report(symbol)
+                        row = latest_profit_report(bs, symbol, cutoff)
                     except (ProviderError, OSError):
                         # Reconnect once. A single failed issuer must not discard earlier rows.
                         try:
                             login()
-                            row = latest_report(symbol)
+                            row = latest_profit_report(bs, symbol, cutoff)
                         except (ProviderError, OSError) as exc:
                             reason = str(exc) if isinstance(exc, ProviderError) else type(exc).__name__
                             bundle["gaps"].append(f"baostock/{symbol}: {reason}")
@@ -145,7 +148,7 @@ def supplement(bundle, feeds, overseas=()):
             import akshare
             records = akshare.stock_news_em(symbol=stock).to_dict("records")
             for r in records:
-                news(r["新闻标题"], r["发布时间"], str(r["文章来源"]), str(r["新闻链接"]), r["新闻内容"])
+                news(r["新闻标题"], r["发布时间"], str(r["文章来源"]), str(r["新闻链接"]), r["新闻内容"], feed="eastmoney")
             times = sorted(str(r["发布时间"]) for r in records)
             return {"received": len(records), "channel": "AKShare/东方财富",
                     "oldest_returned": times[0] if times else None, "latest_returned": times[-1] if times else None,
@@ -172,7 +175,7 @@ def supplement(bundle, feeds, overseas=()):
                 records = response.json()
                 for r in records:
                     news(r["headline"], datetime.fromtimestamp(r["datetime"], timezone.utc),
-                         r["source"] + "/Finnhub/" + symbol, r["url"], r.get("summary", ""))
+                         r["source"] + "/Finnhub/" + symbol, r["url"], r.get("summary", ""), feed="finnhub")
                 return {"received": len(records)}
             collect("finnhub/" + symbol, finnhub)
         if "alpha-vantage" in feeds and alpha_key:
@@ -193,7 +196,7 @@ def supplement(bundle, feeds, overseas=()):
                 records = payload["feed"]
                 for r in records:
                     stamp = datetime.strptime(r["time_published"], "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
-                    news(r["title"], stamp, r["source"] + "/Alpha Vantage/" + symbol, r["url"], r["summary"])
+                    news(r["title"], stamp, r["source"] + "/Alpha Vantage/" + symbol, r["url"], r["summary"], feed="alpha-vantage")
                 return {"received": len(records)}
             collect("alpha-vantage/" + symbol, alpha_vantage)
 
@@ -249,6 +252,51 @@ def supplement(bundle, feeds, overseas=()):
                             end_date=cutoff.strftime("%Y-%m-%d %H:%M:%S"))
             for r in records:
                 if any(term in str(r["title"]) + str(r["content"]) for term in terms):
-                    news(r["title"] or "", r["datetime"], "Tushare/" + outlet, body=r["content"])
+                    news(r["title"] or "", r["datetime"], "Tushare/" + outlet, body=r["content"], feed="tushare")
             return {"received": len(records), "coverage": "接口返回窗口，非完整新闻档案"}
         collect("tushare/news/" + outlet, briefs)
+
+
+def feed_result(bundle, args):
+    live = bool(bundle.get("online_enabled"))
+
+    feed = args.get("feed")
+    if feed not in FEEDS:
+        raise ValueError("请选择目录中的数据源")
+    symbol = args.get("symbol", "")
+    if feed in ("finnhub", "alpha-vantage") and not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,14}", symbol):
+        raise ValueError("海外资讯需指定产业链公司代码，例如 NVDA")
+    prefixes = {"funddata": ("csindex/", "eastmoney/nav/"), "tencent": ("tencent/", "eastmoney/sh")}
+    if live:
+        bundle = dict(bundle, news=[], gaps=[], tracking_index=list(bundle.get("tracking_index", [])),
+                      nav=list(bundle.get("nav", [])))
+        supplement(bundle, [feed], (symbol,) if symbol else ())
+    data = {}
+    for key, value in bundle.get("online", {}).items():
+        if not key.startswith(prefixes.get(feed, (feed + "/",))):
+            continue
+        if feed == "eastmoney" and not re.fullmatch(r"eastmoney/\d{6}", key):
+            continue
+        if symbol and key.split("/")[-1] != symbol:
+            continue
+        data[key] = value[-20:] if isinstance(value, list) else value
+    news = []
+    for row in bundle.get("news", []):
+        source = row.get("source", "").lower()
+        via = row.get("feed")
+        if not via:  # Reports written before the feed was stored separately from the publisher.
+            if "/finnhub/" in source:
+                via = "finnhub"
+            elif "/alpha vantage/" in source:
+                via = "alpha-vantage"
+            elif source.startswith("tushare/"):
+                via = "tushare"
+            elif row.get("obtained_at") and "eastmoney" in bundle.get("event_capture", {}).get("feeds", []):
+                via = "eastmoney"
+        if via == feed and (not symbol or source.endswith("/" + symbol.lower())):
+            news.append(row)
+    result = dict(feed=feed, data=data, news=sorted(news, key=lambda n: n["published"], reverse=True)[:20],
+                  gaps=bundle.get("gaps", []) if live else [g for g in bundle.get("gaps", []) if feed in g.lower()])
+    if not data and not news:
+        result["gap"] = "该窗口没有取得此渠道的材料"
+    return result

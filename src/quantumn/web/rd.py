@@ -1,22 +1,27 @@
 """Dashboard adapter for the local RD-Agent experiment and parity entry points."""
+import argparse
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 import json
 import os
 import re
 import subprocess
 import sys
 import tomllib
+from threading import Lock
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+import psutil
 
 from quantumn.web.etf import ROOT, interpreter
 from quantumn.rd_options import ResearchOptions
 from quantumn.rd_history import RUN_ID, checkpoint
 from quantumn.web.rd_progress import snapshot as research_progress
+from quantumn.web.rd_pause import identity, pause_tree, resume_tree
 
 
 def research_window():
@@ -31,6 +36,7 @@ def research_window():
 
 Kind = Literal["explore", "replay", "fin_quant"]
 FOLDERS = {"explore": "rdagent_exploration", "replay": "rdagent_etf", "fin_quant": "rdagent_fin_quant"}
+LAUNCHERS = {"explore": "explore_etf.py", "replay": "rdagent_etf_parity.py", "fin_quant": "run_rd_quant.py"}
 FILES = {"report": "报告.md", "chart": "validation/comparison.png", "parity": "daily_parity.csv"}
 
 
@@ -41,7 +47,7 @@ class ResearchRequest(BaseModel):
     mode: Kind = "explore"
     question: str = Field(default="", max_length=1200)
     rounds: int = Field(default=1, ge=1)
-    strategy_mode: Literal["joint", "independent", "reports"] = "joint"
+    strategy_mode: Literal["joint", "reports"] = "joint"
     trading_review: bool = False
     ticker: Literal["588170", "588060", "515050"] | None = None
     cutoff: date | None = None
@@ -73,6 +79,9 @@ def describe(folder, mode, *, detail=False):
         return item
     if mode == "fin_quant":
         saved = checkpoint(folder)
+        for proposal in [meta.get("partner_proposal"), *(r.get("proposal") for r in meta.get("research_rounds", []))]:
+            if proposal and isinstance(proposal.get("idea"), str):
+                proposal["idea"] = proposal["idea"].rsplit("</think>", 1)[-1].strip()
         return {**item, **meta, "checkpoint_round": int(saved.parent.name)+1 if saved else None,
                 "progress": research_progress(folder), "files": []}
     plan = read(folder / "plan.json", {})
@@ -104,6 +113,7 @@ def describe(folder, mode, *, detail=False):
 
 def rd_router(outputs, jobs, base_config):
     router = APIRouter(prefix="/api/rd")
+    controls = Lock()
 
     def directory(mode, rid):
         if not RUN_ID.fullmatch(rid):
@@ -113,10 +123,66 @@ def rd_router(outputs, jobs, base_config):
             raise HTTPException(404, "无此实验")
         return folder
 
+    def external_runner(mode, folder):
+        identity = read(folder / "runner.json", {})
+        if not identity or (folder/"cancelled").exists():
+            return None
+        try:
+            proc = psutil.Process(identity["pid"])
+            if proc.create_time() != identity["started"] or not proc.name().lower().startswith("python"):
+                return None
+            args = proc.cmdline()
+            cwd = Path(identity["cwd"])
+            args = args[1:]
+            while args and args[0] in ("-u", "-B", "-O", "-OO"):
+                args = args[1:]
+            if (cwd / args[0]).resolve() != (ROOT / "scripts" / LAUNCHERS[mode]).resolve():
+                return None
+            parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+            parser.add_argument("--output-dir")
+            options, _ = parser.parse_known_args(args[1:])
+            if options.output_dir and (cwd / options.output_dir).resolve() == folder.resolve():
+                return proc
+            if not options.output_dir and mode != "fin_quant" and Path(proc.cwd()).resolve() == folder.resolve():
+                return proc
+        except (psutil.Error, OSError, ValueError, KeyError, IndexError, TypeError, argparse.ArgumentError):
+            pass
+        return None
+
+    def control_state(item, folder, task):
+        proc = None
+        if task:
+            item.update(status=task["status"], managed=True)
+            if not folder.is_dir():
+                item["strategy_mode"] = task["strategy_mode"]
+            if pid := jobs.running_pid(task["id"]):
+                try:
+                    proc = psutil.Process(pid)
+                except psutil.NoSuchProcess:
+                    pass
+        elif item["status"] in ("running", "unfinished", "incomplete"):
+            proc = external_runner(item["mode"], folder)
+        paused = read(folder / "paused.json", {})
+        if proc:
+            item["status"] = "paused" if paused.get("root") == identity(proc) else "running"
+        item.update(can_stop=bool(proc or task and task["status"] in ("queued", "running")),
+                    can_pause=bool(proc and folder.is_dir() and item["status"] == "running"),
+                    can_resume=bool(proc and item["status"] == "paused"))
+        return proc, paused
+
     @router.get("/runs")
     def history():
         rows = [describe(path, mode) for mode, name in FOLDERS.items()
                 for path in (outputs / name).glob("*") if path.is_dir() and RUN_ID.fullmatch(path.name)]
+        existing = {(r["mode"],r["id"]) for r in rows}
+        active = jobs.active_rd_jobs()
+        for (mode,rid), task in active.items():
+            if (mode,rid) not in existing:
+                rows.append(dict(mode=mode,id=rid,status=task["status"],strategy_mode=task["strategy_mode"]))
+        with controls:
+            for row in rows:
+                mode, rid = row["mode"], row["id"]
+                control_state(row, outputs / FOLDERS[mode] / rid, active.get((mode, rid)))
         return sorted(rows, key=lambda r: (r["id"][:15], r["id"]), reverse=True)
 
     @router.get("/calendar")
@@ -131,10 +197,10 @@ def rd_router(outputs, jobs, base_config):
         return sorted(p.stem for p in path.glob("*.txt") if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", p.stem))
 
     @router.get("/runs/explore/{rid}/rounds/{number}/{artifact}")
-    def round_artifact(rid: str, number: int, artifact: Literal["trading", "plan", "review"]):
+    def round_artifact(rid: str, number: int, artifact: Literal["trading", "rd_queries", "plan", "review"]):
         if not 1 <= number <= 3:
             raise HTTPException(404, "无此轮次")
-        name = {"trading": "trading_idea.json", "plan": "plan.json", "review": "review.json"}[artifact]
+        name = {"trading": "trading_idea.json", "rd_queries": "rd_queries.json", "plan": "plan.json", "review": "review.json"}[artifact]
         path = directory("explore", rid) / f"round-{number}" / name
         if not path.is_file():
             raise HTTPException(404, "本轮尚无该记录")
@@ -142,7 +208,75 @@ def rd_router(outputs, jobs, base_config):
 
     @router.get("/runs/{mode}/{rid}")
     def result(mode: Kind, rid: str):
-        return describe(directory(mode, rid), mode, detail=True)
+        task = jobs.active_rd_jobs().get((mode, rid))
+        folder = outputs/FOLDERS[mode]/rid if task else directory(mode, rid)
+        result = describe(folder, mode, detail=True)
+        with controls:
+            control_state(result, folder, task)
+        return result
+
+    @router.post("/runs/{mode}/{rid}/stop")
+    def stop_run(mode: Kind, rid: str):
+        with controls:
+            return stop_selected(mode, rid)
+
+    def stop_selected(mode, rid):
+        task = jobs.active_rd_jobs().get((mode, rid))
+        if task:
+            try:
+                return jobs.cancel(task["id"])
+            except RuntimeError as exc:
+                raise HTTPException(409, str(exc)) from exc
+        folder = directory(mode, rid)
+        item = describe(folder, mode)
+        proc, _ = control_state(item, folder, None)
+        if proc is None:
+            raise HTTPException(409, "该实验没有可中断的研究进程")
+        try:
+            children = proc.children(recursive=True)
+            proc.suspend()
+            try:
+                children = list(set(children + proc.children(recursive=True)))
+                for child in reversed(children):
+                    try:
+                        child.kill()
+                    except psutil.NoSuchProcess:
+                        pass
+                proc.kill()
+            finally:
+                if proc.is_running():
+                    try:
+                        proc.resume()
+                    except psutil.NoSuchProcess:
+                        pass
+            _, alive = psutil.wait_procs([proc, *children], timeout=5)
+            if alive:
+                raise HTTPException(409, "仍有进程未退出，请核对任务状态")
+        except psutil.Error as exc:
+            raise HTTPException(409, "进程状态已变化，请刷新实验") from exc
+        (folder / "cancelled").touch()
+        return {"status": "cancelled"}
+
+    @router.post("/runs/{mode}/{rid}/{action}")
+    def pause_or_resume(mode: Kind, rid: str, action: Literal["pause", "resume"]):
+        folder = directory(mode, rid)
+        with controls:
+            task = jobs.active_rd_jobs().get((mode, rid))
+            item = describe(folder, mode)
+            proc, paused = control_state(item, folder, task)
+            if not proc:
+                raise HTTPException(409, "该实验没有可暂停或继续的研究进程")
+            marker = folder / "paused.json"
+            try:
+                if action == "pause" and item["status"] != "paused":
+                    if proc.status() == psutil.STATUS_STOPPED:
+                        raise HTTPException(409, "进程已由其他工具挂起")
+                    pause_tree(proc, marker)
+                elif action == "resume" and item["status"] == "paused":
+                    resume_tree(proc, paused, marker)
+            except (psutil.Error, OSError) as exc:
+                raise HTTPException(409, "进程状态已变化或控制失败，请刷新实验后重试") from exc
+            return {"status": "paused" if action == "pause" else "running"}
 
     @router.get("/runs/{mode}/{rid}/files/{name}")
     def artifact(mode: Kind, rid: str, name: Literal["report", "chart", "parity"]):
@@ -213,8 +347,7 @@ def rd_router(outputs, jobs, base_config):
                     cmd.extend(["--resume-from", req.resume_from, "--checkpoint-round", str(int(selected_checkpoint.parent.name)+1)])
                 if req.symbols:
                     cmd.extend(["--symbols", *dict.fromkeys(req.symbols)])
-                if req.strategy_mode == "joint" and not req.resume_from:
-                    cmd.extend(["--trading-python", interpreter("tradingagents-cn", "ETF_RESEARCH_PYTHON")])
+                cmd.extend(["--trading-python", interpreter("tradingagents-cn", "ETF_RESEARCH_PYTHON")])
             elif req.mode == "explore":
                 cmd = [python, str(ROOT/"scripts/explore_etf.py"), "--rounds", str(req.rounds),
                        "--simulator-python", sys.executable, "--strategy-mode", req.strategy_mode]
@@ -254,6 +387,6 @@ def rd_router(outputs, jobs, base_config):
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "cancelled").touch()
 
-        return dict(jobs.submit_task(run, on_cancel=mark_cancelled), mode=req.mode, run_id=rid)
+        return jobs.submit_task(run, on_cancel=mark_cancelled, mode=req.mode, run_id=rid, strategy_mode=req.strategy_mode)
 
     return router

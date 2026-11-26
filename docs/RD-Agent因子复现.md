@@ -36,7 +36,7 @@ Windows 入口读取 `configs/research.toml` 中的数据目录和版本，使�
 
 默认选择「联合探索」。每轮先由 TradingAgents-CN 研究整合员提出可检验的假设，输入包括截至开发期末的三只 ETF 价量摘要、可用变量，以及前几轮的开发期结果。摘要使用最近 20 个交易日的拆分调整涨幅、最大单日收益、上涨天数和平均成交额。原始建议及其输入保存在 `round-N/trading_idea.json`。RD 可以采纳、修改或另提策略，决定和理由随公式写入计划，页面及报告中可以对照阅读。每轮联合提案额外调用一次 TradingAgents-CN 模型。
 
-选择「RD 独立探索」可由 RD 自己提出策略和公式，命令行参数为 `--strategy-mode independent`。两种方式都用 quantumn 的同一个 ETF 模拟器回测。两者均可单独勾选「追加回测后风险复核」（`--trading-review`），冻结开发期选择并完成后段验证后，再调用一次 TradingAgents-CN，结果写入 `trading_review.json`。复核失败时仍可打开已生成的回测。
+新策略统一由 Trading 先分析，再交给 RD 做实验。可勾选「追加回测后风险复核」（`--trading-review`），冻结开发期选择并完成后段验证后，再调用 TradingAgents-CN，结果写入 `trading_review.json`。复核失败时仍可打开已生成的回测。
 
 三个仓库应使用包含以上入口的版本，位于同一父目录。网页使用自身的 quantumn 解释器回测，默认从同级环境找 `rdagent-etf` 和 `tradingagents-cn`，也可用 `RD_AGENT_PYTHON`、`ETF_RESEARCH_PYTHON` 指定解释器。模型设置沿用 TradingAgents-CN 的本地 `.env`。
 

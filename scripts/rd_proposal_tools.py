@@ -1,0 +1,156 @@
+"""Read-only, training-window tools for Trading and RD research proposals."""
+import json
+from datetime import date
+from pathlib import Path
+import subprocess
+from statistics import mean
+
+if __package__:
+    from .rd_trading_evidence import end_of_day, snapshot
+else:
+    from rd_trading_evidence import end_of_day, snapshot
+
+
+def tool_catalog(symbol, fields, train):
+    catalog = {
+        "training_bars": {"symbol": symbol, "fields": fields, "window": train,
+                          "arguments": "fields: array of available field names, start/end: optional ISO dates. "
+                                       "Returns daily values for up to 40 trailing sessions of the requested window."},
+        "archived_reports": {"cutoff": train[1], "arguments": "No arguments. Returns timestamped ETF opinions and events."},
+    }
+    if "auctionopen" in fields:
+        catalog["auction_outcomes"] = {"symbol": symbol, "window": train, "fields": ["entryprice", "exitprice"],
+                                       "arguments": "Optional start/end ISO dates. Observed historical execution and close "
+                                                    "prices for training comparisons only; never use as predictors."}
+    return catalog
+
+
+def parse_plan(text, *, allow_done=False):
+    # Some compatible gateways wrap JSON in a Markdown fence or append a note.
+    text = text.rsplit("</think>", 1)[-1]
+    decoder = json.JSONDecoder()
+    for i, char in enumerate(text):
+        if char != "{":
+            continue
+        try:
+            obj, _ = decoder.raw_decode(text, i)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("queries"), list):
+            queries = obj["queries"]
+            if allow_done and not queries:
+                return []
+            if 1 <= len(queries) <= 4 and all(isinstance(q, dict) and isinstance(q.get("tool"), str) for q in queries):
+                return queries
+    raise ValueError("模型未返回有效的 queries 数组")
+
+
+def collect_evidence(brief, choose, execute):
+    """Let RD use each tool result to choose its next query within the research window."""
+    audit = []
+    seen = set()
+    for _ in range(3):
+        context = dict(brief, prior_tool_results=prompt_evidence(audit)) if audit else brief
+        answer = choose(context)
+        try:
+            queries = parse_plan(answer, allow_done=bool(audit))
+        except ValueError:
+            correction = ("请重新选择查询并只返回 JSON 对象，格式为 "
+                          '{"queries":[{"tool":"目录中的名称","arguments":{}}]}。'
+                          "每条包含字符串 tool，本批最多四条；首次查询至少一条。")
+            queries = parse_plan(choose(dict(context, format_correction=correction)), allow_done=bool(audit))
+        fresh = []
+        for query in queries:
+            key = json.dumps(query, sort_keys=True)
+            if key not in seen:
+                seen.add(key)
+                fresh.append(query)
+        if not fresh:
+            break
+        audit.extend(execute(fresh))
+    return audit
+
+
+def prompt_evidence(audit):
+    """Keep complete tool results in the audit; summarize long series for the LLM."""
+    output = []
+    for entry in audit:
+        result = entry["result"]
+        rows = result.get("rows", {})
+        if len(rows) > 8:
+            days = sorted(rows)
+            stats = {}
+            for field in rows[days[0]]:
+                values = [rows[day][field] for day in days if rows[day][field] is not None]
+                if values:
+                    stats[field] = dict(count=len(values), min=min(values), max=max(values), mean=mean(values))
+            result = dict(source=result["source"], symbol=result["symbol"], returned_dates=[days[0], days[-1]],
+                          sessions=len(days), statistics=stats, sample={d: rows[d] for d in days[-3:]})
+        output.append(dict(request=entry["request"], result=result))
+    return output
+
+
+def query_tools(requests, catalog, *, provider, python, database, tickers, symbols=(), etf_tools=None):
+    if not isinstance(requests, list) or not 1 <= len(requests) <= 4:
+        raise ValueError("查数计划需要一至四个工具请求")
+    audit = []
+    for query in requests:
+        if not isinstance(query, dict):
+            raise ValueError("工具请求格式无效")
+        name = query.get("tool")
+        try:
+            if etf_tools is not None and name in etf_tools.catalog:
+                result = etf_tools.lookup(query)
+            elif name == "research_universe" and name in catalog:
+                spec = catalog[name]
+                args = query.get("arguments", query)
+                start, end = spec["window"]
+                day = date.fromisoformat(args.get("day", end)).isoformat()
+                offset = args.get("offset", 0)
+                if not start <= day <= end or type(offset) is not int or offset < 0:
+                    raise ValueError("股票池查询日期或分页无效")
+                members = symbols
+                if not spec["custom"]:
+                    lines = (Path(provider) / "instruments" / (spec["market"]+".txt")).read_text().splitlines()
+                    members = [code.upper() for code, lo, hi in map(str.split, filter(str.strip, lines)) if lo <= day <= hi]
+                members = sorted(set(members))
+                params = dict(symbols=members, start=start, day=day)
+                response = subprocess.run([str(python), str(Path(__file__).with_name("rd_training_context.py")),
+                    "--universe", str(provider)], input=json.dumps(params), text=True, encoding="utf-8",
+                    capture_output=True, timeout=120, check=True)
+                result = dict(json.loads(response.stdout), market=spec["market"], members=len(members),
+                              offset=offset, symbols=members[offset:offset+50])
+            elif name == "archived_reports" and name in catalog:
+                result = snapshot(database, end_of_day(catalog[name]["cutoff"]), tickers=tickers)
+            elif name in catalog and name in ("training_bars", "auction_outcomes"):
+                spec = catalog[name]
+                lower, upper = spec["window"]
+                args = query.get("arguments", query)
+                if not isinstance(args, dict):
+                    raise ValueError("行情查询参数应为对象")
+                fields = args.get("fields", spec["fields"] if name == "auction_outcomes" else None)
+                start = date.fromisoformat(args.get("start", lower)).isoformat()
+                end = date.fromisoformat(args.get("end", upper)).isoformat()
+                if not isinstance(fields, list) or not fields or not all(f in spec["fields"] for f in fields):
+                    raise ValueError("必须选择目录中的行情字段")
+                if not lower <= start <= end <= upper:
+                    raise ValueError("日期超出训练窗口")
+                symbol = str(args.get("symbol", spec["symbol"])).upper()
+                allowed = {spec["symbol"], *symbols}
+                if symbol.isdigit():
+                    matches = [s for s in allowed if s[2:] == symbol]
+                    if len(matches) == 1:
+                        symbol = matches[0]
+                if symbol not in allowed:
+                    raise ValueError("标的不在本次查询范围内")
+                params = dict(symbol=symbol, fields=list(dict.fromkeys(fields)), start=start, end=end)
+                response = subprocess.run([str(python), str(Path(__file__).with_name("rd_training_context.py")),
+                                           "--bars", str(provider)], input=json.dumps(params), text=True,
+                                          encoding="utf-8", capture_output=True, timeout=90, check=True)
+                result = json.loads(response.stdout)
+            else:
+                raise ValueError("工具不在目录中")
+        except (ValueError, TypeError, subprocess.SubprocessError) as exc:
+            result = {"gap": str(exc) if isinstance(exc, ValueError) else type(exc).__name__}
+        audit.append({"request": query, "result": result})
+    return audit

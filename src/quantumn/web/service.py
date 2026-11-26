@@ -261,8 +261,19 @@ class JobManager:
         with self.lock:
             return self.jobs[job_id].copy()
 
-    def submit_task(self, task, *, on_cancel=None):
-        return self._queue(lambda job_id: {"result": task(job_id)}, on_cancel=on_cancel)
+    def submit_task(self, task, *, on_cancel=None, **fields):
+        return self._queue(lambda job_id: {"result": task(job_id)}, on_cancel=on_cancel, **fields)
+
+    def active_rd_jobs(self):
+        with self.lock:
+            return { (job["mode"], job["run_id"]): job.copy() for job in self.jobs.values()
+                     if "run_id" in job and job["status"] in ("queued", "running", "stopping") }
+
+    def running_pid(self, job_id):
+        with self.lock:
+            worker = self.processes.get(job_id)
+            if self.jobs[job_id]["status"] == "running" and worker and worker.poll() is None:
+                return worker.pid
 
     def _queue(self, task, on_cancel=None, **fields):
         job_id = uuid4().hex[:12]

@@ -30,6 +30,15 @@
 .rd-factor summary span { display:block; color:var(--muted); font-weight:400; font-size:.8rem; margin-top:.25rem; }
 .rd-factor p, .rd-factor pre { margin:.2rem .75rem .75rem; overflow-wrap:anywhere; }
 .rd-factor[open] summary { border-bottom:1px solid var(--line); margin-bottom:.6rem; }
+.factor-equation { display:block; margin:.6rem .75rem; padding:.65rem; overflow-x:auto; color:var(--text); }
+.factor-equation math { width:max-content; margin-inline:auto; }
+.math-inline { white-space:nowrap; }
+.hypothesis-field > div { min-width:0; }
+.hypothesis-field .factor-equation { margin:0; background:var(--field-bg); border-radius:6px; }
+.factor-equation math { font-size:1.05rem; }
+.hypothesis-field { display:grid; grid-template-columns:5em minmax(0,1fr); gap:.65rem; margin:.45rem 0; line-height:1.65; font-size:.88rem; }
+.hypothesis-field strong { color:var(--text); }
+.hypothesis-field code { color:var(--mint); white-space:pre-wrap; }
 .rd-account-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); gap:1px; background:var(--line); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
 .rd-account-metrics div { background:var(--field-bg); padding:.65rem .8rem; }
 .rd-account-metrics dt { font-size:.76rem; }
@@ -62,6 +71,10 @@
 .rd-measures dt small { display:block; margin-top:.2rem; color:var(--muted); font-size:.78rem; line-height:1.55; }
 .rd-measures dd { margin:0; color:var(--text); font-weight:600; font-size:.88rem; }
 @media(max-width:620px) {
+  .hypothesis-field { grid-template-columns:minmax(0,1fr); gap:.2rem; }
   .research-stages { grid-template-columns:repeat(3,minmax(0,1fr)); }
   .rd-measures > div { padding:.55rem .3rem; }
 }
+.run-control-bar { display:flex; align-items:center; flex-wrap:wrap; gap:.65rem; margin-top:.8rem; }
+.run-control-bar small { color:var(--muted); }
+#interrupt-run:not(:disabled) { border-color:var(--red); color:var(--red); }
