@@ -5,6 +5,9 @@ from pathlib import Path
 import subprocess
 from statistics import mean
 
+from quantumn.auction_evidence import auction_segments
+from quantumn.research_followups import evidence_link, next_lead, request_key
+
 if __package__:
     from .rd_trading_evidence import end_of_day, snapshot
 else:
@@ -19,6 +22,9 @@ def tool_catalog(symbol, fields, train):
         "archived_reports": {"cutoff": train[1], "arguments": "No arguments. Returns timestamped ETF opinions and events."},
     }
     if "auctionopen" in fields:
+        catalog["auction_segments"] = dict(symbol=symbol, window=train,
+            description="按交易日核对高开缺口、开盘至成交参考价及随后至收盘的收益。可指定单日读取原始价格，仅限训练期。",
+            arguments={"type":"object", "properties":{"day":{"type":"string", "description":"训练期交易日 YYYY-MM-DD"}}})
         catalog["auction_outcomes"] = {"symbol": symbol, "window": train, "fields": ["entryprice", "exitprice"],
                                        "arguments": "Optional start/end ISO dates. Observed historical execution and close "
                                                     "prices for training comparisons only; never use as predictors."}
@@ -40,16 +46,20 @@ def parse_plan(text, *, allow_done=False):
             queries = obj["queries"]
             if allow_done and not queries:
                 return []
-            if 1 <= len(queries) <= 4 and all(isinstance(q, dict) and isinstance(q.get("tool"), str) for q in queries):
+            if 1 <= len(queries) <= 4 and all(isinstance(q, dict) and isinstance(q.get("tool"), str)
+                                               and isinstance(q.get("arguments", {}),dict) for q in queries):
                 return queries
     raise ValueError("模型未返回有效的 queries 数组")
 
 
-def collect_evidence(brief, choose, execute):
+def collect_evidence(brief, choose, execute, *, search_log=None):
     """Let RD use each tool result to choose its next query within the research window."""
     audit = []
     seen = set()
-    for _ in range(3):
+    funds = brief.get("funds", [])
+    fund = funds[0] if len(funds) == 1 else None
+    available = brief.get("tools", {})
+    for batch in range(1, 7):
         context = dict(brief, prior_tool_results=prompt_evidence(audit)) if audit else brief
         answer = choose(context)
         try:
@@ -61,13 +71,30 @@ def collect_evidence(brief, choose, execute):
             queries = parse_plan(choose(dict(context, format_correction=correction)), allow_done=bool(audit))
         fresh = []
         for query in queries:
-            key = json.dumps(query, sort_keys=True)
+            key = request_key(query, fund)
             if key not in seen:
                 seen.add(key)
                 fresh.append(query)
         if not fresh:
-            break
-        audit.extend(execute(fresh))
+            lead = next_lead(audit, available, fund, "rd")
+            if not lead:
+                if search_log is not None:
+                    search_log.update(batches=batch, stop="没有新增查询或尚待跟进的工具线索")
+                break
+            entry, = execute([lead["request"]])
+            entry["followup"] = dict(reason=lead["reason"], parent=lead["parent"])
+            seen.add(request_key(lead["request"], fund))
+            audit.append(entry)
+            continue
+        entries = execute(fresh)
+        for entry in entries:
+            link = evidence_link(audit, entry["request"])
+            if link:
+                entry["followup"] = link
+        audit.extend(entries)
+    else:
+        if search_log is not None:
+            search_log.update(batches=batch, stop="已达查询批次上限", remaining=next_lead(audit, available, fund, "rd"))
     return audit
 
 
@@ -77,7 +104,9 @@ def prompt_evidence(audit):
     for entry in audit:
         result = entry["result"]
         rows = result.get("rows", {})
-        if len(rows) > 8:
+        if "summary" in result and "rows" in result:
+            result = {key: value for key, value in result.items() if key != "rows"}
+        elif len(rows) > 8:
             days = sorted(rows)
             stats = {}
             for field in rows[days[0]]:
@@ -100,7 +129,16 @@ def query_tools(requests, catalog, *, provider, python, database, tickers, symbo
         name = query.get("tool")
         try:
             if etf_tools is not None and name in etf_tools.catalog:
+                # In auction research a date range ending on the event must respect
+                # the same decision time as an explicit event_day lookup.
+                if "auction_segments" in catalog and name in ("stock_news", "stock_disclosures"):
+                    args = query.get("arguments", query)
+                    if args.get("end") and not args.get("event_day"):
+                        args = {k: v for k, v in args.items() if k != "tool"}
+                        query = dict(tool=name, arguments=dict(args, event_day=args["end"]))
                 result = etf_tools.lookup(query)
+            elif name == "auction_segments" and name in catalog:
+                result = auction_segments(provider, catalog[name], query.get("arguments", query).get("day"))
             elif name == "research_universe" and name in catalog:
                 spec = catalog[name]
                 args = query.get("arguments", query)

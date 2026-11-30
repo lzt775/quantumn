@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import subprocess
 
+from quantumn.research_followups import evidence_brief
+
 
 def trading_team(python, fork, credentials, brief, execute, observe=None):
     env = dict(os.environ, PYTHONUTF8="1")
@@ -24,7 +26,8 @@ def trading_team(python, fork, credentials, brief, execute, observe=None):
                 kind = message["type"]
                 if kind == "query":
                     entry, = execute([message["request"]])
-                    audit.append(dict(entry, role=message["role"]))
+                    audit.append(dict(entry, role=message["role"], evidence_id=message.get("evidence_id"),
+                                      **({"followup":message["followup"]} if message.get("followup") else {})))
                     if observe:
                         observe(dict(type="query", entry=audit[-1]))
                     send(entry["result"])
@@ -60,7 +63,10 @@ def evidence_digest(queries):
     budget = max(200, min(1600, 18000 // max(1, len(entries))))
     for entry, query in zip(entries, queries):
         entry["role"] = query["role"]
+        entry["evidence_id"] = query.get("evidence_id")
+        if query.get("followup"):
+            entry["followup"] = query["followup"]
         text = json.dumps(entry["result"], ensure_ascii=False)
-        if len(text) > budget:
-            entry["result"] = {"excerpt":text[:budget], "truncated":True}
+        if len(text) > budget and entry["request"]["tool"] != "auction_segments":
+            entry["result"] = {"coverage":evidence_brief(query["result"]), "excerpt":text[:budget], "truncated":True}
     return entries

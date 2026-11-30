@@ -68,7 +68,7 @@ def describe(folder, mode, *, detail=False):
     meta = read(folder / "run.json", {})
     protocol = read(folder / "protocol.json", {})
     if (folder / "cancelled").is_file():
-        meta.update(status="cancelled", stage="已停止")
+        meta.update(status="cancelled", last_recorded_stage=meta.get("stage"), stage="已停止")
     item = dict(id=folder.name, mode=mode, status=meta.get("status", "unfinished"), ticker=protocol.get("ticker"),
                 question=protocol.get("question", ""), parity_mode=meta.get("mode"),
                 strategy_mode=protocol.get("strategy_mode", "registered" if protocol.get("source_plan") else "independent"))
@@ -79,6 +79,13 @@ def describe(folder, mode, *, detail=False):
         return item
     if mode == "fin_quant":
         saved = checkpoint(folder)
+        if meta.get("protocol_type") == "opening_gap" and meta.get("periods", {}).get("train") and not any(
+            q["request"]["tool"] == "auction_segments" for rnd in meta.get("research_rounds", [])
+            for q in rnd.get("trading_queries", [])
+        ) and (folder / "gap_sessions.json").is_file() and (folder / "provider/calendars/day.txt").is_file():
+            from quantumn.auction_evidence import auction_segments
+            meta["archived_auction_check"] = auction_segments(folder / "provider", {
+                "symbol": "SH" + meta["ticker"], "window": meta["periods"]["train"]})
         for proposal in [meta.get("partner_proposal"), *(r.get("proposal") for r in meta.get("research_rounds", []))]:
             if proposal and isinstance(proposal.get("idea"), str):
                 proposal["idea"] = proposal["idea"].rsplit("</think>", 1)[-1].strip()

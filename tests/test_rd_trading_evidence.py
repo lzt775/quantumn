@@ -4,14 +4,114 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts.rd_trading_evidence import refresh_snapshot, snapshot
 from scripts.rd_etf_tools import archived_bundle
+from scripts.rd_etf_tools import decision_cutoff
 from scripts.rd_proposal_tools import collect_evidence, parse_plan, query_tools, tool_catalog
 
 
 class TradingEvidenceTest(unittest.TestCase):
+    def test_company_range_uses_auction_cutoff_only_in_auction_research(self):
+        access = Mock(catalog={"stock_news": {}})
+        req = dict(tool="stock_news", arguments=dict(symbol="688012", end="2026-02-03"))
+        for auction in (True, False):
+            catalog = dict(access.catalog)
+            if auction:
+                catalog["auction_segments"] = {}
+            entry, = query_tools([req], catalog, provider=None, python=None, database=None,
+                                 tickers=("588170",), etf_tools=access)
+            sent = access.lookup.call_args.args[0]
+            self.assertEqual(entry["request"], sent)
+            self.assertEqual(sent["arguments"].get("event_day"), "2026-02-03" if auction else None)
+        self.assertNotIn("event_day", req["arguments"])
+
+    def test_explicit_day_and_issuer_denials_are_checked_against_receipts(self):
+        from quantumn.research_followups import contradicted_lookups, event_receipts
+        req = dict(tool="stock_disclosures", arguments=dict(symbol="688012", event_day="2026-02-03"))
+        receipts = event_receipts([dict(request=req,result=dict(matched=4, source="巨潮资讯 · 公司公告"))])
+        self.assertTrue(contradicted_lookups("2026-02-03的持仓/个股公告未查，两日尚无归因。",receipts))
+        for claim in ("2026-02-03查到4条公告，但缺少可归因事件。","2026-02-03的688072公司公告未查。",
+                      "2026-02-03其他公司的公告未查。","2026-02-03的政策公告未查。"):
+            self.assertFalse(contradicted_lookups(claim,receipts))
+
+    def test_event_day_limits_decision_time_to_auction_and_training_window(self):
+        cutoff = datetime.fromisoformat("2026-08-21T23:59:59+08:00")
+        scope = {"start":"2025-05-12"}
+        self.assertEqual(decision_cutoff("2025-10-28",scope,cutoff).isoformat(),"2025-10-28T09:25:00+08:00")
+        for day in ("2025-05-11","2026-08-22"):
+            with self.assertRaises(ValueError):
+                decision_cutoff(day,scope,cutoff)
+
+    def test_rd_drills_into_dated_holding_after_early_stop_and_changes_news_source(self):
+        day = "2025-10-28"
+        tools = {"auction_segments", "lookup_filing", "stock_disclosures", "stock_news"}
+        brief = dict(funds=["588170"], tools=tools)
+        def choose(context):
+            return json.dumps({"queries":[] if "prior_tool_results" in context else [{"tool":"auction_segments"}]})
+        def execute(queries):
+            results = []
+            for q in queries:
+                args = q.get("arguments", {})
+                if q["tool"] == "auction_segments":
+                    result = {"summary":{"matched_examples":{day:{}}}, "rows":{}}
+                elif q["tool"] == "lookup_filing":
+                    self.assertEqual(args["event_day"], day)
+                    result = dict(event_day=day,result={"holdings":[
+                        dict(code="688001",weight_pct=10,opening_gap_pct=0.1),
+                        dict(code="688002",weight_pct=5,opening_gap_pct=-3)]})
+                else:
+                    self.assertEqual(args, {"event_day":day,"symbol":"688002"})
+                    result = {"gap":"empty","status":"no_match"}
+                results.append(dict(request=q,result=result))
+            return results
+        log = {}
+        audit = collect_evidence(brief, choose, execute, search_log=log)
+        self.assertEqual([r["request"]["tool"] for r in audit],
+                         ["auction_segments","lookup_filing","stock_disclosures","stock_news"])
+        self.assertEqual(audit[-1]["followup"]["parent"],audit[-2]["request"])
+        self.assertNotIn("remaining",log)
+
+    def test_opening_gap_summary_uses_raw_execution_prices_and_retains_dated_rows(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            provider = folder / "provider"
+            (provider / "calendars").mkdir(parents=True)
+            days = ["2026-07-09", "2026-07-10", "2026-07-13"]
+            (provider / "calendars/day.txt").write_text("\n".join(days))
+            quote = {"prior_close":1.271, "open":1.304, "close":1.397}
+            session = {"current":{"quotes":{"588170":quote}}, "second":1.284}
+            (folder / "gap_sessions.json").write_text(json.dumps({days[0]:session, days[2]:session}))
+            catalog = tool_catalog("SH588170", ["auctionopen"], days[:2])
+            requests = [{"tool":"auction_segments", "arguments":args}
+                        for args in ({}, {"day":days[0]}, {"day":days[2]})]
+            full, single, late = [e["result"] for e in query_tools(
+                requests, catalog, provider=provider, python="", database=folder, tickers=("588170",))]
+            self.assertEqual(full["summary"]["high_opens"], 1)
+            self.assertEqual(full["summary"]["missing"], [days[1]])
+            self.assertEqual(full["rows"], single["rows"])
+            self.assertAlmostEqual(full["rows"][days[0]]["before_pct"], -1.53, places=2)
+            self.assertAlmostEqual(full["summary"]["after_pct"]["mean"], 8.80, places=2)
+            self.assertIn("gap", late)
+
+    def test_opening_gap_converts_pre_split_close_to_current_units(self):
+        from quantumn.auction_evidence import auction_segments
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = root / "provider"
+            (provider / "calendars").mkdir(parents=True)
+            day = "2026-07-06"
+            (provider / "calendars/day.txt").write_text(day)
+            quote = dict(prior_close=3.579, open=1.212, close=1.192)
+            session = dict(current={"quotes":{"588170":quote}}, auction_prior_close=1.193, second=1.198)
+            (root / "gap_sessions.json").write_text(json.dumps({day:session}))
+            result = auction_segments(provider, dict(symbol="SH588170", window=[day,day]))
+            self.assertEqual(result["summary"]["high_opens"], 1)
+            self.assertAlmostEqual(result["rows"][day]["gap_pct"], 1.5926, places=4)
+            self.assertEqual(result["rows"][day]["previous_raw_close"], 3.579)
+
     def test_universe_uses_members_on_requested_day_and_respects_cutoff(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

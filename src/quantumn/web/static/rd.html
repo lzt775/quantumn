@@ -8,11 +8,12 @@
   <link rel="stylesheet" href="/assets/style.css">
   <link rel="stylesheet" href="/assets/workspace.css">
   <link rel="stylesheet" href="/assets/etf.css">
-  <link rel="stylesheet" href="/assets/rd.css?v=report-math-2">
+  <link rel="stylesheet" href="/assets/rd.css?v=reader-3">
   <script defer src="/assets/job-controls.js"></script>
   <script defer src="/assets/katex.min.js"></script>
   <script defer src="/assets/rd-report.js?v=report-math-2"></script>
-  <script defer src="/assets/rd.js?v=team-graph-1"></script>
+  <script defer src="/assets/rd-charts.js?v=1"></script>
+  <script defer src="/assets/rd.js?v=reader-3"></script>
 </head>
 <body>
   <header class="workspace-bar">
@@ -20,9 +21,9 @@
     <nav aria-label="研究工作区"><a href="/">因子实验台</a><a href="/etf">ETF 研究</a><a href="/rd" aria-current="page">RD 实验室</a></nav>
     <div class="environment"><span class="live-indicator"><span></span>本地研究环境</span></div>
   </header>
-  <div class="app-shell">
-    <aside class="sidebar"><div class="sidebar-scroll setup">
-      <div class="sidebar-heading"><h2>新建实验</h2><a class="jump-link" href="#results">查看结果 ↓</a></div>
+  <div class="rd-shell">
+    <dialog id="setup-dialog" aria-labelledby="setup-title"><div class="setup">
+      <div class="section-head"><h2 id="setup-title">新建实验</h2><button type="button" class="ghost-button" id="close-setup">关闭</button></div>
       <form id="rd-form">
         <label>任务<select id="mode"><option value="fin_quant">官方因子与模型研究 · 股票池</option><option value="etf_native">ETF 官方因子与模型研究 · 机动仓</option><option value="explore">ETF 规则探索与前瞻登记</option><option value="replay">离线公式回放</option></select></label>
         <label id="proposal-field">策略提案方式<select id="strategy-mode"><option value="joint">Trading 先分析 → RD 实验</option><option value="reports" id="reports-option">根据最新 Trading 报告登记因子</option></select></label>
@@ -89,13 +90,12 @@
           <small id="job-time" aria-live="off"></small>
       </form>
       <p id="job-status" role="status" aria-live="polite"></p>
-    </div></aside>
+    </div></dialog>
     <main class="main-content" id="results"><div class="page-content">
-      <div class="page-heading"><div><h1>RD 实验室</h1><p>对照策略假设、RD 登记的公式和扣费后的历史表现。</p></div></div>
+      <div class="page-heading"><h1>RD 实验室</h1><button type="button" class="rd-primary" id="open-setup">＋ 新建实验</button></div>
       <div class="reading">
         <section class="panel library">
-          <div class="section-head"><h2>实验记录</h2><button type="button" class="ghost-button" id="refresh">刷新</button></div>
-          <label for="history" class="history-label">选择实验</label><select id="history"></select>
+          <div class="run-picker"><label for="history">实验记录</label><select id="history"></select><button type="button" class="ghost-button" id="refresh">刷新</button></div>
           <div class="run-control-bar">
             <button type="button" class="ghost-button" id="pause-run" disabled>暂停实验</button>
             <button type="button" class="ghost-button" id="interrupt-run" disabled>中断实验</button>
@@ -110,6 +110,7 @@
         <div id="summary" class="metrics-grid"></div>
         <section class="panel" id="research-progress" hidden aria-labelledby="progress-title">
           <div class="section-head"><h2 id="progress-title">研究进度</h2><span id="progress-count"></span></div>
+          <div id="stage-now"></div>
           <small id="progress-sync"></small>
           <div id="round-progress"></div>
         </section>

@@ -1,6 +1,6 @@
 """Run the ETF analyst tools in the Trading interpreter for both proposal agents."""
 from contextlib import closing, redirect_stdout
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 import json
 import os
 import re
@@ -8,6 +8,8 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+
+import requests
 
 if __package__:
     from .rd_trading_evidence import eligible_evidence, timestamp
@@ -39,7 +41,7 @@ class ETFResearchAccess:
         try:
             return self.call(query)
         except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
-            return {"gap": "ETF 工具调用失败", "error": type(exc).__name__}
+            return {"status":"failed", "gap": "ETF 工具调用失败", "error": type(exc).__name__}
 
 
 def archived_bundle(database, fund, cutoff):
@@ -60,6 +62,37 @@ def archived_bundle(database, fund, cutoff):
     return None, None
 
 
+def decision_cutoff(day, scope, cutoff):
+    day = date.fromisoformat(day)
+    if day > cutoff.date() or (scope.get("start") and day < date.fromisoformat(scope["start"])):
+        raise ValueError("事件日超出研究窗口")
+    return min(cutoff, datetime.combine(day, time(9, 25), tzinfo=cutoff.tzinfo))
+
+
+def add_opening_gaps(holdings, day):
+    """Rank research leads using only the event open and the preceding close."""
+    import math
+    import tomllib
+    from quantumn.data.binary_quotes import read_binary_slice
+    root = Path(__file__).resolve().parents[1]
+    directory = root / tomllib.loads((root / "configs/research.toml").read_text("utf8"))["paths"]["data_dir"]
+    calendar = directory / "calendars/day.txt"
+    days = calendar.read_text().split() if calendar.is_file() else []
+    if day not in days or days.index(day) == 0:
+        return
+    i = days.index(day)
+    for row in holdings:
+        code = row["code"]
+        symbol = ("sh" if code.startswith("6") else "bj" if code.startswith(("4","8","92")) else "sz") + code
+        try:
+            opening = read_binary_slice(directory, symbol, "open", i, i+1)[0]
+            close = read_binary_slice(directory, symbol, "close", i-1, i)[0]
+        except (OSError, ValueError):
+            continue
+        if min(close, opening) > 0 and math.isfinite(close) and math.isfinite(opening):
+            row["opening_gap_pct"] = round(float(100 * (opening / close - 1)), 4)
+
+
 def dispatch(scope, fork):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     sys.path.insert(0, str(fork))
@@ -76,24 +109,47 @@ def dispatch(scope, fork):
             catalog = {name: dict(description=toolkit.schemas[name]["function"]["description"],
                                  arguments=toolkit.schemas[name]["function"]["parameters"], fund=funds)
                        for name in toolkit.names("joint_research")}
+            catalog["lookup_filing"]["arguments"]["properties"]["event_day"] = dict(type="string",
+                description="历史事件日 YYYY-MM-DD。按当天09:25可见的持仓、财报和成分股开盘缺口查询。")
+            catalog["lookup_news"]["arguments"]["properties"]["event_day"] = dict(type="string",
+                description="按历史事件日09:25筛选最近两周已公开的归档事件")
         props = {"symbol":{"type":"string","description":"研究范围中的证券代码，如 SH600519"},
                  "start":{"type":"string","description":"查询起始日 YYYY-MM-DD"},
                  "end":{"type":"string","description":"查询截止日 YYYY-MM-DD"}}
-        for name, desc in (("stock_disclosures","按公开日期查巨潮资讯公告标题及原文链接"),
+        for name, desc in (("stock_disclosures","按公开日期查公告标题及链接，基金查天天基金，股票查巨潮资讯"),
                            ("stock_news","按发布时间查询标的资讯，返回训练窗口内的新闻")):
             catalog[name] = dict(description=desc, arguments={"type":"object","properties":props,"required":["symbol"]})
+        props["event_day"] = dict(type="string", description="按此日09:25核对资讯和当时已公开的持仓")
         if not funds:
             catalog["stock_financials"] = dict(description="查询公司截至指定日已披露的盈利指标（BaoStock）",
                 arguments={"type":"object","properties":{"symbol":props["symbol"]},"required":["symbol"]})
         return catalog
     name = query["tool"]
     args = dict(query["arguments"]) if "arguments" in query else {k:v for k,v in query.items() if k not in ("tool","fund")}
+    event_day = args.pop("event_day", None)
+    if event_day is not None:
+        if name not in ("lookup_filing", "lookup_news", "stock_disclosures", "stock_news"):
+            raise ValueError("该工具不支持竞价事件日")
+        cutoff = decision_cutoff(event_day, scope, cutoff)
     if name in ("stock_disclosures", "stock_news", "stock_financials"):
         symbol = str(args.get("symbol", "")).upper()
         code = re.sub(r"^(?:SH|SZ|BJ)", "", symbol)
-        if not re.fullmatch(r"\d{6}", code) or (code not in funds and not any(
-                s == symbol or (symbol == code and s[2:] == code) for s in scope["symbols"])):
+        if not re.fullmatch(r"\d{6}", code):
             raise ValueError("证券不在研究范围内")
+        eligible_after = None
+        if code not in funds and not any(s == symbol or (symbol == code and s[2:] == code) for s in scope["symbols"]):
+            from quantumn.data.etf_research import evidence
+            holding_cutoff = cutoff
+            if not event_day and args.get("end"):
+                holding_cutoff = decision_cutoff(args["end"], scope, cutoff)
+            for fund in funds:
+                holding = evidence(Path(scope["database"]).parent.parent, fund, holding_cutoff.date().isoformat(),
+                                   holding_cutoff).get("disclosed_holdings") or {}
+                if any(h["stock"] == code for h in holding.get("holdings", [])):
+                    eligible_after = (datetime.fromisoformat(holding["published_date"]).date() + timedelta(days=1)).isoformat()
+                    break
+            if eligible_after is None:
+                raise ValueError("证券不在研究范围或已披露的 ETF 持仓内")
         if name == "stock_financials":
             import baostock as bs
             from quantumn.data.etf_research_feeds import latest_profit_report
@@ -111,14 +167,19 @@ def dispatch(scope, fork):
         import akshare as ak
         end = datetime.fromisoformat(args.get("end", cutoff.date().isoformat())).date().isoformat()
         earliest = scope.get("start") or (cutoff.date() - timedelta(days=90)).isoformat()
-        start = args.get("start") or max(earliest, (datetime.fromisoformat(end).date()-timedelta(days=90)).isoformat())
+        default_start = max(earliest, (cutoff.date()-timedelta(days=14)).isoformat()) if event_day else earliest
+        start = args.get("start") or default_start
         start = datetime.fromisoformat(start).date().isoformat()
         if not earliest <= start <= end <= cutoff.date().isoformat():
             raise ValueError("资讯查询超出研究窗口")
+        if eligible_after:
+            start = max(start, eligible_after)
+            if start > end:
+                return dict(symbol=code, items=[], gap="查询结束时该期持仓尚不可用")
         def visible(stamp):
             value = str(stamp)
-            if len(value) == 10:
-                return start <= value <= end and (value < cutoff.date().isoformat() or cutoff.hour == 23 and cutoff.minute == 59)
+            if len(value) == 10 or (name == "stock_disclosures" and value[10:] in (" 00:00:00","T00:00:00")):
+                return start <= value[:10] <= end and (value[:10] < cutoff.date().isoformat() or cutoff.hour == 23 and cutoff.minute == 59)
             try:
                 parsed = datetime.fromisoformat(value)
             except ValueError:
@@ -126,6 +187,32 @@ def dispatch(scope, fork):
             if parsed.tzinfo is None:
                 parsed = parsed.replace(tzinfo=cutoff.tzinfo)
             return start <= parsed.date().isoformat() <= end and parsed <= cutoff
+        if name == "stock_disclosures" and code in funds:
+            items = []
+            page = 1
+            while True:
+                response = requests.get("https://api.fund.eastmoney.com/f10/JJGG", timeout=(5, 20),
+                    headers={"Referer": f"https://fundf10.eastmoney.com/jjgg_{code}_0.html", "User-Agent":"Mozilla/5.0"},
+                    params=dict(fundcode=code, type=0, pageIndex=page, pageSize=100))
+                response.raise_for_status()
+                packet = response.json()
+                if packet["ErrCode"] != 0:
+                    raise ValueError("天天基金公告接口返回错误")
+                batch = packet["Data"] or []
+                for row in batch:
+                    day = row["PUBLISHDATE"][:10]
+                    if row["FUNDCODE"] == code and visible(day):
+                        items.append(dict(title=row["TITLE"], published_date=day,
+                            url=f"https://fund.eastmoney.com/gonggao/{code},{row['ID']}.html"))
+                if not batch or min(row["PUBLISHDATE"][:10] for row in batch) < start or page * 100 >= packet["TotalCount"]:
+                    break
+                page += 1
+            return dict(symbol=code, source="天天基金 · 基金公告", window=[start,end], matched=len(items),
+                        event_day=event_day, cutoff=cutoff.isoformat(),
+                        status="found" if items else "no_match",
+                        items=items, obtained_at=datetime.now().astimezone().isoformat(),
+                        access="按公告日期回溯，未提供盘中公开时刻；当日竞价不可使用仅标当日的公告",
+                        gap=None if items else "基金公告索引在窗口内无匹配")
         if name == "stock_disclosures":
             rows = ak.stock_zh_a_disclosure_report_cninfo(symbol=code, market="基金" if code in funds else "沪深京",
                 start_date=start.replace("-",""), end_date=end.replace("-",""))
@@ -137,8 +224,20 @@ def dispatch(scope, fork):
             fields = ("新闻标题","发布时间","文章来源","新闻链接")
             items = [dict(zip(fields, map(str,row))) for row in rows[list(fields)].itertuples(index=False,name=None)
                      if visible(row[1])]
-        return dict(symbol=code, access="回溯查询，按公开日期筛选", obtained_at=datetime.now().astimezone().isoformat(),
-                    items=items[:30], gap=None if items else "该渠道未返回窗口内可核验的条目")
+        if name == "stock_disclosures":
+            items.sort(key=lambda item:item["公告时间"], reverse=True)
+        result = dict(symbol=code, window=[start,end], matched=len(items), event_day=event_day, cutoff=cutoff.isoformat(),
+                      source="巨潮资讯 · 公司公告" if name == "stock_disclosures" else "东方财富 · 近期个股新闻",
+                      access="回溯查询，按公开日期筛选", obtained_at=datetime.now().astimezone().isoformat(),
+                      items=items[:30], gap=None if items else "该渠道未返回窗口内可核验的条目")
+        if name == "stock_news":
+            dates = sorted(str(d)[:10] for d in rows["发布时间"])
+            result.update(returned=len(dates), source_window=[dates[0],dates[-1]] if dates else [])
+            if dates and dates[0] > end:
+                result["gap"] = "该接口返回的近期新闻全部晚于查询窗口"
+                result["status"] = "outside_coverage"
+        result.setdefault("status", "found" if items else "no_match")
+        return result
     nested_fund = args.pop("fund", None)
     fund = query.get("fund", nested_fund)
     if fund is None:
@@ -146,12 +245,28 @@ def dispatch(scope, fork):
     if fund not in funds:
         raise ValueError("请用 fund 指定本次范围中的 ETF")
     database = Path(scope["database"])
+    if event_day and name in ("lookup_filing", "lookup_news"):
+        from quantumn.data.etf_research import evidence
+        from quantumn.data.etf_research_facts import lookup
+        start = max(scope.get("start") or "0001-01-01", (cutoff.date()-timedelta(days=14)).isoformat())
+        dated = evidence(database.parent.parent, fund, start, cutoff)
+        data = lookup(dated, name.removeprefix("lookup_"), args["query"])
+        if isinstance(data, dict) and "holdings" in data:
+            if cutoff.time() >= time(9,25):
+                add_opening_gaps(data["holdings"], event_day)
+            data["opening_basis"] = "本地 Qlib 复权开盘/前收；缺行情留空。权重为已披露权重。"
+        if name == "lookup_filing":
+            present = data.get("holdings") if isinstance(data,dict) else data
+        else:
+            present = data.get("events") or data.get("candidates") or data.get("candidate_news")
+        return dict(tool=name, fund=fund, cutoff=cutoff.isoformat(), event_day=event_day,
+                    status="found" if present else "no_match", access="按事件日竞价时点回建", result=data)
     bundle, rid = archived_bundle(database, fund, cutoff)
     def reconstruct():
         from quantumn.data.etf_research import evidence
         from quantumn.data.etf_market_context import archived_market_context
         from quantumn.data.etf_research_facts import facts
-        start = (cutoff.date() - timedelta(days=90)).isoformat()
+        start = scope.get("start") or (cutoff.date() - timedelta(days=90)).isoformat()
         root = Path(__file__).resolve().parents[1]
         bundle = evidence(database.parent.parent, fund, start, cutoff)
         bundle["market_context"] = archived_market_context(database.parent.parent, root / "configs/research.toml",
@@ -167,6 +282,12 @@ def dispatch(scope, fork):
     else:
         os.environ["ETF_SECTOR_CACHE"] = str(database.parent / "market_sources.sqlite3")
     data = ResearchTools(bundle).invoke("joint_research", name, args)
+    if name == "get_sector_daily_tool" and not live and cutoff.hour >= 15 and isinstance(data, dict) and data.get("gap"):
+        from quantumn.data.etf_market_context import sector_context
+        history = sector_context(dict(bundle, online_enabled=True), args["sector_name"],
+                                 args.get("lookback_days", 20), database.parent / "market_sources.sqlite3")
+        return dict(tool=name, fund=fund, cutoff=scope["cutoff"], obtained_at=datetime.now().astimezone().isoformat(),
+                    access="按行业行情日期回溯，非当时实取", result=history)
     if (name == "get_research_feed" and not live and isinstance(data, dict) and data.get("gap")
             and cutoff.hour >= 15):
         # These feeds apply the publication/trading cutoff inside supplement(). Record a
@@ -185,5 +306,7 @@ if __name__ == "__main__":
         try:
             result = dispatch(json.load(sys.stdin), Path(sys.argv[1]).resolve())
         except (ValueError, TypeError, KeyError, IndexError) as exc:
-            result = {"gap": "ETF 工具参数或证据无效", "detail": str(exc)[:350]}
+            result = {"status":"failed", "gap": "ETF 工具参数或证据无效", "detail": str(exc)[:350]}
+        except requests.RequestException as exc:
+            result = {"status":"failed", "gap":"行情或资讯渠道请求失败", "error":type(exc).__name__}
     print(json.dumps(result, ensure_ascii=False, default=str))

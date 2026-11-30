@@ -212,6 +212,18 @@ def lookup(bundle, topic, query):
                     closes.update({r["date"]: float(r["close"]) for r in prices})
             return {**result, "date": target, "etf_close": closes.get(target), "market_rows": prices, "index_row": index}
         return bundle["verified_facts"]
+    if topic == "filing" and query == "":
+        holding = bundle.get("disclosed_holdings") or {}
+        latest = {r["code"]: r for r in bundle.get("financials", [])}
+        holdings = []
+        for h in holding.get("holdings", []):
+            report = latest.get(h["stock"], {})
+            holdings.append(dict(code=h["stock"], name=h.get("name"), weight_pct=h.get("weight_pct"),
+                period_end=report.get("period_end"), published_date=report.get("published_date"),
+                report_url=report.get("report_url")))
+        return dict(holdings_published=holding.get("published_date"), holdings_url=holding.get("report_url"),
+                    holdings=holdings, reports_available=sum(r["report_url"] is not None for r in holdings),
+                    detail="按所列持仓代码调用 lookup_filing 查看报表数据及页码")
     if not isinstance(query, str) or not query.strip():
         return {"gap": "请提供公司代码或事件关键词"}
     term = query.strip().casefold()

@@ -3,18 +3,21 @@ import json
 import os
 from pathlib import Path
 import sys
+from collections import defaultdict
 
 import numpy as np
 import pandas as pd
 
 from track_588170_gap import advance, minute_prices, read
+from rd_gap_history import TIMES, historical_bars
 from track_etf_forward import ARCHIVE, CODES, PROJECT, ROOT, history
 from quantumn.strategies.etf_allocation import weights
 from quantumn.strategies.etf_forward_v1 import close_location_scores
 
 SYMBOL = "SH588170"
 END = "2026-11-25"
-PERIODS = dict(train=["2026-07-07", "2026-08-21"], valid=["2026-08-24", "2026-09-16"],
+# The first signal follows 21 complete daily closes (20-session trend at the previous close).
+PERIODS = dict(train=["2025-05-12", "2026-08-21"], valid=["2026-08-24", "2026-09-16"],
                test=["2026-09-17", END])
 DESCRIPTION = ("Each row is a snapshot just after today's auction. $gap is today's open divided by previous "
                "close minus one. $auctionopen is today's adjusted opening price. All standard fields "
@@ -73,17 +76,44 @@ def prepare(folder):
                     start=dict(cash=start.cash, shares=[int(start["shares_"+code]) for code in CODES], equity=start.equity))
     trend = ((closes*1000).round()*mult).pct_change(20).gt(0)
     ranks = close_location_scores(frames).rank(axis=1)
+    by_day = defaultdict(dict)
+    for bar in bars:
+        day, time = bar["day"].split(" ")
+        if time in TIMES:
+            by_day[day][time] = bar
+    train_start, train_end = PERIODS["train"]
+    train_days = data.loc[train_start:train_end].index
+    if train_days.empty or (train_days[0], train_days[-1]) != (train_start, train_end):
+        raise ValueError(f"日线未完整覆盖训练区间 {train_start} 至 {train_end}")
+    missing = {d for d in train_days if len(by_day[d]) != len(TIMES)}
+    if missing:
+        extra = historical_bars(train_days, PROJECT / "outputs/rdagent_inputs/auction_history")
+        for bar in extra:
+            day, time = bar["day"].split(" ")
+            if day in missing:
+                by_day[day][time] = bar
     sessions = {}
     labels = pd.DataFrame(index=data.index, columns=["entryprice","exitprice"], dtype=float)
     for d in data.loc[PERIODS["train"][0]:].index:
         prev = closes.index[closes.index.get_loc(d)-1]
         q = {code: dict(frames[code].loc[d], prior_close=closes.at[prev,code]) for code in CODES}
-        first, second, _ = minute_prices(bars,d,q[c])
+        if len(by_day[d]) != len(TIMES):
+            raise ValueError(f"{d} 缺少 588170 的 09:35 或 09:40 五分钟线")
+        first, second, _ = minute_prices(by_day[d].values(),d,q[c])
         w = weights("A",trend.loc[prev].to_numpy(),ranks.loc[prev].to_numpy(),.10)
+        # Convert yesterday's raw close into today's share units on a split date.
+        auction_prior_close = closes.at[prev,c] * (adj.at[prev] / adj.at[d])
         sessions[d] = dict(previous={"quotes":{code:{"close":closes.at[prev,code]} for code in CODES},
                                      "accounts":{"daily_binary":{"plan":{"target_weight":w.tolist()}}}},
-                           current={"quotes":q}, first=first, second=second)
+                           current={"quotes":q}, first=first, second=second, auction_prior_close=auction_prior_close,
+                           minute_source="华尔街见闻" if d in missing else "新浪归档")
         labels.loc[d] = [second, quote.close[d]]
+    protocol["coverage"] = {}
+    for phase,(begin,end) in PERIODS.items():
+        segment = [s for d,s in sessions.items() if begin <= d <= end]
+        protocol["coverage"][phase] = dict(sessions=len(segment),
+            high_opens=sum(int(s["current"]["quotes"][c]["open"] > s["auction_prior_close"]) for s in segment),
+            supplemented=sum(s["minute_source"] == "华尔街见闻" for s in segment))
     provider = folder / "provider"
     feat = provider / "features/sh588170"
     for sub in (feat,provider/"calendars",provider/"instruments"):
@@ -124,8 +154,9 @@ def evaluate():
     for d in days:
         s=sessions[d]
         q=s["current"]["quotes"]["588170"]
-        high=q["open"]>q["prior_close"]
-        row=dict(date=d,score=scores[d],gap=q["open"]/q["prior_close"]-1,label=q["close"]/s["second"]-1)
+        prior = s.get("auction_prior_close", q["prior_close"])
+        high=q["open"]>prior
+        row=dict(date=d,score=scores[d],gap=q["open"]/prior-1,label=q["close"]/s["second"]-1)
         for key in states:
             trigger=high and (key=="all_high" or (key=="model" and scores[d]<0))
             state=advance(states[key],s["previous"],s["current"],s["first"],s["second"],trigger)

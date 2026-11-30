@@ -1,7 +1,56 @@
 """Read public experiment summaries and Qlib recorder metadata for one run."""
 from datetime import datetime, timezone
+import csv
 import json
+from math import isfinite
 import re
+
+
+def training_series(recorder):
+    series = {}
+    for path in (recorder / "metrics").glob("*"):
+        if not path.is_file() or not re.search(r"(?:^|[._-])(?:train|valid|validation)(?:$|[._-])", path.name, re.I):
+            continue
+        points = {}
+        with path.open(encoding="utf-8") as stream:
+            for line in stream:
+                try:
+                    stamp, value, step = line.split()
+                    step, value, stamp = int(step), float(value), int(stamp)
+                except ValueError:
+                    continue
+                if isfinite(value) and (step not in points or stamp >= points[step][0]):
+                    points[step] = stamp, value
+        if points:
+            steps = sorted(points)
+            if len(steps) > 600:
+                steps = [steps[round(i*(len(steps)-1)/599)] for i in range(600)]
+            series[path.name] = [[i, points[i][1]] for i in steps]
+    return series
+
+
+def account_series(workspace):
+    auction = workspace / "auction_daily.csv"
+    def read_values(path, fields):
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            rows = {}
+            for row in csv.DictReader(stream):
+                try:
+                    day = datetime.strptime(row["date"], "%Y-%m-%d").date().isoformat()
+                    values = [float(row[key]) for key in fields]
+                except (TypeError, ValueError, KeyError):
+                    continue
+                if all(isfinite(v) for v in values):
+                    rows[day] = values
+            return rows
+    if auction.is_file():
+        return read_values(auction, ["baseline", "model", "all_high"])
+    for candidate in sorted(workspace.glob("account_*/RD_account.csv")):
+        baseline = candidate.with_name("baseline_account.csv")
+        if baseline.is_file():
+            base, rd = read_values(baseline, ["equity"]), read_values(candidate, ["equity"])
+            return {d: base[d]+rd[d] for d in sorted(base.keys() & rd.keys())}
+    return {}
 
 
 def snapshot(folder):
@@ -12,6 +61,7 @@ def snapshot(folder):
         except (FileNotFoundError, json.JSONDecodeError):
             continue
     recorders = []
+    accounts = {}
     for meta in (folder / "workspaces").glob("*/mlruns/*/*/meta.yaml"):
         try:
             fields = dict(re.findall(r"^(start_time|end_time|status): (\d+)$", meta.read_text(), re.M))
@@ -25,8 +75,13 @@ def snapshot(folder):
                     params[key] = path.read_text(encoding="utf-8")[:200]
             def timestamp(key):
                 return datetime.fromtimestamp(int(fields[key]) / 1000, timezone.utc).isoformat() if key in fields else None
+            workspace = meta.parents[3]
             recorders.append(dict(id=meta.parent.name, start=timestamp("start_time"), end=timestamp("end_time"),
-                                  status=fields.get("status"), params=params))
+                                  status=fields.get("status"), params=params, workspace=workspace.name,
+                                  training_series=training_series(meta.parent)))
+            if workspace.name not in accounts:
+                accounts[workspace.name] = account_series(workspace)
         except (OSError, ValueError):
             continue
-    return dict(events=sorted(events, key=lambda e: e["at"]), recorders=sorted(recorders, key=lambda r: r["start"]))
+    return dict(events=sorted(events, key=lambda e: e["at"]), recorders=sorted(recorders, key=lambda r: r["start"]),
+                accounts={k:v for k,v in accounts.items() if v})

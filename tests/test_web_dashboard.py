@@ -416,7 +416,7 @@ class WebDashboardTest(unittest.TestCase):
         rid = "20261124T015000Z_bbbbbbbb"
         folder = self.root / "outputs" / "rdagent_fin_quant" / rid
         folder.mkdir(parents=True)
-        (folder / "run.json").write_text(json.dumps(dict(status="running", ticker="588170", rounds=3, experiments=[])))
+        (folder / "run.json").write_text(json.dumps(dict(status="running", stage="RD 实验", ticker="588170", rounds=3, experiments=[])))
         store = ProgressStorage(folder)
         store.start(SimpleNamespace(record={"message": "Start Loop 0, Step 0: direct_exp_gen"}))
         store.log(SimpleNamespace(action="factor", hypothesis="成交集中", reason="测试"),
@@ -432,6 +432,7 @@ class WebDashboardTest(unittest.TestCase):
         (folder / "cancelled").touch()
         stopped = self.client.get("/api/rd/runs/fin_quant/" + rid).json()
         self.assertEqual(stopped["status"], "cancelled")
+        self.assertEqual(stopped["last_recorded_stage"], "RD 实验")
         self.assertEqual(stopped["progress"], data["progress"])
 
     def test_existing_comparison_and_preview_pagination(self):
