@@ -9,10 +9,30 @@ from unittest.mock import Mock, patch
 from scripts.rd_trading_evidence import refresh_snapshot, snapshot
 from scripts.rd_etf_tools import archived_bundle
 from scripts.rd_etf_tools import decision_cutoff
-from scripts.rd_proposal_tools import collect_evidence, parse_plan, query_tools, tool_catalog
+from scripts.rd_proposal_tools import collect_evidence, parse_plan, planner_prompt, query_tools, tool_catalog
 
 
 class TradingEvidenceTest(unittest.TestCase):
+    def test_planner_bounds_both_histories_and_keeps_dated_examples(self):
+        dates = {"2026-02-03": {"after_pct": 1.67}, "2026-03-10": {"after_pct": -0.41}}
+        sample = dict(request=dict(tool="auction_segments"), evidence_id="E-summary",
+                      result=dict(summary=dict(matched_examples=dates), padding="x" * 3000))
+        rows = [dict(request=dict(tool="stock_news", arguments=dict(symbol=str(i))),
+                     result=dict(source="news", items=[dict(news_id=i, title="x"*80)] * 20))
+                for i in range(100)]
+        context = dict(observations=[sample, *rows], prior_tool_results=rows, train=["a", "b"],
+                       tools={"auction_segments": {}}, question="test", trading_team={"reports":"x"*80000})
+        for limit in (22000, 13000):
+            prompt = planner_prompt(context, limit)
+            self.assertLessEqual(len(prompt), limit)
+            data = json.loads(prompt)
+            self.assertEqual(data["available_entries"], dict(observations=101, prior_tool_results=100))
+            self.assertEqual(data["tools"], context["tools"])
+            self.assertTrue(data["prior_tool_results"])
+            saved = next(r for r in data["observations"] if r.get("evidence_id") == "E-summary")
+            self.assertEqual(saved["result"]["matched_examples"], dates)
+        self.assertEqual(len(context["observations"]), 101)
+
     def test_company_range_uses_auction_cutoff_only_in_auction_research(self):
         access = Mock(catalog={"stock_news": {}})
         req = dict(tool="stock_news", arguments=dict(symbol="688012", end="2026-02-03"))
@@ -151,6 +171,18 @@ class TradingEvidenceTest(unittest.TestCase):
         audit = collect_evidence({}, choose, execute)
         self.assertEqual(audit[-1]["request"]["arguments"]["news_ids"], "fixture-123")
         self.assertEqual(len(audit), 2)
+
+    def test_overlong_plan_executes_four_fresh_queries_without_model_rewrite(self):
+        queries = [{"tool":"lookup_market", "arguments":{"query":str(i)}} for i in range(7)]
+        receipts = []
+        def choose(context):
+            self.assertNotIn("format_correction", context)
+            return json.dumps({"queries": queries if len(receipts) < 2 else []})
+        def execute(batch):
+            return [{"request": q, "result": {}} for q in batch]
+        audit = collect_evidence({}, choose, execute, on_batch=lambda n, rows: receipts.append((n, len(rows))))
+        self.assertEqual(receipts, [(1, 4), (2, 3)])
+        self.assertEqual([row["request"] for row in audit], queries)
 
     def test_rd_can_query_bars_for_a_member_it_finds_through_the_universe_tool(self):
         def choose(context):

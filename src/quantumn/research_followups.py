@@ -49,7 +49,7 @@ def evidence_brief(result):
     if not isinstance(result, dict):
         return {"excerpt": str(result)[:180]}
     data = result.get("result", result)
-    brief = {k:result[k] for k in ("status","source","window","source_window","event_day","cutoff","access","gap","error")
+    brief = {k:result[k] for k in ("status","source","window","source_window","event_day","cutoff","access","gap","error","detail")
              if k in result}
     if isinstance(data, dict):
         for key in ("gap","source","matched","available_sessions","latest_date","reports_available","holdings_published"):

@@ -6,7 +6,7 @@ import subprocess
 from statistics import mean
 
 from quantumn.auction_evidence import auction_segments
-from quantumn.research_followups import evidence_link, next_lead, request_key
+from quantumn.research_followups import evidence_brief, evidence_link, next_lead, request_key
 
 if __package__:
     from .rd_trading_evidence import end_of_day, snapshot
@@ -31,6 +31,92 @@ def tool_catalog(symbol, fields, train):
     return catalog
 
 
+def planner_prompt(context, limit):
+    """Budget the planning view only. Keep the question, time bounds and tool schemas intact."""
+    def dump(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+    # The manager's proposal is already present. Detailed analyst reports and
+    # archived data stay available to the subsequent hypothesis generation step.
+    histories = ("prior_tool_results", "observations")
+    data = {k: v for k, v in context.items() if k not in (*histories, "trading_team", "trading_evidence")}
+    counts = {key: len(context.get(key, [])) for key in histories}
+    data["available_entries"] = counts
+    for key in histories:
+        data[key] = []
+    remaining = max(0, limit - len(dump(data)))
+    for key in histories:
+        entries = context.get(key, [])
+        budget = remaining // 2 if key == histories[0] and counts["observations"] else remaining
+        # First include the newest example for each tool, then other recent requests.
+        latest = {}
+        for i, entry in enumerate(entries):
+            latest[entry["request"]["tool"]] = i
+        priority = sorted(latest.values(), reverse=True)
+        indices = dict.fromkeys([*priority, *reversed(range(len(entries)))])
+        for i in indices:
+            entry = entries[i]
+            result = entry["result"]
+            item = {k: entry[k] for k in ("request", "evidence_id", "role") if k in entry}
+            if len(dump(result)) <= 650:
+                item["result"] = result
+            else:
+                coverage = result.get("coverage") or evidence_brief(result)
+                item["result"] = {k: v for k, v in coverage.items() if len(dump(v)) <= 240}
+                detail = result.get("result", result)
+                if isinstance(detail, dict):
+                    summary = detail.get("summary")
+                    if isinstance(summary, dict) and isinstance(summary.get("matched_examples"), dict):
+                        item["result"]["matched_examples"] = {
+                            day: {k: row[k] for k in ("gap_pct", "before_pct", "after_pct") if k in row}
+                            for day, row in list(summary["matched_examples"].items())[:4] if isinstance(row, dict)}
+                    stats = detail.get("statistics")
+                    if isinstance(stats, dict):
+                        item["result"]["means"] = {k: row["mean"] for k, row in stats.items()
+                                                   if isinstance(row, dict) and "mean" in row}
+                    for field in ("returned_dates", "sessions"):
+                        if field in detail:
+                            item["result"][field] = detail[field]
+                    for field in ("items", "holdings", "events"):
+                        rows = detail.get(field)
+                        if isinstance(rows, list):
+                            item["result"][field] = [
+                                {k: r[k] for k in ("news_id", "code", "symbol", "date", "title", "weight_pct")
+                                 if k in r and len(dump(r[k])) <= 160}
+                                for r in rows[:3] if isinstance(r, dict)]
+                if "excerpt" in result:
+                    item["result"]["excerpt"] = result["excerpt"][:180]
+            size = len(dump(item)) + bool(data[key])
+            if size <= budget:
+                data[key].append(item)
+                budget -= size
+                remaining -= size
+    return dump(data)
+
+
+def choose_rd_queries(context, backend, observe):
+    from rdagent.oai.backend.base import EmptyChatCompletionError
+
+    instruction = (
+        '你是 RD 研究员。用目录中的工具核对 Trading 提案。只返回 {"queries":[{"tool":"工具名","arguments":{}}]}。'
+        "每批最多四项，按优先级选择。首次至少一项。日期限于训练期。根据日期、代码及缺口跟进，"
+        "历史持仓、公司报表和公告传同一个 event_day。用持仓开盘分化、行业对照或反例核对假设。"
+        "可按 news_id 查详情；证据充分或无可跟进线索时返回空数组。证据列表仅列出部分查询记录。")
+    for attempt, limit in enumerate((22000, 13000), start=1):
+        prompt = planner_prompt(context, limit)
+        observe(attempt, len(prompt), "等待回复", None)
+        try:
+            answer = backend.build_messages_and_create_chat_completion(
+                prompt, instruction, json_mode=True, reject_empty_response=True)
+        except EmptyChatCompletionError as exc:
+            observe(attempt, len(prompt), "空回复", str(exc))
+            if attempt == 2:
+                raise RuntimeError("RD 查数规划连续两次没有可用正文；已保留此前完成的查询。") from exc
+        else:
+            observe(attempt, len(prompt), "已回复", None)
+            return answer
+
+
 def parse_plan(text, *, allow_done=False):
     # Some compatible gateways wrap JSON in a Markdown fence or append a note.
     text = text.rsplit("</think>", 1)[-1]
@@ -46,13 +132,13 @@ def parse_plan(text, *, allow_done=False):
             queries = obj["queries"]
             if allow_done and not queries:
                 return []
-            if 1 <= len(queries) <= 4 and all(isinstance(q, dict) and isinstance(q.get("tool"), str)
+            if queries and all(isinstance(q, dict) and isinstance(q.get("tool"), str)
                                                and isinstance(q.get("arguments", {}),dict) for q in queries):
                 return queries
     raise ValueError("模型未返回有效的 queries 数组")
 
 
-def collect_evidence(brief, choose, execute, *, search_log=None):
+def collect_evidence(brief, choose, execute, *, search_log=None, on_batch=None):
     """Let RD use each tool result to choose its next query within the research window."""
     audit = []
     seen = set()
@@ -75,6 +161,8 @@ def collect_evidence(brief, choose, execute, *, search_log=None):
             if key not in seen:
                 seen.add(key)
                 fresh.append(query)
+                if len(fresh) == 4:
+                    break
         if not fresh:
             lead = next_lead(audit, available, fund, "rd")
             if not lead:
@@ -84,14 +172,16 @@ def collect_evidence(brief, choose, execute, *, search_log=None):
             entry, = execute([lead["request"]])
             entry["followup"] = dict(reason=lead["reason"], parent=lead["parent"])
             seen.add(request_key(lead["request"], fund))
-            audit.append(entry)
-            continue
-        entries = execute(fresh)
-        for entry in entries:
-            link = evidence_link(audit, entry["request"])
-            if link:
-                entry["followup"] = link
+            entries = [entry]
+        else:
+            entries = execute(fresh)
+            for entry in entries:
+                link = evidence_link(audit, entry["request"])
+                if link:
+                    entry["followup"] = link
         audit.extend(entries)
+        if on_batch:
+            on_batch(batch, entries)
     else:
         if search_log is not None:
             search_log.update(batches=batch, stop="已达查询批次上限", remaining=next_lead(audit, available, fund, "rd"))

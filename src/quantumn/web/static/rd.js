@@ -67,7 +67,10 @@ function configure() {
   el("resume-submit").disabled = busy;
   const explore = el("mode").value === "explore";
   const nativeETF = el("mode").value === "etf_native";
-  const official = el("mode").value === "fin_quant" || nativeETF;
+  const auction = el("mode").value === "opening_gap";
+  const official = el("mode").value === "fin_quant" || nativeETF || auction;
+  el("training-options").hidden = auction;
+  el("use-history").closest("label").hidden = auction;
   el("official-fields").hidden = !official;
   const factor = el("direction").value !== "model";
   const selectable = factor && el("trainer").value !== "official";
@@ -81,7 +84,7 @@ function configure() {
     label.hidden = !label.dataset.method.split(" ").includes(el("trainer").value);
   for (const input of el("training-options").querySelectorAll("input"))
     input.disabled = !official || !!input.closest("[hidden]");
-  el("market-field").hidden = nativeETF;
+  el("market-field").hidden = nativeETF || auction;
   el("symbols-field").hidden = el("mode").value !== "fin_quant" || el("market").value !== "_symbols";
   el("symbols").required = !el("symbols-field").hidden;
   el("native-etf-field").hidden = !nativeETF;
@@ -98,6 +101,7 @@ function configure() {
   el("explore-fields").hidden = !explore;
   el("mode-help").textContent = prospective ? "读取各 ETF 最新已完成报告，登记一个带引用的价量公式，供后续行情检验。"
     : explore ? "Trading 团队先查证、辩论并提出假设，RD 再设计公式和回测。"
+    : auction ? "使用 588170 竞价时可见的证据，按固定训练区间和岭回归评估高开减仓。"
     : official ? "Trading 分析师查证后进行多空辩论、交易与风险评议。RD 读取各角色意见，复查数据并做实验。"
     : "回放已验证的五日成交额加权收盘位置公式，逐行核对截至 2026-11-20 的行情和边界样本，全程离线。";
   el("submit").disabled = busy || (explore && !prospective && !el("end").value);
@@ -874,14 +878,15 @@ el("rd-form").onsubmit = async event => {
     }
     const job = await request("/api/rd/jobs", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({
       ...(["fin_quant","etf_native"].includes(el("mode").value) ? {training, use_history:el("use-history").checked} : {}),
-      mode:el("mode").value === "etf_native" ? "fin_quant" : el("mode").value, strategy_mode:el("strategy-mode").value,
+      mode:["etf_native","opening_gap"].includes(el("mode").value) ? "fin_quant" : el("mode").value, strategy_mode:el("strategy-mode").value,
+      ...(el("mode").value === "opening_gap" ? {ticker:"588170",opening_gap:true,training:{direction:"factor",trainer:"ridge"}} : {}),
       ...(el("mode").value === "etf_native" ? {ticker:el("native-ticker").value} : {}),
       ...(el("mode").value === "fin_quant" ? (el("market").value === "_symbols" ?
         {symbols:el("symbols").value.toUpperCase().split(/[\s,，]+/).filter(Boolean)} : {market:el("market").value}) : {}),
       ...(el("mode").value === "explore" ? {ticker:el("ticker").value || null,
         ...(el("strategy-mode").value === "reports" ? {report_as_of:el("report-date").value || null}
           : {cutoff:el("cutoff").value, end:el("end").value})} : {}),
-      question:el(["fin_quant","etf_native"].includes(el("mode").value) ? "official-question" : "question").value.trim(),
+      question:el(["fin_quant","etf_native","opening_gap"].includes(el("mode").value) ? "official-question" : "question").value.trim(),
       rounds:el("rounds").disabled ? 1 : Number(el("rounds").value),
       trading_review:el("mode").value === "explore" && el("strategy-mode").value !== "reports" && el("trading").checked})});
     el("setup-dialog").close();

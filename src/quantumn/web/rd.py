@@ -41,6 +41,7 @@ FILES = {"report": "报告.md", "chart": "validation/comparison.png", "parity": 
 
 
 class ResearchRequest(BaseModel):
+    opening_gap: bool = False
     resume_from: str | None = None
     use_history: bool = False
     training: ResearchOptions = Field(default_factory=ResearchOptions)
@@ -294,6 +295,10 @@ def rd_router(outputs, jobs, base_config):
 
     @router.post("/jobs", status_code=202)
     def submit(req: ResearchRequest):
+        if req.opening_gap and (req.mode != "fin_quant" or req.ticker != "588170" or req.use_history
+                                or req.market or req.symbols or req.training.direction != "factor"
+                                or req.training.model_dump(exclude_defaults=True).keys() - {"direction", "trainer", "tuning"}):
+            raise HTTPException(422, "竞价专项需要 588170 官方因子研究和固定评估区间")
         if (req.resume_from or req.use_history) and req.mode != "fin_quant":
             raise HTTPException(422, "续跑和历史经验用于官方 RD 研究")
         if req.resume_from:
@@ -344,6 +349,8 @@ def rd_router(outputs, jobs, base_config):
                        "--config", str(base_config), "--question=" + req.question.strip(), "--strategy-mode", req.strategy_mode]
                 if req.ticker:
                     cmd.extend(["--etf", req.ticker])
+                if req.opening_gap:
+                    cmd.append("--opening-gap")
                 if req.market:
                     cmd.extend(["--market", req.market])
                 if req.training.model_dump(exclude_defaults=True):

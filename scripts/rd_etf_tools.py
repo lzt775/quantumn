@@ -109,13 +109,19 @@ def dispatch(scope, fork):
             catalog = {name: dict(description=toolkit.schemas[name]["function"]["description"],
                                  arguments=toolkit.schemas[name]["function"]["parameters"], fund=funds)
                        for name in toolkit.names("joint_research")}
+            for spec in catalog.values():
+                properties = spec["arguments"].get("properties", {})
+                for field in ("curr_date", "end_date", "trade_date"):
+                    if field in properties:
+                        properties[field] = dict(properties[field],
+                            description="传入时须与证据包的冻结日期一致。按历史事件日查新闻请用 lookup_news 的 event_day。")
             catalog["lookup_filing"]["arguments"]["properties"]["event_day"] = dict(type="string",
                 description="历史事件日 YYYY-MM-DD。按当天09:25可见的持仓、财报和成分股开盘缺口查询。")
             catalog["lookup_news"]["arguments"]["properties"]["event_day"] = dict(type="string",
                 description="按历史事件日09:25筛选最近两周已公开的归档事件")
         props = {"symbol":{"type":"string","description":"研究范围中的证券代码，如 SH600519"},
                  "start":{"type":"string","description":"查询起始日 YYYY-MM-DD"},
-                 "end":{"type":"string","description":"查询截止日 YYYY-MM-DD"}}
+                 "end":{"type":"string","description":"查询截止日 YYYY-MM-DD，使用 event_day 时不得晚于该事件日"}}
         for name, desc in (("stock_disclosures","按公开日期查公告标题及链接，基金查天天基金，股票查巨潮资讯"),
                            ("stock_news","按发布时间查询标的资讯，返回训练窗口内的新闻")):
             catalog[name] = dict(description=desc, arguments={"type":"object","properties":props,"required":["symbol"]})
