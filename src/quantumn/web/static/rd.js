@@ -23,10 +23,40 @@ const roleGroups = {
 };
 const roleNames = Object.assign({}, ...Object.values(roleGroups));
 const toolNames = {auction_segments:"分段收益核验", auction_outcomes:"成交与收盘参考价", training_bars:"训练期行情",
+  read_evidence:"读取证据原文",
   lookup_news:"归档事件", lookup_filing:"持仓与财报", stock_disclosures:"证券公告", stock_news:"个股资讯",
   get_etf_fundamentals:"ETF 产品资料", lookup_market:"市场资料", get_research_feed:"行情来源",
   get_technical_indicators:"技术指标", get_stock_news_headlines_unified:"新闻标题", get_index_data:"指数行情",
   get_sector_daily_tool:"行业行情", get_market_breadth:"市场宽度"};
+
+function teamRoles(run, round) {
+  const team = round.trading_team || {};
+  const saved = Object.keys(team.reports || {});
+  if (!team.expected_roles?.length && run.strategy_mode === "independent") return saved;
+  const etf = Boolean(run.ticker || run.research_context?.funds?.length || saved.includes("etf_analyst_v2"));
+  const expected = team.expected_roles?.length ? team.expected_roles : Object.keys(roleNames).filter(
+    role => etf ? role !== "fundamentals_analyst_v2" : !["etf_analyst_v2","financials"].includes(role));
+  return [...new Set([...expected, ...saved])];
+}
+
+function roleStatus(run, round, role) {
+  const team = round.trading_team || {}, audit = team.research_audit || {};
+  const report = team.reports?.[role] || "";
+  const stage = run.last_recorded_stage || run.stage || "";
+  const current = round === run.research_rounds?.at(-1) &&
+    (team.active_role === role || stage === "TradingAgents-CN 研究图 · " + role);
+  if (current && run.status === "paused") return "已暂停";
+  if (current && run.status === "running") return "进行中";
+  if (current && ["failed","cancelled","stopping"].includes(run.status) && (!report || team.active_role)) return "在此中断";
+  if (/^研究经理依据不足，主动弃权/.test(report)) return "主动弃权";
+  if (/^(模型未交稿|模型未交付有效提案)/.test(report)) return "未交稿";
+  if (audit.fact_reviews?.[role]?.some(check => check.unresolved?.length)) return "复核未通过";
+  if (report.startsWith("该角色的解释仍待核实")) return "仅有核验记录";
+  if (report && audit.source?.reports?.[role] && !audit.roles?.includes(role)) return "沿用原稿";
+  if (report) return "已交稿";
+  if (round.trading_queries?.some(entry => entry.role === role)) return "仅有查询记录";
+  return ["queued","running","paused"].includes(run.status) && !round.proposal ? "等待交稿" : "无交稿记录";
+}
 
 function roleReading(text) {
   const box = node("div", undefined, "role-reading");
@@ -230,8 +260,8 @@ function showQueryEvidence(parent, entry, key, expanded) {
     raw.append(link);
   }
 }
-function accountSummary(parent, round, account, metrics, openingGap) {
-  parent.append(node("h3", "实验 " + round + " · 组合表现"));
+function accountSummary(parent, round, account, metrics, openingGap, validation) {
+  parent.append(node("h3", "实验 " + round + (validation ? " · 开发验证期组合表现" : " · 组合表现")));
   const grid = node("dl", undefined, "rd-account-metrics");
   function item(label, value, suffix, digits) {
     if (!Number.isFinite(value)) return;
@@ -252,7 +282,7 @@ function accountSummary(parent, round, account, metrics, openingGap) {
       parent.append(node("p", "本段回测中，与每逢高开尝试减仓相比，模型筛选后的组合扣费收益" + comparison + "。"));
     }
   }
-  item("模型触发天数", account.triggers, " 天", 0);
+  item(openingGap ? "模型实际减仓天数" : "模型触发天数", account.triggers, " 天", 0);
   item("费用含滑点", account.cost_cny, " 元", 2);
   parent.append(grid);
 }
@@ -290,9 +320,13 @@ function addRoundFactors(section, tasks, run, round, expanded) {
   section.append(grid);
 }
 function renderProgress(run, live) {
-  el("resume-form").hidden = !run.checkpoint_round || run.mode !== "fin_quant";
+  const batchResume = !!run.saved_query_batches && !run.can_stop && !run.can_resume && !run.checkpoint_round;
+  el("resume-form").hidden = !(run.checkpoint_round || batchResume) || run.mode !== "fin_quant";
   el("resume-form").dataset.source = run.id;
-  el("resume-label").textContent = "从第 " + run.checkpoint_round + " 轮归档继续，追加轮数";
+  el("resume-form").dataset.kind = batchResume ? "batch" : "round";
+  el("append-rounds").hidden = batchResume;
+  el("resume-label").textContent = batchResume ? "已保存 " + run.saved_query_batches + " 批查数" : "从第 " + run.checkpoint_round + " 轮归档继续，追加轮数";
+  el("resume-submit").textContent = batchResume ? "在新进程接着查" : "继续这次研究";
   const panel = el("research-progress"), root = el("round-progress");
   panel.hidden = run.mode !== "fin_quant";
   if (panel.hidden) return;
@@ -381,9 +415,10 @@ function renderProgress(run, live) {
     showQueryEvidence(body, {request:{tool:"auction_segments"}, result:run.archived_auction_check}, "archived-auction", expanded);
   }
   for (const round of run.research_rounds || []) {
-    if (round.trading_team) {
-      const team = round.trading_team;
+    if (round.trading_team || run.strategy_mode === "joint") {
+      const team = round.trading_team || {};
       const reports = team.reports || {};
+      const roles = teamRoles(run, round);
       const view = node("section", undefined, "role-view");
       view.dataset.round = String(round.round);
       const menu = node("nav", undefined, "role-menu");
@@ -395,19 +430,23 @@ function renderProgress(run, live) {
         view.dataset.role = role;
         for (const b of menu.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.role === role));
         d.dataset.key = round.round + ":trading:" + role;
-        const report = reports[role];
-        d.replaceChildren(node("h3", roleNames[role] || role), roleReading(report));
+        const report = reports[role] || "";
+        const status = roleStatus(run, round, role);
+        d.replaceChildren(node("h3", roleNames[role] || role), node("p", status, "role-status"));
+        if (report) d.append(roleReading(report));
         const actions = node("div", undefined, "evidence-actions");
         d.append(actions);
-        const original = fold(d, "查看角色回答原文");
-        original.dataset.key = d.dataset.key + ":raw";
-        original.open = expanded.has(original.dataset.key);
-        original.append(node("pre", report));
+        if (report) {
+          const original = fold(d, "查看角色回答原文");
+          original.dataset.key = d.dataset.key + ":raw";
+          original.open = expanded.has(original.dataset.key);
+          original.append(node("pre", report));
+        }
         for (const [i, entry] of (round.trading_queries || []).entries()) {
           const audit = team.research_audit?.tools?.[entry.evidence_id];
           if (entry.role !== role && !audit?.roles?.includes(role)
               && !(entry.evidence_id && report.includes(entry.evidence_id))
-              && entry.request?.tool !== "auction_segments") continue;
+              && !(report && entry.request?.tool === "auction_segments")) continue;
           const args = entry.request.arguments || {};
           const context = [args.event_day || args.day || (entry.request.tool === "auction_segments" ? "全训练期" : ""),
             args.symbol || (entry.request.tool === "lookup_filing" ? args.query : "")].filter(Boolean).join(" · ");
@@ -432,8 +471,12 @@ function renderProgress(run, live) {
           prior.open = expanded.has(prior.dataset.key);
           prior.append(node("pre", team.earlier_reports[role]));
         }
+        for (const check of (team.research_audit?.fact_reviews?.[role] || [])) {
+          const review = fold(d, check.unresolved?.length ? "事实复核仍有冲突" : "已按工具记录修正");
+          for (const issue of check.issues) review.append(node("p", issue));
+          if (check.rejected_revision) fold(review, "查看未通过的修订稿", check.rejected_revision);
+        }
       }
-      const roles = Object.keys(reports);
       const knownGroups = {...roleGroups, "其他":Object.fromEntries(roles.filter(r => !roleNames[r]).map(r => [r,r]))};
       for (const [group, names] of Object.entries(knownGroups)) {
         const members = Object.keys(names).filter(r => roles.includes(r));
@@ -441,6 +484,7 @@ function renderProgress(run, live) {
         menu.append(node("strong", group));
         for (const role of members) {
           const b = node("button", names[role]);
+          b.append(node("small", roleStatus(run, round, role), "role-status"));
           b.type = "button";
           b.dataset.role = role;
           b.onclick = () => selectRole(role);
@@ -448,7 +492,7 @@ function renderProgress(run, live) {
         }
       }
       const last = previousRoles.get(String(round.round));
-      if (roles.length) selectRole(roles.includes(last) ? last : roles.includes("research_manager_v2") ? "research_manager_v2" : roles[0]);
+      if (roles.length) selectRole(roles.includes(last) ? last : team.active_role || (reports.research_manager_v2 ? "research_manager_v2" : Object.keys(reports)[0]) || roles[0]);
       else d.append(node("p","等待首位角色交付意见。"));
     }
     body = panes.evidence;
@@ -458,6 +502,8 @@ function renderProgress(run, live) {
       if (key === "rd_queries" && round.rd_search?.stop) {
         const trail = round.rd_search.remaining;
         d.append(node("p", round.rd_search.stop + (trail ? "；待查：" + trail.reason : "")));
+        if (round.rd_search.relied_on?.length) d.append(node("p", "引用证据 " + round.rd_search.relied_on.join("、")));
+        if (round.rd_search.reason) d.append(node("p", round.rd_search.reason));
       }
       round[key].forEach((entry, i) => showQueryEvidence(d, entry, key + round.round + ":" + i, expanded));
       d.dataset.key = key + round.round;
@@ -470,7 +516,9 @@ function renderProgress(run, live) {
   const latest = run.research_rounds?.at(-1);
   const roundNo = Math.max(latest?.round || 1, events.at(-1)?.round || 1);
   const thisRound = latest?.round === roundNo ? latest : {};
-  const rolesDone = Object.keys(thisRound.trading_team?.reports || {}).length;
+  const statuses = teamRoles(run, thisRound).map(role => roleStatus(run, thisRound, role));
+  const rolesDone = statuses.filter(s => ["已交稿","沿用原稿","主动弃权"].includes(s)).length;
+  const missingRoles = statuses.filter(s => s === "未交稿").length;
   const queries = (thisRound.trading_queries || []).length;
   const trace = events.filter(e => e.round === roundNo);
   const flow = node("section", undefined, "run-flow");
@@ -482,7 +530,9 @@ function renderProgress(run, live) {
       node("strong",label),node("span",detail));
     lanes.append(li);
   }
-  step("Trading 分析", rolesDone+" 份意见 · "+queries+" 次查数", !!thisRound.trading_team || queries > 0, !!thisRound.proposal);
+  step("Trading 分析", (statuses.length ? rolesDone+" / "+statuses.length+" 个角色已交付" : "本轮无 Trading 角色记录")+
+    (missingRoles ? " · "+missingRoles+" 个角色未交稿" : "")+" · "+queries+" 次查数",
+    !!thisRound.trading_team || queries > 0, !!thisRound.proposal);
   for (const [id,label] of Object.entries(stageNames)) {
     const entries = trace.filter(e=>e.stage===id);
     const done = entries.some(e=>e.kind==="timing");
@@ -492,6 +542,24 @@ function renderProgress(run, live) {
   }
   flow.append(lanes);
   body.append(flow);
+  const attempts = thisRound.rd_search?.events || [];
+  if (attempts.length) {
+    const panel = node("section", undefined, "research-round");
+    panel.append(node("h3", "RD 查数规划"));
+    const list = node("ol", undefined, "research-stages");
+    let started;
+    for (const event of attempts) {
+      const row = node("li");
+      if (event.status === "等待回复") started = event;
+      const elapsed = started && event !== started ? Math.round((Date.parse(event.at)-Date.parse(started.at))/1000) : NaN;
+      row.append(node("strong", "第 " + event.batch + " 批 · 第 " + event.attempt + " 次 · " + event.status),
+        node("small", [clockTime(event.at), Number.isFinite(elapsed) && elapsed >= 0 ? elapsed + " 秒" : "",
+          event.prompt_chars + " 字符", event.reason].filter(Boolean).join(" · ")));
+      list.append(row);
+    }
+    panel.append(list);
+    body.append(panel);
+  }
   if (run.question) {
     const question = node("section", undefined, "run-question");
     question.append(node("small", "研究问题"), node("h3", run.question.split(/(?<=[。？！\n])/)[0]));
@@ -630,11 +698,34 @@ function render(run, live=false) {
     const context = node("details");
     context.append(node("summary", "研究问题、交易口径与原始提案"), ...Array.from(detail.children));
     if (run.error) detail.append(node("h3", "中断原因"), node("p", run.error));
+    if (run.abstention_reason) detail.append(node("h3","弃权原因"), node("p",run.abstention_reason));
+    const frozen = run.frozen_evaluation;
+    if (frozen?.accounts) {
+      const block = node("section", undefined, "research-round");
+      block.append(node("h3", "冻结后评估 · 三账户对照"), node("p", frozen.period.join(" — ") +
+        " · 第 " + frozen.round + " 轮候选 · " + (frozen.developer_accepted ? "开发评审通过" : "开发评审未采纳，仅作诊断")));
+      const grid = node("dl", undefined, "rd-account-metrics");
+      for (const [key, name] of [["baseline","原组合"],["all_high","逢高开减仓"],["model","模型筛选"]]) {
+        const account = frozen.accounts[key];
+        if (!account) continue;
+        const cell = node("div");
+        cell.append(node("dt",name+"扣费收益"),node("dd",account.net_pct.toFixed(3)+"%"),
+          node("small","实际额外减仓 "+account.actual_overlay_days+" 日 · 费用含滑点 "+account.fees_and_slippage.toFixed(2)+" 元"));
+        grid.append(cell);
+      }
+      block.append(grid, node("p",frozen.high_opens+" 个高开日 · 模型发出减仓信号 "+frozen.signal_days+
+        " 日 · 相对逢高开减仓改变实际订单 "+frozen.changed_overlay_dates.length+" 日"),
+        node("p","相对原组合 "+frozen.gain_vs_baseline_pp.toFixed(3)+" 个百分点；相对逢高开减仓 "+
+          frozen.gain_vs_all_high_pp.toFixed(3)+" 个百分点。"));
+      if (frozen.changed_overlay_dates.length) block.append(node("p",frozen.changed_overlay_dates.join("、")));
+      detail.append(block);
+    }
     if (!run.experiments?.length && !run.error) detail.append(node("p", "本次实验尚无已归档的回测结果。"));
     for (const [i, e] of (run.experiments || []).entries()) {
       const note = roundNote(run, i+1);
       detail.append(node("h3", "实验 " + (i+1) + " · " + (e.decision ? "采纳候选" : "未采纳候选")));
-      if (e.account) accountSummary(detail, i+1, e.account, e.metrics, run.protocol_type === "opening_gap");
+      if (e.account) accountSummary(detail, i+1, e.account, e.metrics, run.protocol_type === "opening_gap",
+        run.review_period === "valid" || !!run.frozen_evaluation || Object.values(run.progress?.account_phases || {}).includes("valid"));
       if (e.reason) fold(detail, "评审意见", note ? note.review + "\n\n" + note.next : e.reason);
       if (e.hypothesis) {
         const tasks = run.progress?.events?.find(event => event.kind === "tasks" && event.round === i+1)?.value;
@@ -902,7 +993,9 @@ el("resume-form").onsubmit = async event => {
   busy = true; configure();
   try {
     const job = await request("/api/rd/jobs", {method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({mode:"fin_quant",resume_from:el("resume-form").dataset.source,rounds:Number(el("append-rounds").value)})});
+      body:JSON.stringify(el("resume-form").dataset.kind === "batch" ?
+        {mode:"fin_quant",research_from:el("resume-form").dataset.source} :
+        {mode:"fin_quant",resume_from:el("resume-form").dataset.source,rounds:Number(el("append-rounds").value)})});
     sessionStorage.setItem(key, JSON.stringify(job));
     await watch(job);
   } catch (err) { busy = false; configure(); status(err.message,true); }

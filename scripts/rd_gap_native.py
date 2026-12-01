@@ -46,7 +46,7 @@ def archived_inputs():
     audit = pd.read_csv(ARCHIVE / "allocation_signals/close_signal/price_audit.csv", dtype={"etf": str})
     mult = audit.pivot(index="date", columns="etf", values="multiplier").reindex_like(closes).ffill()
     saved = pd.read_csv(ARCHIVE / "allocation_signals/trend_zone/accounts.csv").query("scenario=='daily_binary_0.00'").set_index("date")
-    start = saved.loc[PERIODS["valid"][1]]
+    start = saved.loc[[PERIODS["train"][1], PERIODS["valid"][1]]]
     directory = ARCHIVE / "intraday"
     bars = pd.read_csv(directory / "bars.csv").query("etf==588170 and source=='sina' and minutes==5")
     bars = bars.rename(columns={"time":"day","lots":"volume"}).to_dict("records")
@@ -59,7 +59,7 @@ def prepare(folder):
     snapshot = os.getenv("RD_GAP_MARKET_SNAPSHOT")
     if snapshot:
         from rebuild_auction_inputs import load_inputs
-        frames, volume, mult, start, bars = load_inputs(Path(snapshot), END, PERIODS["valid"][1])
+        frames, volume, mult, start, bars = load_inputs(Path(snapshot), END, [PERIODS["train"][1], PERIODS["valid"][1]])
     else:
         frames, volume, mult, start, bars = archived_inputs()
     c = "588170"
@@ -72,8 +72,12 @@ def prepare(folder):
     data["gap"] = data.auctionopen / data.close - 1
     data = data.loc[quote.index[1:]].astype("float32")
     assert np.isfinite(data.to_numpy()).all()
-    protocol = dict(ticker=c, protocol_type="opening_gap", periods=PERIODS, cutoff=PERIODS["valid"][1], end=END,
-                    start=dict(cash=start.cash, shares=[int(start["shares_"+code]) for code in CODES], equity=start.equity))
+    def account(day):
+        row = start.loc[day]
+        return dict(cash=row.cash, shares=[int(row["shares_"+code]) for code in CODES], equity=row.equity)
+    protocol = dict(ticker=c, protocol_type="opening_gap", evaluation_version=2, periods=PERIODS,
+                    cutoff=PERIODS["valid"][1], end=END, start=account(PERIODS["valid"][1]),
+                    validation_start_account=account(PERIODS["train"][1]))
     trend = ((closes*1000).round()*mult).pct_change(20).gt(0)
     ranks = close_location_scores(frames).rank(axis=1)
     by_day = defaultdict(dict)
@@ -124,7 +128,8 @@ def prepare(folder):
         np.r_[np.float32(0),values.to_numpy(dtype="<f4")].tofile(feat / (name+".day.bin"))
     data.columns = ["$"+k for k in data]
     data.index = pd.MultiIndex.from_arrays([pd.to_datetime(data.index),[SYMBOL]*len(data)],names=["datetime","instrument"])
-    for name,frame in (("full",data),("debug",data.loc[:PERIODS["train"][1]].tail(100))):
+    data.to_hdf(folder/"holdout_features.h5", key="data")
+    for name,frame in (("full",data.loc[:PERIODS["valid"][1]]),("debug",data.loc[:PERIODS["train"][1]].tail(100))):
         path=folder/name
         path.mkdir()
         frame.to_hdf(path/"daily_pv.h5",key="data")
@@ -147,9 +152,23 @@ def evaluate():
     assert list(prediction)==[SYMBOL]
     scores=prediction[SYMBOL]
     scores.index=pd.to_datetime(scores.index).strftime("%Y-%m-%d")
-    days=[d for d in sessions if d>=protocol["periods"]["test"][0]]
-    assert list(scores.index)==days and np.isfinite(scores).all()
-    states={k:protocol["start"] for k in ("baseline","all_high","model")}
+    phase = "valid" if protocol.get("evaluation_version") == 2 else "test"
+    ledger, metrics = account_ledger(protocol, sessions, scores, phase)
+    ledger.to_csv("auction_daily.csv")
+    pd.Series(metrics).to_csv("qlib_res.csv")
+    ledger[["baseline","model"]].to_parquet("ret.parquet")
+    if phase == "valid":
+        (Path.cwd()/"validation_recorder.json").write_text(json.dumps(dict(
+            experiment=recs[0].experiment_id, recorder=recs[0].id)), encoding="utf8")
+
+
+def account_ledger(protocol, sessions, scores, phase):
+    begin, end = protocol["periods"][phase]
+    days = [d for d in sorted(sessions) if begin <= d <= end]
+    if not days or list(scores.index) != days or not np.isfinite(scores).all():
+        raise ValueError(f"{phase} 预测和评估交易日未逐日对齐")
+    start = protocol["validation_start_account"] if phase == "valid" else protocol["start"]
+    states={k:start for k in ("baseline","all_high","model")}
     rows=[]
     for d in days:
         s=sessions[d]
@@ -166,8 +185,7 @@ def evaluate():
             states[key]=state
         rows.append(row)
     ledger=pd.DataFrame(rows).set_index("date")
-    ledger.to_csv("auction_daily.csv")
-    initial=protocol["start"]["equity"]
+    initial=start["equity"]
     net=100*(ledger[list(states)].iloc[-1]/initial-1)
     relative=np.r_[1,ledger.model/ledger.baseline]
     draw=lambda a: (a/np.maximum.accumulate(a)-1).min()
@@ -176,8 +194,7 @@ def evaluate():
              "gain_pp":net.model-net.baseline,"all_high_net_pct":net.all_high,"gain_over_all_high_pp":net.model-net.all_high,
              "max_drawdown_pct":-100*draw(np.r_[initial,ledger.model]),"triggers":int(ledger.model_order.ne(0).sum()),
              "cost_cny":ledger.model_cost.sum()}
-    pd.Series(metrics).to_csv("qlib_res.csv")
-    ledger[["baseline","model"]].to_parquet("ret.parquet")
+    return ledger, metrics
 
 
 if __name__=="__main__":

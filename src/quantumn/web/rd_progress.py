@@ -62,6 +62,7 @@ def snapshot(folder):
             continue
     recorders = []
     accounts = {}
+    phases = {}
     for meta in (folder / "workspaces").glob("*/mlruns/*/*/meta.yaml"):
         try:
             fields = dict(re.findall(r"^(start_time|end_time|status): (\d+)$", meta.read_text(), re.M))
@@ -81,7 +82,14 @@ def snapshot(folder):
                                   training_series=training_series(meta.parent)))
             if workspace.name not in accounts:
                 accounts[workspace.name] = account_series(workspace)
+                if (workspace / "validation_recorder.json").is_file():
+                    phases[workspace.name] = "valid"
         except (OSError, ValueError):
             continue
+    frozen = folder / "frozen_evaluation"
+    if (frozen / "auction_daily.csv").is_file():
+        accounts[frozen.name] = account_series(frozen)
+        phases[frozen.name] = "frozen"
     return dict(events=sorted(events, key=lambda e: e["at"]), recorders=sorted(recorders, key=lambda r: r["start"]),
+                account_phases=phases,
                 accounts={k:v for k,v in accounts.items() if v})

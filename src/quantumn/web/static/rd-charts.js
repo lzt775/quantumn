@@ -15,11 +15,12 @@ function researchChartData(run) {
       series:[series("开盘 → 约 09:35",0),series("约 09:35 → 收盘",1)]});
   }
   for (const [workspace, ledger] of Object.entries(progress.accounts || {})) {
-    const test = run.periods?.test;
+    const phase = progress.account_phases?.[workspace];
+    const test = phase === "valid" ? run.periods?.valid : run.periods?.test;
     const rows = Object.entries(ledger).filter(([date]) => !test || (test[0] <= date && date <= test[1]))
       .sort(([a],[b]) => a.localeCompare(b)).map(([x,y]) => ({x,y}));
     if (rows.length) charts.push({id:"account-"+workspace,title:"组合权益",unit:"元",axis:"账户交易日",rows,
-      note:(test ? "评估期" : "归档交易日") + "扣费后账户权益 · 工作区 " + workspace.slice(0,8),
+      note:(phase === "valid" ? "开发验证期" : phase === "frozen" ? "冻结后评估期" : test ? "评估期" : "归档交易日") + "扣费后账户权益 · 工作区 " + workspace.slice(0,8),
       series:["原组合","模型策略","逢高开减仓"].slice(0,rows[0].y.length).map(series)});
   }
   for (const recorder of progress.recorders || []) {

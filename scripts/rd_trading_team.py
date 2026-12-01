@@ -4,8 +4,6 @@ import os
 from pathlib import Path
 import subprocess
 
-from quantumn.research_followups import evidence_brief
-
 
 def trading_team(python, fork, credentials, brief, execute, observe=None):
     env = dict(os.environ, PYTHONUTF8="1")
@@ -19,6 +17,7 @@ def trading_team(python, fork, credentials, brief, execute, observe=None):
             worker.stdin.flush()
 
         audit = []
+        roster = []
         try:
             send(brief)
             for line in worker.stdout:
@@ -31,13 +30,15 @@ def trading_team(python, fork, credentials, brief, execute, observe=None):
                     if observe:
                         observe(dict(type="query", entry=audit[-1]))
                     send(entry["result"])
-                elif kind in ("role", "report"):
+                elif kind in ("roster", "role", "report"):
+                    if kind == "roster":
+                        roster = message["roles"]
                     if observe:
                         observe(message)
                 elif kind == "complete":
                     if worker.wait() != 0:
                         break
-                    return dict(message["result"], queries=audit)
+                    return dict(message["result"], queries=audit, expected_roles=roster)
                 elif kind == "error":
                     raise RuntimeError("Trading 研究图中断：" + message["reason"])
                 else:
@@ -59,14 +60,4 @@ def evidence_digest(queries):
         from .rd_proposal_tools import prompt_evidence
     else:
         from rd_proposal_tools import prompt_evidence
-    entries = prompt_evidence(queries)
-    budget = max(200, min(1600, 18000 // max(1, len(entries))))
-    for entry, query in zip(entries, queries):
-        entry["role"] = query["role"]
-        entry["evidence_id"] = query.get("evidence_id")
-        if query.get("followup"):
-            entry["followup"] = query["followup"]
-        text = json.dumps(entry["result"], ensure_ascii=False)
-        if len(text) > budget and entry["request"]["tool"] != "auction_segments":
-            entry["result"] = {"coverage":evidence_brief(query["result"]), "excerpt":text[:budget], "truncated":True}
-    return entries
+    return prompt_evidence(queries, prefix="Trading")

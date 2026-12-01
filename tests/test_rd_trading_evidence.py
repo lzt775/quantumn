@@ -13,6 +13,23 @@ from scripts.rd_proposal_tools import collect_evidence, parse_plan, planner_prom
 
 
 class TradingEvidenceTest(unittest.TestCase):
+    def test_news_detail_uses_the_same_headline_receipt_and_honours_model_selection(self):
+        from quantumn.research_followups import evidence_link, next_lead
+        titles = "get_stock_news_headlines_unified"
+        details = "get_stock_news_details_unified"
+        args = dict(ticker="588060", curr_date="2025-04-21")
+        parent = dict(tool=titles, arguments=args)
+        text = "- [news_id: first] **披露**\n  - 明细建议: 建议查看（披露）\n- [news_id: other] **另一条**\n"
+        history = [dict(request=parent, result={"result":text})]
+        selected = dict(tool=details, arguments=dict(args, news_ids="other"))
+        self.assertEqual(evidence_link(history, selected)["parent"], parent)
+        for wrong in (dict(args, news_ids="unknown"), dict(args, curr_date="2025-04-22", news_ids="other"),
+                      dict(args, fund="515050", news_ids="other")):
+            with self.subTest(wrong=wrong):
+                self.assertIsNone(evidence_link(history, dict(tool=details, arguments=wrong)))
+        history.append(dict(request=selected, result={"result":"已展开"}))
+        self.assertIsNone(next_lead(history, [details], args["ticker"], "news_analyst_v2"))
+
     def test_planner_bounds_both_histories_and_keeps_dated_examples(self):
         dates = {"2026-02-03": {"after_pct": 1.67}, "2026-03-10": {"after_pct": -0.41}}
         sample = dict(request=dict(tool="auction_segments"), evidence_id="E-summary",

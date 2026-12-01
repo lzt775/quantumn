@@ -22,9 +22,25 @@ def request_key(request, fund=None):
     return json.dumps([request["tool"], args], ensure_ascii=False, sort_keys=True)
 
 
+def _news_scope(request, fund=None):
+    args = request.get("arguments", request)
+    return args.get("ticker"), args.get("curr_date"), args.get("fund") or request.get("fund") or fund or args.get("ticker")
+
+
 def evidence_link(entries, request):
     """Link matching returned identifiers without attributing a motive to the model."""
     args = request.get("arguments", request)
+    if request["tool"] == "get_stock_news_details_unified":
+        ids = {v.strip() for v in str(args.get("news_ids", "")).split(",") if v.strip()}
+        for entry in reversed(entries):
+            parent = entry["request"]
+            if parent["tool"] != "get_stock_news_headlines_unified":
+                continue
+            if _news_scope(parent) == _news_scope(request):
+                result = entry["result"]
+                titles = result.get("result", result) if isinstance(result, dict) else result
+                if isinstance(titles, str) and ids and all(f"[news_id: {key}]" in titles for key in ids):
+                    return dict(parent=parent, reason="按同一标的和日期的标题编号核对明细")
     day = args.get("event_day")
     if not day:
         return None
@@ -107,6 +123,37 @@ def contradicted_lookups(report, receipts):
 
 def next_lead(entries, available, fund, role):
     seen = {request_key(e["request"], fund) for e in entries}
+    if role == "news_analyst_v2" and "get_stock_news_details_unified" in available:
+        # Use the original news tool's recommendations from this frozen headline
+        # receipt. Re-fetching a live candidate list could change the IDs.
+        opened = set()
+        for entry in entries:
+            req = entry["request"]
+            if req["tool"] == "get_stock_news_details_unified":
+                opened.add(_news_scope(req, fund))
+        for entry in reversed(entries):
+            parent = entry["request"]
+            if parent["tool"] != "get_stock_news_headlines_unified":
+                continue
+            args = parent.get("arguments", parent)
+            scope = _news_scope(parent, fund)
+            if not all(scope) or scope in opened:
+                continue
+            result = entry["result"]
+            titles = result.get("result", result) if isinstance(result, dict) else result
+            if not isinstance(titles, str):
+                continue
+            parts = re.split(r"(?m)^- \[news_id: ([\w-]+)\]", titles)
+            rows = list(zip(parts[1::2], parts[2::2]))
+            ids = list(dict.fromkeys(key for action in ("建议查看", "按需查看") for key, body in rows
+                                     if f"明细建议: {action}" in body))
+            if ids:
+                params = {k: args[k] for k in ("ticker", "curr_date", "fund") if k in args}
+                if parent.get("fund"):
+                    params["fund"] = parent["fund"]
+                params["news_ids"] = ",".join(ids[:3])
+                return dict(request=dict(tool="get_stock_news_details_unified", arguments=params),
+                            parent=parent, reason="核对标题工具建议展开的新闻明细")
     matched_days = any(e["request"]["tool"] == "auction_segments" and isinstance(e["result"],dict)
                        and (e["result"].get("summary") or {}).get("matched_examples")
                        for e in entries)

@@ -142,7 +142,7 @@ def dispatch(scope, fork):
         code = re.sub(r"^(?:SH|SZ|BJ)", "", symbol)
         if not re.fullmatch(r"\d{6}", code):
             raise ValueError("证券不在研究范围内")
-        eligible_after = None
+        holding_published = None
         if code not in funds and not any(s == symbol or (symbol == code and s[2:] == code) for s in scope["symbols"]):
             from quantumn.data.etf_research import evidence
             holding_cutoff = cutoff
@@ -152,9 +152,9 @@ def dispatch(scope, fork):
                 holding = evidence(Path(scope["database"]).parent.parent, fund, holding_cutoff.date().isoformat(),
                                    holding_cutoff).get("disclosed_holdings") or {}
                 if any(h["stock"] == code for h in holding.get("holdings", [])):
-                    eligible_after = (datetime.fromisoformat(holding["published_date"]).date() + timedelta(days=1)).isoformat()
+                    holding_published = holding["published_date"]
                     break
-            if eligible_after is None:
+            if holding_published is None:
                 raise ValueError("证券不在研究范围或已披露的 ETF 持仓内")
         if name == "stock_financials":
             import baostock as bs
@@ -178,10 +178,8 @@ def dispatch(scope, fork):
         start = datetime.fromisoformat(start).date().isoformat()
         if not earliest <= start <= end <= cutoff.date().isoformat():
             raise ValueError("资讯查询超出研究窗口")
-        if eligible_after:
-            start = max(start, eligible_after)
-            if start > end:
-                return dict(symbol=code, items=[], gap="查询结束时该期持仓尚不可用")
+        # The disclosed portfolio selects the issuer as of the decision date.
+        # Earlier public announcements by that issuer are available on that date too.
         def visible(stamp):
             value = str(stamp)
             if len(value) == 10 or (name == "stock_disclosures" and value[10:] in (" 00:00:00","T00:00:00")):
@@ -233,6 +231,7 @@ def dispatch(scope, fork):
         if name == "stock_disclosures":
             items.sort(key=lambda item:item["公告时间"], reverse=True)
         result = dict(symbol=code, window=[start,end], matched=len(items), event_day=event_day, cutoff=cutoff.isoformat(),
+                      holdings_published=holding_published,
                       source="巨潮资讯 · 公司公告" if name == "stock_disclosures" else "东方财富 · 近期个股新闻",
                       access="回溯查询，按公开日期筛选", obtained_at=datetime.now().astimezone().isoformat(),
                       items=items[:30], gap=None if items else "该渠道未返回窗口内可核验的条目")

@@ -43,6 +43,7 @@ FILES = {"report": "报告.md", "chart": "validation/comparison.png", "parity": 
 class ResearchRequest(BaseModel):
     opening_gap: bool = False
     resume_from: str | None = None
+    research_from: str | None = None
     use_history: bool = False
     training: ResearchOptions = Field(default_factory=ResearchOptions)
     mode: Kind = "explore"
@@ -63,6 +64,16 @@ def read(path, default=None):
         return json.loads(path.read_bytes())
     except (FileNotFoundError, json.JSONDecodeError):
         return default
+
+
+def saved_query_batches(meta):
+    rounds = meta.get("research_rounds") or []
+    if meta.get("protocol_type") == "opening_gap" and len(rounds) == 1:
+        current = rounds[0]
+        search = current.get("rd_search", {})
+        if current.get("research_signature") and current.get("rd_queries") and not search.get("stop"):
+            return search.get("batches", 0)
+    return 0
 
 
 def describe(folder, mode, *, detail=False):
@@ -91,6 +102,7 @@ def describe(folder, mode, *, detail=False):
             if proposal and isinstance(proposal.get("idea"), str):
                 proposal["idea"] = proposal["idea"].rsplit("</think>", 1)[-1].strip()
         return {**item, **meta, "checkpoint_round": int(saved.parent.name)+1 if saved else None,
+                "saved_query_batches": 0 if saved else saved_query_batches(meta),
                 "progress": research_progress(folder), "files": []}
     plan = read(folder / "plan.json", {})
     rounds = sorted(folder.glob("round-*/plan.json"))
@@ -295,6 +307,13 @@ def rd_router(outputs, jobs, base_config):
 
     @router.post("/jobs", status_code=202)
     def submit(req: ResearchRequest):
+        if req.research_from:
+            if req.mode != "fin_quant" or req.model_fields_set - {"mode","research_from"}:
+                raise HTTPException(422, "恢复查数批次沿用原实验的设置与轮数")
+            source = directory("fin_quant", req.research_from)
+            if (not saved_query_batches(read(source / "run.json", {})) or checkpoint(source)
+                    or external_runner("fin_quant", source) or ("fin_quant",req.research_from) in jobs.active_rd_jobs()):
+                raise HTTPException(409, "来源实验仍在运行或没有可恢复的查数批次")
         if req.opening_gap and (req.mode != "fin_quant" or req.ticker != "588170" or req.use_history
                                 or req.market or req.symbols or req.training.direction != "factor"
                                 or req.training.model_dump(exclude_defaults=True).keys() - {"direction", "trainer", "tuning"}):
@@ -351,6 +370,8 @@ def rd_router(outputs, jobs, base_config):
                     cmd.extend(["--etf", req.ticker])
                 if req.opening_gap:
                     cmd.append("--opening-gap")
+                if req.research_from:
+                    cmd.extend(["--research-from", req.research_from])
                 if req.market:
                     cmd.extend(["--market", req.market])
                 if req.training.model_dump(exclude_defaults=True):

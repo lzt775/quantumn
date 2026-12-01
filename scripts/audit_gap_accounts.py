@@ -7,20 +7,28 @@ import numpy as np
 import pandas as pd
 
 from track_588170_gap import CODES, advance
+from track_etf_forward import ARCHIVE
 
 
-def reconcile(folder, ledger, trades):
+def reconcile(folder, ledger, trades, phase="test"):
     protocol = json.loads((folder / "etf_protocol.json").read_bytes())
     sessions = json.loads((folder / "gap_sessions.json").read_bytes())
-    first, last = protocol["periods"]["test"]
+    first, last = protocol["periods"][phase]
     days = [day for day in sorted(sessions) if first <= day <= last]
     if days != list(ledger.index):
         raise ValueError("评估日历与成交账本不一致")
-    start = protocol["start"]
+    start = protocol["validation_start_account"] if phase == "valid" else protocol["start"]
+    references = {}
+    path = ARCHIVE / "allocation_signals/trend_zone/accounts.csv"
+    if path.is_file():
+        archived = pd.read_csv(path).query("scenario == 'daily_binary_0.00'").set_index("date")
+        for day, row in archived.loc[first:last].iterrows():
+            references[day] = (row.cash, [row["shares_"+code] for code in CODES], row.equity)
     details = []
     for model in ("baseline", "all_high", "model"):
         account = start
         for day in days:
+            previous = account
             s, row = sessions[day], ledger.loc[day]
             q = s["current"]["quotes"]["588170"]
             high = q["open"] > s.get("auction_prior_close", q["prior_close"])
@@ -29,6 +37,17 @@ def reconcile(folder, ledger, trades):
             account = advance(account, s["previous"], s["current"], s["first"], s["second"], sell)
             fills = [account["normal_fill"], account["overlay_fill"]]
             cost = sum(sum(fill["fees"]) + sum(fill["slippage"]) for fill in fills)
+            cash_change = sum(np.array(fill["filled"]) @ np.array(fill["opening"]) for fill in fills)
+            np.testing.assert_allclose(account["cash"], previous["cash"]-cash_change-cost, atol=1e-6, rtol=0)
+            shares = np.array(previous["shares"]) + sum(np.array(fill["filled"]) for fill in fills)
+            np.testing.assert_array_equal(shares, account["shares"])
+            closes = [s["current"]["quotes"][code]["close"] for code in CODES]
+            np.testing.assert_allclose(account["equity"], account["cash"] + shares @ closes, atol=1e-6, rtol=0)
+            if model == "baseline" and day in references:
+                cash, positions, equity = references[day]
+                np.testing.assert_array_equal(shares, positions, err_msg=day)
+                np.testing.assert_allclose([account["cash"], account["equity"]], [cash, equity],
+                                           atol=1e-6, rtol=0, err_msg=day)
             gross = sum(np.abs(fill["filled"]) @ fill["opening"] for fill in fills)
             order = account["overlay_fill"]["filled"][0]
             for phase, fill in zip(("normal", "overlay"), fills, strict=True):
@@ -56,7 +75,17 @@ def reconcile(folder, ledger, trades):
         returns = daily.pivot(index="date", columns="account", values="net_return").drop(index=peak)
         cumulative = (1+returns).prod()
         omission = 100*(cumulative.model-cumulative.all_high)
-    return dict(accounts=accounts, sessions=len(days), high_opens=int(ledger.gap.gt(0).sum()),
+    highs = ledger.loc[ledger.gap > 0]
+    def correlation(frame):
+        if frame.score.nunique() < 2 or frame.label.nunique() < 2:
+            return None
+        return float(frame.score.corr(frame.label))
+    return dict(accounts=accounts, sessions=len(days), high_opens=len(highs),
+                independently_verified_baseline_sessions=len(references.keys() & set(days)),
+                missing_baseline_reference=[d for d in days if d not in references],
+                signal_days=int(highs.score.lt(0).sum()), ic_all=correlation(ledger), ic_high_opens=correlation(highs),
+                gain_vs_baseline_pp=accounts["model"]["net_pct"]-accounts["baseline"]["net_pct"],
+                gain_vs_all_high_pp=accounts["model"]["net_pct"]-accounts["all_high"]["net_pct"],
                 changed_overlay_dates=ledger.index[ledger.model_order.ne(ledger.all_high_order)].tolist(),
                 largest_positive_contribution_day=peak, contribution_cny=float(pnl.max()) if peak else 0.,
                 gain_over_all_high_pp_excluding_that_daily_return=omission)
@@ -69,11 +98,16 @@ if __name__ == "__main__":
     args = parser.parse_args()
     folder = args.run
     records = {}
-    for path in sorted((folder/"workspaces").glob("*/auction_daily.csv")):
+    files = sorted((folder/"workspaces").glob("*/auction_daily.csv"))
+    frozen = folder/"frozen_evaluation/auction_daily.csv"
+    if frozen.is_file():
+        files.append(frozen)
+    for path in files:
         ledger = pd.read_csv(path, index_col="date")
         trades = []
-        records[path.parent.name] = dict(with_new_factors=(path.parent/"combined_factors_df.parquet").is_file(),
-                                         **reconcile(folder, ledger, trades))
+        phase = "valid" if (path.parent/"validation_recorder.json").is_file() else "test"
+        records[path.parent.name] = dict(phase=phase, with_new_factors=(path.parent/"combined_factors_df.parquet").is_file(),
+                                         **reconcile(folder, ledger, trades, phase))
         if args.trades_dir:
             args.trades_dir.mkdir(parents=True, exist_ok=True)
             columns = ["date", "account", "phase", "ticker", "shares", "reference_price", "gross_cny", "commission", "slippage"]

@@ -374,6 +374,28 @@ class WebDashboardTest(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("--resume-from")+1], rid)
             self.assertNotEqual(job["run_id"], rid)
 
+    def test_resume_first_round_saved_queries(self):
+        rid = "20261201T010000Z_abcdef12"
+        folder = self.root / "outputs/rdagent_fin_quant" / rid
+        folder.mkdir(parents=True)
+        req = dict(mode="fin_quant", research_from=rid)
+        self.assertEqual(self.client.post("/api/rd/jobs", json=req).status_code, 409)
+        record = dict(research_signature="digest", rd_queries=[{"request": {"tool": "lookup_news"}}],
+                      rd_search={"batches": 2})
+        (folder / "run.json").write_text(json.dumps(dict(protocol_type="opening_gap", status="failed",
+                                                        research_rounds=[record])))
+        self.assertEqual(self.client.post("/api/rd/jobs", json={**req, "rounds": 5}).status_code, 422)
+        with patch("quantumn.web.rd.interpreter", return_value=sys.executable), \
+                patch("quantumn.web.service.JobManager.run_process", return_value=subprocess.CompletedProcess([],0)) as launch:
+            job = self.client.post("/api/rd/jobs", json=req).json()
+            for _ in range(100):
+                if self.client.get("/api/jobs/" + job["id"]).json()["status"] == "completed":
+                    break
+                time.sleep(.02)
+            cmd = launch.call_args.args[1]
+            self.assertEqual(cmd[cmd.index("--research-from")+1], rid)
+            self.assertNotEqual(job["run_id"], rid)
+
     def test_history_matches_scope_and_skips_inherited_rounds(self):
         from quantumn.rd_history import matching_history
         with tempfile.TemporaryDirectory() as tmp:

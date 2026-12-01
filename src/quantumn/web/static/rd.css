@@ -124,6 +124,8 @@
 .role-menu button { display:block; width:100%; text-align:left; padding:6px 10px; border-radius:5px; font-size:14px; }
 .role-menu button[aria-pressed=true] { color:#a4f3dd; background:#193c37; box-shadow:inset 3px 0 #7dddbf; }
 .role-menu button:hover,.rd-sections button:hover { color:white; }
+.role-status { color:#a5b7bf; font-size:12px; }
+.role-menu .role-status { display:block; margin-top:2px; }
 .role-document { min-width:0; padding:clamp(14px,2.3vw,32px); background:#142430; }
 #round-progress .role-document>h3 { font-size:21px; margin:0 0 16px; }
 .role-reading { max-width:76ch; }
