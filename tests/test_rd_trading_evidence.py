@@ -228,6 +228,7 @@ class TradingEvidenceTest(unittest.TestCase):
             self.assertEqual(json.loads(run.call_args.kwargs["input"]),
                              dict(symbol="SH588170", fields=["gap"], start="2026-07-07", end="2026-08-21"))
             run.assert_called_once()
+            self.assertIn("$auctionopen / $close - 1", audit[0]["result"]["feature_timing"])
             self.assertIn("gap", audit[1]["result"])
             self.assertIn("gap", audit[2]["result"])
 

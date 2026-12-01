@@ -32,6 +32,22 @@ class AuctionRoleFactsTest(unittest.TestCase):
                       "这组持仓的平均权重为8%。", "[E-bb:event1] 无法证明半导体政策出台。"):
             self.assertFalse(report_conflicts(draft, self.facts))
 
+    def test_opening_interval_and_price_only_causal_claims(self):
+        for text in ("开盘到约09:35一共35分钟。", "09:30至09:35，时长为35分钟。",
+                     "回落完全由机构抛售引起 [E-aa:before_pct]。"):
+            self.assertTrue(report_conflicts(text, self.facts), text)
+        for text in ("开盘至约09:35共5分钟。", "开盘至约09:35的变化不代表前35分钟的收益。",
+                     "回落是否完全由机构抛售引起仍待检验。", "无法判断回落的唯一原因是机构抛售。"):
+            self.assertFalse(report_conflicts(text, self.facts), text)
+
+    def test_snapshot_gap_is_known_at_auction_despite_next_rows_lagged_open(self):
+        for text in ("观察：E-abc 的 gap 列整体错位一日——第 T 行的 gap 对应次日开盘。", "$gap 包含 T+1 开盘信息。"):
+            self.assertTrue(report_conflicts(text, self.facts), text)
+        for text in ("$gap 不是次日开盘缺口。", "需要核对 gap 是否包含次日信息。",
+                     "下一行的 $open 等于本日竞价开盘，所以它与本日 $auctionopen 可以数值吻合。"):
+            self.assertFalse(report_conflicts(text, self.facts), text)
+        self.assertFalse(report_conflicts("其他数据的 gap 列整体错位一日。", {}))
+
     def test_match_by_period_metric_scope_and_precision_then_attach_source(self):
         for text in ("开盘至约09:35毛收益中位数 −0.15%，下跌 67/121 日。",
                      "09:35至收盘毛收益中位数约为12.39个基点。",

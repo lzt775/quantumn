@@ -2,10 +2,34 @@ import json
 import unittest
 
 from scripts.rd_proposal_tools import collect_evidence, hypothesis_handoff, planner_prompt, prompt_evidence, query_tools, tool_catalog
-from scripts.rd_trading_team import evidence_digest
+from scripts.rd_trading_team import evidence_digest, record_team_event, team_context
 
 
 class EvidenceHandoffTest(unittest.TestCase):
+    def test_query_and_delivery_snapshots_reach_rd_with_separate_meanings(self):
+        team = {"reports": {"research_manager_v2": "检验高开差异"}, "research_audit": {"roles": [], "tool_limits": {}}}
+        record = dict(trading_team=team, trading_queries=[])
+        receipt = dict(role="news", evidence_id="E-f0", request={"tool":"stock_news"},
+                       result=dict(source="归档", matched=0, window=["2026-01-01","2026-01-12"]))
+        record_team_event(record, dict(type="query", entry=receipt))
+        live = team["role_deliveries"]["news"]
+        self.assertEqual(live["status"], "in_progress")
+        self.assertIn("命中条数 0", live["facts"][0]["text"])
+        self.assertEqual(record["trading_queries"], [receipt])
+        section = {"kind":"opinion", "text":"本次检索不足以解释回落。", "evidence_ids":["E-f0"]}
+        snapshot = dict(status="partial", sections=[section], pending=["其他来源是否覆盖该日？"], facts=[])
+        for _ in range(2):
+            record_team_event(record, dict(type="delivery", role="news", delivery=snapshot))
+        self.assertEqual(len(live["facts"]), 1)
+        self.assertEqual(live["sections"], [section])
+        brief = {"trading_team":team_context(team), "observations":evidence_digest([receipt])}
+        for packet in (planner_prompt(brief,13000), hypothesis_handoff(brief,[]).splitlines()[-1]):
+            summary = json.loads(packet)["role_deliveries"]["news"]
+            self.assertEqual(summary["status"], "partial")
+            self.assertEqual(summary["sections"][0], section)
+            self.assertEqual(summary["pending"], snapshot["pending"])
+            self.assertEqual(summary["fact_ids"], ["E-f0"])
+
     def test_agents_can_page_round_receipts_and_rd_can_reuse_them_without_fetching(self):
         original = {"article": "开头" + "甲乙" * 950 + "结尾", "source": "fixture"}
         record = dict(trading_queries=[dict(request={"tool":"stock_news"}, evidence_id="E-ac", result=original)],

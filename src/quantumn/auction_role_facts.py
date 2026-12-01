@@ -3,6 +3,9 @@ import re
 from datetime import date
 from decimal import Decimal
 
+from quantumn.auction_evidence import AUCTION_FEATURE_TIMING
+from quantumn.research_followups import evidence_brief
+
 
 def role_facts(records):
     """Stable field references resolve against the original tool response in the run."""
@@ -14,9 +17,11 @@ def role_facts(records):
             continue
         if tool == "auction_segments" and not args.get("day"):
             summary = result.get("summary", {})
+            if not isinstance(summary, dict) or not all(k in summary for k in ("window", "aligned", "high_opens")):
+                continue
             for field, period in (("before_pct", "开盘至约09:35"), ("after_pct", "约09:35至收盘")):
                 stats = summary.get(field)
-                if isinstance(stats, dict) and stats.get("median") is not None:
+                if isinstance(stats, dict) and stats.get("median") is not None and stats.get("down") is not None:
                     facts[f"{receipt}:{field}"] = {
                         "kind": "segment", "period": period, "window": summary["window"], "symbol": result.get("symbol"),
                         "sessions": summary["aligned"], "high_opens": summary["high_opens"],
@@ -40,6 +45,46 @@ def fact_text(key, fact):
     mean = "" if fact["mean_pct"] is None else f"，均值 {fact['mean_pct']:+.4f}%"
     return (f"[{key}] {fact['window'][0]} 至 {fact['window'][1]} 的 {fact['high_opens']} 个高开日，"
             f"{fact['period']}毛收益中位数 {fact['median_pct']:+.4f}%{mean}，下跌 {fact['down']} 日。")
+
+
+def receipt_observations(receipt_id, record):
+    """Describe only what this tool returned, even when the role never writes a report."""
+    if not receipt_id:
+        return []
+    facts = role_facts({receipt_id: record})
+    if facts:
+        return [{"id": key, "text": fact_text(key, fact)} for key, fact in facts.items()]
+    brief = evidence_brief(record["result"])
+    tool = record["request"]["tool"]
+    parts = [str(brief.get("source") or tool)]
+    window = brief.get("window")
+    if isinstance(window, (list, tuple)) and len(window) == 2:
+        parts.append(f"窗口 {window[0]} 至 {window[1]}")
+    if brief.get("cutoff"):
+        parts.append(f"截止 {brief['cutoff']}")
+    for field, label in (("matched", "命中条数"), ("holdings_count", "回执中的持仓条数"),
+                         ("rows_count", "行情行数"), ("reports_count", "返回报告数"),
+                         ("events_count", "返回事件数")):
+        if isinstance(brief.get(field), int):
+            parts.append(f"{label} {brief[field]}")
+    gap = brief.get("gap") or brief.get("error")
+    if gap:
+        parts.append(f"查询缺口：{gap}")
+    data = record["result"]
+    if tool in ("stock_disclosures", "stock_news") and isinstance(data, dict) and data.get("items"):
+        first = data["items"][0]
+        if isinstance(first, dict):
+            title = first.get("公告标题") or first.get("新闻标题") or first.get("title")
+            published = first.get("公告时间") or first.get("发布时间") or first.get("published_date")
+            if title and published:
+                parts.append(f"首条返回《{title}》，公开日期 {published}")
+    if tool == "lookup_market" and isinstance(data, dict) and isinstance(data.get("result"), dict):
+        quarterly = data["result"].get("quarterly_product")
+        if isinstance(quarterly, dict) and quarterly.get("title") and quarterly.get("published_date"):
+            parts.append(f"《{quarterly['title']}》披露于 {quarterly['published_date']}")
+    if len(parts) == 1:
+        parts.append("查询回执已归档")
+    return [{"id": receipt_id, "text": f"[{receipt_id}] " + "，".join(parts)}]
 
 
 FACT_REF = re.compile(r"\[(E-[a-fA-F0-9]+:(?:before_pct|after_pct|event\d+))\]")
@@ -110,6 +155,22 @@ def report_conflicts(text, facts, *, matched=None):
         clause = FACT_REF.sub("", sentence)
         if not clause.strip():
             continue
+        if segments:
+            for assertion in re.split(r"[，,；;]", clause):
+                if (re.search(r"\$?gap\b.{0,20}(?:错位一日|错位一天|属于|包含|对应|代表|实际是|是).{0,8}"
+                              r"(?:次日|明日|下一交易日|T\s*\+\s*1)|\$?gap\b.{0,12}整体错位一[日天]",
+                              assertion, re.I)
+                        and not re.search(r"是否|假设|若|不能|并非|并不|不(?:是|代表|属于|包含)|待(?:核对|验证)", assertion)):
+                    issues.append("请按竞价快照的字段定义核对日期。" + AUCTION_FEATURE_TIMING)
+            # Compare an explicitly claimed elapsed interval, not the minute on the clock.
+            duration = re.search(r"(?:开盘(?:[（(]0?9[:：]30[)）])?|0?9[:：]30)\s*(?:至|到|→|[-–])\s*约?\s*0?9[:：]35"
+                                 r"[，,（(\s]*(?:即\s*)?(?:开盘后|共计|合计|一共|共|为|是|历时|时长为)?\s*约?\s*(\d+)\s*分钟", clause)
+            if duration and int(duration[1]) != 5:
+                issues.append("从 09:30 开盘到约 09:35 约为 5 分钟，请核对时长")
+            for part in re.split(r"[，,]", clause):
+                if (re.search(r"(?:回落|涨跌|下跌|上涨|走势|回吐|反弹).{0,16}(?:完全由|唯一(?:原因是|归因于))", part)
+                        and not re.search(r"假设|待检验|待验证|能否|是否|[未无非不]|不能|无法", part)):
+                    issues.append("分段行情无法判定唯一成因，请将因果解释列为待检验假设并写明反例")
         # Check short claims separately so a hypothetical condition cannot license a
         # different observed result in the same sentence.
         scope = sentence

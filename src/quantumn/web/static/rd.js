@@ -31,7 +31,7 @@ const toolNames = {auction_segments:"分段收益核验", auction_outcomes:"成�
 
 function teamRoles(run, round) {
   const team = round.trading_team || {};
-  const saved = Object.keys(team.reports || {});
+  const saved = [...new Set([...Object.keys(team.reports || {}), ...Object.keys(team.role_deliveries || {})])];
   if (!team.expected_roles?.length && run.strategy_mode === "independent") return saved;
   const etf = Boolean(run.ticker || run.research_context?.funds?.length || saved.includes("etf_analyst_v2"));
   const expected = team.expected_roles?.length ? team.expected_roles : Object.keys(roleNames).filter(
@@ -42,13 +42,21 @@ function teamRoles(run, round) {
 function roleStatus(run, round, role) {
   const team = round.trading_team || {}, audit = team.research_audit || {};
   const report = team.reports?.[role] || "";
+  const delivery = team.role_deliveries?.[role];
+  if (/^研究经理依据不足，主动弃权/.test(report)) return "主动弃权";
+  const deliveryStatus = {complete:"已交稿", partial:"部分完成", facts_only:"仅有事实", unavailable:"未交稿", abstained:"主动弃权"};
+  if (deliveryStatus[delivery?.status]) return deliveryStatus[delivery.status];
   const stage = run.last_recorded_stage || run.stage || "";
   const current = round === run.research_rounds?.at(-1) &&
     (team.active_role === role || stage === "TradingAgents-CN 研究图 · " + role);
+  if (delivery?.status === "in_progress" && ["failed","cancelled","unfinished"].includes(run.status)) {
+    if (delivery.sections?.length) return "部分完成";
+    if (delivery.facts?.length) return "仅有事实";
+  }
   if (current && run.status === "paused") return "已暂停";
   if (current && run.status === "running") return "进行中";
   if (current && ["failed","cancelled","stopping"].includes(run.status) && (!report || team.active_role)) return "在此中断";
-  if (/^研究经理依据不足，主动弃权/.test(report)) return "主动弃权";
+  if (delivery?.status === "in_progress" && run.status === "running") return "进行中";
   if (/^(模型未交稿|模型未交付有效提案)/.test(report)) return "未交稿";
   if (audit.fact_reviews?.[role]?.some(check => check.unresolved?.length)) return "复核未通过";
   if (report.startsWith("该角色的解释仍待核实")) return "仅有核验记录";
@@ -76,6 +84,39 @@ function roleReading(text) {
     }
   }
   return box;
+}
+
+function showRoleDelivery(container, delivery, queries, openQuery) {
+  const kinds = {observation:"研究观察", hypothesis:"待检验假设", opinion:"角色判断", fact:"回执事实"};
+  for (const section of delivery.sections || []) {
+    container.append(node("h4", kinds[section.kind] || "已交付小节", "delivery-heading"));
+    if (section.question) container.append(node("strong", section.question));
+    container.append(roleReading(section.text));
+  }
+  if (delivery.pending?.length) {
+    container.append(node("h4", delivery.status === "abstained" ? "弃权原因" : "待完成", "delivery-heading"));
+    const list = node("ul", undefined, "delivery-pending");
+    for (const question of delivery.pending) list.append(node("li", question));
+    container.append(list);
+  }
+  if (delivery.facts?.length) {
+    container.append(node("h4", "从回执核验的事实", "delivery-heading"));
+    const list = node("ul", undefined, "delivery-facts");
+    for (const fact of delivery.facts) {
+      const item = node("li", fact.text);
+      const baseId = fact.id?.split(":")[0];
+      const index = baseId ? queries.findIndex(q => q.evidence_id === baseId) : -1;
+      if (index !== -1) {
+        const button = node("button", "查看回执", "receipt-link");
+        button.type = "button";
+        button.title = fact.id;
+        button.onclick = () => openQuery(index);
+        item.append(" ", button);
+      }
+      list.append(item);
+    }
+    container.append(list);
+  }
 }
 
 function node(tag, text, cls) {
@@ -418,6 +459,7 @@ function renderProgress(run, live) {
     if (round.trading_team || run.strategy_mode === "joint") {
       const team = round.trading_team || {};
       const reports = team.reports || {};
+      const queries = round.trading_queries || [];
       const roles = teamRoles(run, round);
       const view = node("section", undefined, "role-view");
       view.dataset.round = String(round.round);
@@ -426,6 +468,15 @@ function renderProgress(run, live) {
       const d = node("article", undefined, "role-document");
       panes.team.append(node("h3", "第 " + round.round + " 轮 · 团队意见"), view);
       view.append(menu, d);
+      function openQuery(index) {
+        const query = document.getElementById("query-trading_queries" + round.round + ":" + index);
+        if (!query) return;
+        selectPane("evidence");
+        query.parentElement.open = true;
+        query.open = true;
+        query.querySelector("details").open = true;
+        query.scrollIntoView({block:"center"});
+      }
       function selectRole(role) {
         view.dataset.role = role;
         for (const b of menu.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.role === role));
@@ -433,19 +484,25 @@ function renderProgress(run, live) {
         const report = reports[role] || "";
         const status = roleStatus(run, round, role);
         d.replaceChildren(node("h3", roleNames[role] || role), node("p", status, "role-status"));
-        if (report) d.append(roleReading(report));
+        const delivery = team.role_deliveries?.[role];
+        if (delivery) showRoleDelivery(d, delivery, queries, openQuery);
+        if (report && !delivery?.sections?.length && (status === "主动弃权" || status === "已交稿" || !delivery?.facts?.length)) {
+          d.append(roleReading(report));
+        }
         const actions = node("div", undefined, "evidence-actions");
         d.append(actions);
         if (report) {
-          const original = fold(d, "查看角色回答原文");
+          const original = fold(d, delivery ? "查看归档交付文本" : "查看角色回答原文");
           original.dataset.key = d.dataset.key + ":raw";
           original.open = expanded.has(original.dataset.key);
           original.append(node("pre", report));
         }
-        for (const [i, entry] of (round.trading_queries || []).entries()) {
+        const sectionSources = new Set((delivery?.sections || []).flatMap(section => section.evidence_ids || [])
+          .map(id => id.split(":")[0]));
+        for (const [i, entry] of queries.entries()) {
           const audit = team.research_audit?.tools?.[entry.evidence_id];
           if (entry.role !== role && !audit?.roles?.includes(role)
-              && !(entry.evidence_id && report.includes(entry.evidence_id))
+              && !(entry.evidence_id && (sectionSources.has(entry.evidence_id) || report.includes(entry.evidence_id)))
               && !(report && entry.request?.tool === "auction_segments")) continue;
           const args = entry.request.arguments || {};
           const context = [args.event_day || args.day || (entry.request.tool === "auction_segments" ? "全训练期" : ""),
@@ -454,15 +511,7 @@ function renderProgress(run, live) {
           const link = node("button", origin + (toolNames[entry.request.tool] || entry.request.tool) + (context ? " · " + context : "") + " ↗");
           link.title = JSON.stringify(entry.request.arguments || {}) + (entry.evidence_id ? " · " + entry.evidence_id : "");
           link.type = "button";
-          link.addEventListener("click", () => {
-            const query = document.getElementById("query-trading_queries" + round.round + ":" + i);
-            if (!query) return;
-            selectPane("evidence");
-            query.parentElement.open = true;
-            query.open = true;
-            query.querySelector("details").open = true;
-            query.scrollIntoView({block:"center"});
-          });
+          link.addEventListener("click", () => openQuery(i));
           actions.append(link);
         }
         if (team.earlier_reports?.[role]) {
@@ -519,6 +568,8 @@ function renderProgress(run, live) {
   const statuses = teamRoles(run, thisRound).map(role => roleStatus(run, thisRound, role));
   const rolesDone = statuses.filter(s => ["已交稿","沿用原稿","主动弃权"].includes(s)).length;
   const missingRoles = statuses.filter(s => s === "未交稿").length;
+  const partialRoles = statuses.filter(s => s === "部分完成").length;
+  const factsOnly = statuses.filter(s => s === "仅有事实").length;
   const queries = (thisRound.trading_queries || []).length;
   const trace = events.filter(e => e.round === roundNo);
   const flow = node("section", undefined, "run-flow");
@@ -531,6 +582,7 @@ function renderProgress(run, live) {
     lanes.append(li);
   }
   step("Trading 分析", (statuses.length ? rolesDone+" / "+statuses.length+" 个角色已交付" : "本轮无 Trading 角色记录")+
+    (partialRoles ? " · "+partialRoles+" 个部分完成" : "")+(factsOnly ? " · "+factsOnly+" 个仅有事实" : "")+
     (missingRoles ? " · "+missingRoles+" 个角色未交稿" : "")+" · "+queries+" 次查数",
     !!thisRound.trading_team || queries > 0, !!thisRound.proposal);
   for (const [id,label] of Object.entries(stageNames)) {

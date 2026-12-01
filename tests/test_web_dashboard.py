@@ -323,6 +323,9 @@ class WebDashboardTest(unittest.TestCase):
     def test_official_rd_job_and_saved_trace(self):
         from subprocess import CompletedProcess
 
+        delivery = {"status":"partial", "facts":[{"id":"E-aa:before_pct", "text":"样本中有 121 个高开日"}],
+                    "sections":[{"kind":"hypothesis", "text":"高开缺口可能与回落有关"}],
+                    "pending":["对照相近缺口的交易日"]}
         def finish(job_id, cmd, **kwargs):
             self.assertTrue(cmd[1].endswith("run_rd_quant.py"))
             self.assertIn("--question=低波动因子", cmd)
@@ -331,7 +334,10 @@ class WebDashboardTest(unittest.TestCase):
             folder.mkdir(parents=True)
             (folder / "run.json").write_text(json.dumps({
                 "status": "completed", "strategy_mode": "joint", "partner_proposal": {"idea": "比较低波动组"},
-                "experiments": [{"hypothesis": "低波动", "decision": False}]
+                "experiments": [{"hypothesis": "低波动", "decision": False}],
+                "research_rounds": [
+                    {"round":1, "trading_team":{"reports":{"news_analyst_v2":"第一轮旧版交稿"}}},
+                    {"round":2, "trading_team":{"role_deliveries":{"market_analyst_v2":delivery}}}],
             }), encoding="utf-8")
             return CompletedProcess(cmd, 0)
 
@@ -347,6 +353,9 @@ class WebDashboardTest(unittest.TestCase):
         detail = self.client.get("/api/rd/runs/fin_quant/" + rid).json()
         self.assertEqual(detail["experiments"][0]["decision"], False)
         self.assertEqual(detail["partner_proposal"]["idea"], "比较低波动组")
+        old, current = detail["research_rounds"]
+        self.assertNotIn("role_deliveries", old["trading_team"])
+        self.assertEqual(current["trading_team"]["role_deliveries"]["market_analyst_v2"], delivery)
         history = self.client.get("/api/rd/runs").json()
         self.assertEqual(next(item for item in history if item["id"] == rid)["strategy_mode"], "joint")
 

@@ -4,6 +4,39 @@ import os
 from pathlib import Path
 import subprocess
 
+from quantumn.auction_role_facts import receipt_observations
+
+
+def record_team_event(record, event):
+    """Update the live research round before the next worker request is acknowledged."""
+    team = record["trading_team"]
+    kind = event["type"]
+    if kind == "roster":
+        team["expected_roles"] = event["roles"]
+    elif kind == "role":
+        team["active_role"] = event["role"]
+    elif kind == "report":
+        role = event["role"]
+        team.pop("active_role", None)
+        if role in team["reports"]:
+            team.setdefault("earlier_reports", {}).setdefault(role, team["reports"][role])
+        team["reports"][role] = event["text"]
+    elif kind in ("query", "delivery"):
+        if kind == "query":
+            entry = event["entry"]
+            record["trading_queries"].append(entry)
+            role = entry["role"]
+            incoming = {"facts": receipt_observations(entry.get("evidence_id"), entry)}
+        else:
+            role, incoming = event["role"], event["delivery"]
+        delivery = team.setdefault("role_deliveries", {}).setdefault(
+            role, {"status":"in_progress", "facts":[], "sections":[], "pending":[]})
+        # A role can read a shared receipt or revise its sections after a fact check.
+        # Facts accumulate; sections and pending questions are a replaceable snapshot.
+        facts = {fact["id"]: fact for fact in delivery["facts"]}
+        facts.update((fact["id"], fact) for fact in incoming.get("facts", []))
+        delivery.update(incoming, facts=list(facts.values()))
+
 
 def trading_team(python, fork, credentials, brief, execute, observe=None):
     env = dict(os.environ, PYTHONUTF8="1")
@@ -30,7 +63,7 @@ def trading_team(python, fork, credentials, brief, execute, observe=None):
                     if observe:
                         observe(dict(type="query", entry=audit[-1]))
                     send(entry["result"])
-                elif kind in ("roster", "role", "report"):
+                elif kind in ("roster", "role", "report", "delivery"):
                     if kind == "roster":
                         roster = message["roles"]
                     if observe:
@@ -50,8 +83,11 @@ def trading_team(python, fork, credentials, brief, execute, observe=None):
 
 
 def team_context(team):
-    return {"roles": team["research_audit"]["roles"], "reports": team["reports"],
-            "tool_limits": team["research_audit"]["tool_limits"]}
+    context = {"roles": team["research_audit"]["roles"], "reports": team["reports"],
+               "tool_limits": team["research_audit"]["tool_limits"]}
+    if team.get("role_deliveries"):
+        context["role_deliveries"] = team["role_deliveries"]
+    return context
 
 
 def evidence_digest(queries):

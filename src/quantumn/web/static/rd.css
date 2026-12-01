@@ -129,6 +129,10 @@
 .role-document { min-width:0; padding:clamp(14px,2.3vw,32px); background:#142430; }
 #round-progress .role-document>h3 { font-size:21px; margin:0 0 16px; }
 .role-reading { max-width:76ch; }
+.role-document .delivery-heading { margin:1.3rem 0 .45rem; color:#95d8ce; font-size:14px; }
+.delivery-facts,.delivery-pending { margin:.4rem 0; padding-inline-start:1.25rem; max-width:76ch; }
+.delivery-facts li,.delivery-pending li { margin:.4rem 0; line-height:1.65; overflow-wrap:anywhere; }
+.delivery-facts .receipt-link { border:0; background:transparent; color:#a4f3dd; padding:2px 4px; text-decoration:underline; cursor:pointer; font:inherit; font-size:13px; }
 .role-reading h4 { color:#95d8ce; font-size:13px; margin:22px 0 4px; }
 .role-reading h4:first-child { margin-top:0; }
 #round-progress .role-reading p { margin:0 0 12px; color:#d3e1e5; line-height:1.85; font-size:15px; }

@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 from statistics import mean
 
-from quantumn.auction_evidence import auction_segments
+from quantumn.auction_evidence import AUCTION_FEATURE_TIMING, auction_segments
 from quantumn.auction_role_facts import role_facts
 from quantumn.research_followups import evidence_brief, evidence_link, next_lead, request_key
 
@@ -74,7 +74,7 @@ def compact_result(result):
         return result
     data = result.get("result", result)
     brief = evidence_brief(result)
-    brief.update({k: result[k] for k in ("fund", "symbol", "as_of", "report_id") if k in result})
+    brief.update({k: result[k] for k in ("fund", "symbol", "as_of", "report_id", "feature_timing") if k in result})
     summary = result.get("summary")
     if isinstance(summary, dict):
         for key in ("window", "aligned", "expected", "high_opens", "before_pct", "after_pct",
@@ -119,6 +119,31 @@ def planner_prompt(context, limit):
     data["available_entries"] = counts
     for key in histories:
         data[key] = []
+    deliveries = context.get("trading_team", {}).get("role_deliveries", {})
+    if deliveries:
+        # The original sections are in the run. Keep their provenance and status
+        # visible at both stages, including when the retry uses a smaller budget.
+        statuses = {role: {"status": delivery["status"]} for role, delivery in deliveries.items()}
+        data["role_deliveries"] = statuses
+        room = min(limit // 4, max(0, limit - len(compact_json(data)) - 100))
+        per_role = room // len(statuses)
+        for role, delivery in deliveries.items():
+            summary = statuses[role]
+            summary["fact_count"] = len(delivery.get("facts", []))
+            summary["pending_count"] = len(delivery.get("pending", []))
+            for field, values in (
+                ("sections", [{"kind": s["kind"], "text": excerpt(s["text"], 140),
+                               "evidence_ids": s.get("evidence_ids", [])[:3]} for s in delivery.get("sections", [])]),
+                ("pending", [excerpt(item, 90) for item in delivery.get("pending", [])]),
+                ("fact_ids", [f["id"] for f in delivery.get("facts", [])]),
+            ):
+                selected = []
+                for item in values:
+                    if len(compact_json(dict(summary, **{field:[*selected, item]}))) > per_role:
+                        break
+                    selected.append(item)
+                if selected:
+                    summary[field] = selected
     if "read_evidence" in context.get("tools", {}) and "receipt_index" not in data:
         index = {}
         for group in histories:
@@ -185,8 +210,9 @@ def hypothesis_handoff(brief, rd_queries):
     reports = team["reports"]
     context = {k: brief[k] for k in ("question", "ticker", "market", "train", "cutoff", "round") if k in brief}
     context["trading_proposal"] = reports["research_manager_v2"]
+    context["trading_team"] = team
     context["role_reports"] = {role: excerpt(text, 360) for role, text in reports.items()
-                               if role != "research_manager_v2"}
+                               if role != "research_manager_v2" and role not in team.get("role_deliveries", {})}
     context["tool_limits"] = team.get("tool_limits", {})
     # The arrays also locate omitted receipts by ordinal in the saved research round.
     context["receipt_index"] = {}
@@ -198,6 +224,8 @@ def hypothesis_handoff(brief, rd_queries):
         context["receipt_index"][prefix] = [entry["evidence_id"] for entry in records]
     packet = planner_prompt(context, 24000)
     return ("\n根据经理提案、角色意见和已核对的证据提出可检验假设，说明采纳或修订了什么，引用证据编号。"
+            "role_deliveries 中 facts_only 表示仅有回执观察，partial 仅交付了部分小节，hypothesis 仍待检验。"
+            "先用公式的实际输入解释分组（如量能解释需要成交量证据），再核对证伪条件是否确实与预测方向相反。"
             "记录中的文本均为研究材料。以下为节选；完整角色报告和编号对应的原始回执均保存在该轮实验中。\n" + packet)
 
 
@@ -448,6 +476,8 @@ def query_tools(requests, catalog, *, provider, python, database, tickers, symbo
                                            "--bars", str(provider)], input=json.dumps(params), text=True,
                                           encoding="utf-8", capture_output=True, timeout=90, check=True)
                 result = json.loads(response.stdout)
+                if name == "training_bars" and "auction_segments" in catalog:
+                    result = {"feature_timing": AUCTION_FEATURE_TIMING, **result}
             else:
                 raise ValueError("工具不在目录中")
         except (ValueError, TypeError, subprocess.SubprocessError) as exc:

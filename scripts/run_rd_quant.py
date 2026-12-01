@@ -285,12 +285,12 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         from rdagent.oai.llm_utils import APIBackend
         if __package__:
             from .rd_etf_tools import ETFResearchAccess
-            from .rd_trading_team import trading_team, team_context, evidence_digest
+            from .rd_trading_team import trading_team, team_context, evidence_digest, record_team_event
             from .rd_proposal_tools import choose_rd_queries, collect_evidence, hypothesis_handoff, query_tools, tool_catalog
             from .rd_trading_evidence import end_of_day
         else:
             from rd_etf_tools import ETFResearchAccess
-            from rd_trading_team import trading_team, team_context, evidence_digest
+            from rd_trading_team import trading_team, team_context, evidence_digest, record_team_event
             from rd_proposal_tools import choose_rd_queries, collect_evidence, hypothesis_handoff, query_tools, tool_catalog
             from rd_trading_evidence import end_of_day
 
@@ -342,20 +342,9 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             record["trading_queries"] = []
             record["trading_team"] = {"reports": {}}
             def observe(event):
-                interim = record["trading_team"]
-                if event["type"] == "roster":
-                    interim["expected_roles"] = event["roles"]
-                elif event["type"] == "role":
+                record_team_event(record, event)
+                if event["type"] == "role":
                     meta["stage"] = "TradingAgents-CN 研究图 · " + event["role"]
-                    interim["active_role"] = event["role"]
-                elif event["type"] == "report":
-                    role = event["role"]
-                    interim.pop("active_role", None)
-                    if role in interim["reports"]:
-                        interim.setdefault("earlier_reports", {}).setdefault(role, interim["reports"][role])
-                    interim["reports"][role] = event["text"]
-                else:
-                    record["trading_queries"].append(event["entry"])
                 save()
             if prior:
                 team = prior["trading_team"]
@@ -378,10 +367,16 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                     record["trading_queries"] = list(inherited_queries)
                     record["trading_team"] = {"reports":dict(old["trading_team"]["reports"]),
                                               "earlier_reports":dict(old["trading_team"]["earlier_reports"])}
+                    if old["trading_team"].get("role_deliveries"):
+                        record["trading_team"]["role_deliveries"] = dict(old["trading_team"]["role_deliveries"])
                     team_input = dict(brief, trading_recheck=dict(source_run=recheck_trading_from,
                                       queries=inherited_queries, **record["trading_team"]))
                     save()
                 team = trading_team(trading_python, fork, partner, team_input, execute_queries, observe)
+                for role, delivery in team.get("role_deliveries", {}).items():
+                    record_team_event(record, dict(type="delivery", role=role, delivery=delivery))
+                if "role_deliveries" in record["trading_team"]:
+                    team["role_deliveries"] = record["trading_team"]["role_deliveries"]
                 record["trading_queries"] = inherited_queries + team.pop("queries")
             record["trading_team"] = team
             brief["trading_team"] = team_context(team)
