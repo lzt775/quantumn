@@ -43,11 +43,12 @@ def _qlib_breadth(directory, day, stop):
                 basis=BREADTH_BASIS, source=f"Qlib {directory.name}/csi300 日期成分、20日收盘及成交量")
 
 
-def archived_market_context(outputs, config, start, day):
-    result = {"indexes": {}, "breadth": None}
+def archived_breadth_series(outputs, start, day):
     archive = Path(outputs) / ARCHIVE / "etf_core_cash_20261118/breadth/breadth.csv"
-    observations = [r for r in rows(archive) if start <= r["date"] <= day]
-    for row in sorted(observations, key=lambda r: r["date"], reverse=True):
+    daily = {}
+    for row in rows(archive):
+        if not start <= row["date"] <= day:
+            continue
         try:
             members, valid, above = (int(row[k]) for k in ("members", "valid", "above"))
             if not (0 <= above <= valid <= members and valid > 0):
@@ -56,10 +57,18 @@ def archived_market_context(outputs, config, start, day):
                 continue
         except (ValueError, KeyError, TypeError):
             continue
-        result["breadth"] = dict(date=row["date"], members=members, valid=valid, above=above,
-                                 percent=round(100 * above / valid, 4), basis=BREADTH_BASIS, source=str(archive),
-                                 requested_date=day, status="截至查询日" if row["date"] == day else "仅有较早数据")
-        break
+        daily[row["date"]] = dict(date=row["date"], members=members, valid=valid, above=above,
+                                  percent=round(100 * above / valid, 4))
+    return str(archive), [daily[d] for d in sorted(daily)]
+
+
+def archived_market_context(outputs, config, start, day):
+    result = {"indexes": {}, "breadth": None}
+    archive, daily = archived_breadth_series(outputs, start, day)
+    if daily:
+        latest = daily[-1]
+        result["breadth"] = dict(latest, basis=BREADTH_BASIS, source=archive, requested_date=day,
+                                 status="截至查询日" if latest["date"] == day else "仅有较早数据")
     settings = tomllib.loads(config.read_text(encoding="utf-8"))["paths"]
     directory = config.parent.parent / settings["data_dir"]
     calendar = directory / "calendars/day.txt"
@@ -112,10 +121,10 @@ def index_context(bundle, count):
         qlib = [r for r in local.get("rows", []) if start <= r["date"] <= day][-count:]
         if raw and (not qlib or raw[-1]["date"] >= qlib[-1]["date"]):
             provider_names = sorted({points[r["date"]][1] for r in raw})
-            results.append(dict(symbol=symbol, name=name, source=provider_names, unit="指数点",
+            results.append(dict(symbol=symbol, name=name, source=provider_names, unit="指数点", daily=raw,
                                 close=raw[-1]["close"], **_summary(raw, day)))
         elif qlib:
-            results.append(dict(symbol=symbol, name=name, source=local["source"], unit="归一化收盘价，仅比较区间涨跌",
+            results.append(dict(symbol=symbol, name=name, source=local["source"], unit="归一化收盘价，仅比较区间涨跌", daily=qlib,
                                 **_summary(qlib, day)))
         else:
             gaps.append(f"{name} 在研究窗口内缺行情")

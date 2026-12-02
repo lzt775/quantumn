@@ -2,6 +2,10 @@
 import json
 import re
 from datetime import date, timedelta
+from decimal import Decimal
+
+
+PRIOR_BAR_FIELDS = frozenset(("$open", "$high", "$low", "$close", "$volume", "$amount", "$factor"))
 
 
 def request_key(request, fund=None):
@@ -60,6 +64,38 @@ def evidence_link(entries, request):
     return None
 
 
+def dated_series(result):
+    """Named date-indexed tables actually present in a tool receipt."""
+    data = result.get("result", result)
+    if not isinstance(data, dict):
+        return {}
+    tables = {}
+    rows = data.get("rows")
+    if isinstance(rows, dict):
+        tables["rows"] = [dict(row, date=day) for day, row in rows.items() if isinstance(row, dict)]
+    elif isinstance(data.get("daily"), list):
+        tables["rows"] = data["daily"]
+    if data.get("feed") == "funddata" and isinstance(data.get("data"), dict):
+        tables.update((name, rows) for name, rows in data["data"].items() if isinstance(rows, list))
+    for index in data.get("indexes") or []:
+        if isinstance(index, dict) and index.get("symbol") and isinstance(index.get("daily"), list):
+            tables[index["symbol"]] = index["daily"]
+    return {name: sorted((row for row in rows if isinstance(row, dict) and
+                          isinstance(row.get("date"), str)), key=lambda row: row["date"])
+            for name, rows in tables.items()}
+
+
+def prior_session_coverage(rows, previous):
+    by_field = {}
+    for row in rows:
+        source_day = previous.get(row["date"])
+        if source_day:
+            for field in PRIOR_BAR_FIELDS.intersection(row):
+                if row[field] is not None:
+                    by_field.setdefault(field, set()).add(source_day)
+    return {field: dict(window=[min(days), max(days)], rows_count=len(days)) for field, days in sorted(by_field.items())}
+
+
 def evidence_brief(result):
     """Keep coverage and provenance visible even when role or RD context is shortened."""
     if not isinstance(result, dict):
@@ -76,6 +112,29 @@ def evidence_brief(result):
                 brief[key + "_count"] = len(data[key])
         if isinstance(data.get("summary"),dict):
             brief.update({k:data["summary"][k] for k in ("window","aligned","high_opens") if k in data["summary"]})
+        if isinstance(data.get("quarterly_product"), dict):
+            product = data["quarterly_product"]
+            brief["quarterly_product"] = {k: product[k] for k in ("period_end", "published_date", "assets_cny")
+                                          if product.get(k) is not None}
+        series = {}
+        for name, rows in dated_series(result).items():
+            columns = {}
+            for row in rows:
+                for field, value in row.items():
+                    if field not in ("date", "source", "source_url", "indexCode", "obtained_at") and value is not None:
+                        columns[field] = columns.get(field, 0) + 1
+            series[name] = dict(window=[rows[0]["date"], rows[-1]["date"]] if rows else [],
+                                rows_count=len(rows), values_by_field=columns)
+            if name == "rows" and data.get("feature_timing") and data.get("previous_sessions"):
+                coverage = prior_session_coverage(rows, data["previous_sessions"])
+                if coverage:
+                    series[name]["prior_session_fields"] = coverage
+                    common = next(iter(coverage.values()))
+                    if all(c == common for c in coverage.values()):
+                        series[name]["prior_session_window"] = common["window"]
+                        series[name]["prior_session_rows"] = common["rows_count"]
+        if series:
+            brief["series"] = series
     elif isinstance(data,list):
         brief["count"] = len(data)
     else:
@@ -119,6 +178,227 @@ def contradicted_lookups(report, receipts):
             if matched:
                 issues.append(f"{day} 实际查询记录 " + json.dumps(matched,ensure_ascii=False))
     return issues
+
+
+def price_source_dates(bars, entries):
+    if "previous_sessions" in bars:
+        return bars["previous_sessions"]
+    # Older bars omit dates. A complete auction receipt records its calendar as
+    # the union of all aligned and missing sessions, even when labels are sparse.
+    previous = {}
+    for entry in entries:
+        archive = entry["result"]
+        if entry["request"]["tool"] != "auction_segments" or archive.get("symbol") != bars.get("symbol"):
+            continue
+        summary = archive.get("summary", {})
+        days = sorted(set(archive.get("rows", {})).union(summary.get("missing", ())))
+        if len(days) == summary.get("expected"):
+            previous.update(zip(days[1:],days))
+    return previous
+
+
+def dated_closes(snapshot):
+    return sorted(re.findall(r"(?m)^- (\d{4}-\d{2}-\d{2}):\s*收盘\s+(\d+(?:\.\d+)?)", snapshot))
+
+
+def same_day_product_quotes(entries):
+    """Match only dated exchange closes to NAV by fund and date, retaining both receipts."""
+    closes, navs = {}, {}
+    items = entries.items() if isinstance(entries, dict) else ((e.get("evidence_id") or e.get("id"),e) for e in entries)
+    for ref, entry in items:
+        envelope = entry["result"]
+        if not isinstance(envelope, dict) or not (fund := envelope.get("fund")):
+            continue
+        data = envelope.get("result")
+        tool = entry["request"]["tool"]
+        if tool == "get_etf_fundamentals" and isinstance(data,str):
+            for day, value in dated_closes(data):
+                closes.setdefault(fund,{})[day] = dict(date=day,close=float(value),evidence_id=ref)
+        if tool == "get_research_feed" and isinstance(data,dict) and data.get("feed") == "funddata":
+            for row in data.get("data",{}).get("eastmoney/nav/"+fund,[]):
+                if row.get("date") and row.get("unit_nav") is not None:
+                    navs.setdefault(fund,{})[row["date"]] = dict(date=row["date"],unit_nav=row["unit_nav"],
+                                                                 premium_pct=row.get("premium_pct"),evidence_id=ref)
+    result = {}
+    for fund in closes.keys() | navs.keys():
+        prices, net = closes.get(fund,{}), navs.get(fund,{})
+        item = result[fund] = {}
+        if prices:
+            item["latest_close"] = prices[max(prices)]
+        if net:
+            item["latest_nav"] = net[max(net)]
+        if common := prices.keys() & net.keys():
+            day = max(common)
+            item["latest_same_day"] = dict(date=day, close=prices[day]["close"], unit_nav=net[day]["unit_nav"],
+                premium_pct=net[day]["premium_pct"], close_evidence_id=prices[day]["evidence_id"],
+                nav_evidence_id=net[day]["evidence_id"])
+    return result
+
+
+def snapshot_date_conflicts(report, entries):
+    """Check cross-source comparisons where both numbers and observation dates can be recovered."""
+    # Quoting a rejected observation is normal in a revision. Strip only the
+    # quoted error and its explicit retraction; keep any new assertion after it.
+    report = re.sub(
+        r'(?:原稿|旧稿|前稿|原文)(?:中(?:的)?)?\s*[“「『"]'
+        r'[^”」』"\n]*[”」』"]\s*(?:基于错日配对[，,]\s*)?'
+        r'(?:应作废|作废|应撤回|撤回|须更正|有误)',
+        "", report,
+    )
+    issues = []
+    bar_receipts = [e for e in entries if e["request"]["tool"] == "training_bars" and isinstance(e.get("result"), dict)]
+    symbols = {e["result"].get("symbol") for e in bar_receipts}
+    for claim in re.split(r"[。！？；;\n]", report):
+        if not re.search(r"成交额|\$amount", claim) or re.search(r"节选|部分区间|子区间|举例|若按", claim):
+            continue
+        period = re.search(r"(?:实际(?:场内|观测|交易|来源)日?|来源日|源交易日)\s*(?:区间|范围|期间|覆盖)\s*(?:为|是|从|[:：])?\s*"
+                           r"(\d{4}-\d{2}-\d{2})\s*(?:至|到|[—–~～])\s*(\d{4}-\d{2}-\d{2})", claim)
+        if not period:
+            continue
+        for entry in bar_receipts:
+            bars = entry["result"]
+            cited = re.findall(r"E-[0-9a-f]+", claim, re.I)
+            if cited and entry.get("evidence_id") not in cited:
+                continue
+            if not cited and (not entry["request"].get("arguments", {}).get("full_window") or
+                              (len(symbols) > 1 and str(bars.get("symbol", ""))[-6:] not in claim)):
+                continue
+            coverage = evidence_brief(bars).get("series", {}).get("rows", {})
+            amount = coverage.get("prior_session_fields", {}).get("$amount")
+            if not amount or amount["rows_count"] != coverage["values_by_field"]["$amount"]:
+                continue
+            expected = amount["window"]
+            stated = list(period.groups())
+            if stated != expected and any(stated[i] == coverage["window"][i] != expected[i] for i in (0, 1)):
+                issues.append(f"$amount 的决策日区间为 {' 至 '.join(coverage['window'])}，成交额实际观测日为 "
+                              f"{' 至 '.join(expected)}，共 {amount['rows_count']} 个日值。")
+    for entry in entries:
+        if entry["request"]["tool"] != "get_etf_fundamentals":
+            continue
+        envelope = entry.get("result") or {}
+        raw = envelope.get("result") if isinstance(envelope, dict) else None
+        if not isinstance(raw, str):
+            continue
+        nav = re.search(r"(?m)^- 单位净值:\s*(\d+(?:\.\d+)?)", raw)
+        nav_day = re.search(r"(?m)^- 净值日期:\s*(\d{4}-\d{2}-\d{2})",raw)
+        closes = dated_closes(raw)
+        if not closes:
+            continue
+        close_day, close = closes[-1]
+        quote_pattern = (r"(?<![\d/-])(?:(\d{4})[-/年])?(\d{1,2})[-/月](\d{1,2})日?\s*(?:当日|的)?\s*"
+                         r"(?:ETF\s*)?(?:场内市价|场内收盘价?|收盘市价|收盘价?)\s*(?:为|是|报|约为|约|[:：=])?\s*(\d+(?:\.\d+)?)")
+        for claim in re.split(r"[。！？；;\n]",report):
+            if re.search(r"跟踪指数|基准指数|成分股|假设|举例|并非|不是|09[:：]35|盘中", claim):
+                continue
+            symbols = re.findall(r"(?<![\da-zA-Z])(?:SH|SZ)?(\d{6})(?![\da-zA-Z])", claim)
+            if symbols and set(symbols) != {str(envelope.get("fund",""))}:
+                continue
+            for year, month, day, price in re.findall(quote_pattern,claim):
+                suffix = f"-{int(month):02d}-{int(day):02d}"
+                matches = [(d,p) for d,p in closes if d.endswith(suffix) and (not year or d[:4] == year)]
+                if len(matches) == 1:
+                    actual_day, actual_price = matches[0]
+                    stated = Decimal(price)
+                    if abs(stated - Decimal(actual_price)) > Decimal(5).scaleb(stated.as_tuple().exponent-1):
+                        issues.append(f"{actual_day} 的 ETF 场内收盘为 {actual_price}，原文写为 {price}，请对照近期走势的日期。")
+        spot_amount = re.search(r"(?m)^- 成交额:\s*(\d+(?:\.\d+)?)",raw)
+        if spot_amount and close_day == str(envelope.get("as_of",""))[:10]:
+            for bar in entries:
+                result = bar["result"]
+                if (bar["request"]["tool"] != "training_bars" or not result.get("feature_timing")
+                        or str(result.get("symbol",""))[-6:] != envelope.get("fund")):
+                    continue
+                amount = result.get("rows",{}).get(close_day,{}).get("$amount")
+                source_day = price_source_dates(result,entries).get(close_day)
+                if amount is None or not source_day or source_day == close_day:
+                    continue
+                for claim in re.split(r"[。！？；;\n]", report):
+                    if "同日" not in claim or "成交额" not in claim or re.search(
+                        r"非同日|非同一天|不同日|并非|不是|不能|不宜|未必|跨日|错位", claim
+                    ):
+                        continue
+                    figures = {Decimal(x) for x in re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])",claim.replace(",",""))}
+                    if {Decimal(spot_amount[1]), Decimal(str(amount))} <= figures:
+                        issues.append(f"{close_day} 快照成交额与竞价特征 $amount 对应不同交易日，"
+                                      f"该行 $amount 的实际观测日为 {source_day}。请按交易日对齐。")
+        if not nav or not nav_day:
+            continue
+        if close_day == nav_day[1] or Decimal(nav[1]) == 0:
+            continue
+        cross_date_pct = (Decimal(close) / Decimal(nav[1]) - 1) * 100
+        for claim in re.split(r"[。；;！？\n]", report):
+            if not all(re.search(r"(?<!\d)" + re.escape(v) + r"(?!\d)", claim) for v in (close, nav[1])):
+                continue
+            if re.search(r"错配|跨日|不可比|异日|不能(?:据此|用来)?(?:计算|视为)|不宜计算|仅作示例", claim):
+                continue
+            pct = re.search(r"(?:场内价对净值|折溢价(?:率)?|溢价(?:率)?|折价(?:率)?)\s*(?:约为|约|为|是|[:：=])?"
+                            r"\s*([+＋\-−]?\d+(?:\.\d+)?)\s*[%％]",claim)
+            if pct:
+                stated = Decimal(pct[1].translate(str.maketrans("＋−","+-")))
+                tolerance = Decimal(5).scaleb(stated.as_tuple().exponent-1)
+                if abs(abs(stated)-abs(cross_date_pct)) <= tolerance:
+                    issues.append(f"{close_day} 场内收盘价 {close} 与 {nav_day[1]} 单位净值 {nav[1]} 不同日；"
+                                  "请引用同日折溢价字段或说明当日折溢价无法确认。")
+    return issues
+
+
+def contradicted_series_claims(report, entries):
+    """Flag an explicit denial of a daily series only when the named column exists.
+
+    Sparse coverage can refute a blanket 'only a snapshot', but cannot prove a whole
+    training window, an as-traded observation, a derived indicator or a joined panel.
+    """
+    columns = (
+        ("auction_segments", r"(?:约?09[:：]35\s*(?:的)?\s*(?:执行|成交|参考)价|分日执行价)", "entry"),
+        ("get_research_feed", r"单位净值|\bNAV\b", "unit_nav"),
+        ("get_research_feed", r"折溢价率?", "premium_pct"),
+        ("training_bars", r"成交额", "$amount"),
+    )
+    if isinstance(entries, dict):
+        entries = [dict(r, evidence_id=key) for key, r in entries.items()]
+    else:
+        entries = list(entries)
+    issues = snapshot_date_conflicts(report, entries)
+    for sentence in re.split(r"[。！？；;\n，]", report):
+        cited = set(re.findall(r"\bE-[a-f\d]+", sentence, flags=re.I))
+        sentence = re.sub(r"\[?E-[a-f\d]+(?::\w+)?\]?", "", sentence, flags=re.I)
+        if not re.search(r"逐日|分日|序列|日成交额|快照", sentence):
+            continue
+        if not re.search(r"不存在|仅(?:有|为)?(?:单日|一天|快照)|只(?:有|提供)(?:单日|一天|快照)|"
+                         r"(?:没有|无|缺少|未提供|无法取到|未获取到).{0,10}(?:逐日|分日)", sentence):
+            continue
+        if re.search(r"齐全|完整|全(?:部|期|窗口|训练期)|覆盖|配对|对齐|四列|同时|分档|分组|"
+                     r"竞价前|当时实取|当日可知|指数|个股|若|如果|是否|能否|[0-9]{4}[-年]|"
+                     r"(?:[两三这]个?|该|此|上述)(?:序列|表|文件|渠道|字段)", sentence):
+            continue
+        for tool, pattern, field in columns:
+            if not re.search(pattern, sentence, re.I):
+                continue
+            # Leave mixed lists to the author's coverage statement: a missing
+            # second column (e.g. shares) may be essential to the claim.
+            if re.search(r"份额|管理费|申赎|均线|滑点|复权|分钟级|分笔|当日成交额|\$auctionopen", sentence):
+                continue
+            for entry in entries:
+                if entry["request"]["tool"] != tool or not isinstance(entry.get("result"), dict):
+                    continue
+                result = entry["result"]
+                ref = entry.get("evidence_id") or entry.get("id")
+                if cited and ref not in cited:
+                    continue
+                symbol = str(result.get("symbol") or result.get("fund") or "")[-6:]
+                mentioned = set(re.findall(r"(?<![0-9])(?:SH|SZ)?([0-9]{6})(?![0-9a-z])", sentence, re.I))
+                if mentioned and mentioned != {symbol}:
+                    continue
+                for series, rows in dated_series(result).items():
+                    dates = [r["date"] for r in rows if r.get(field) is not None]
+                    if len(set(dates)) > 1:
+                        issues.append(f"{tool} 已有 {dates[0]} 至 {dates[-1]} 的 {field} 共 {len(set(dates))} 日。"
+                                      + (f"可用 read_evidence(evidence_id={ref}, series={series}) 查看。" if ref else "请按实际覆盖说明限制。"))
+                        break
+                else:
+                    continue
+                break
+    return list(dict.fromkeys(issues))
 
 
 def next_lead(entries, available, fund, role):

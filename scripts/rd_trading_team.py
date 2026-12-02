@@ -15,6 +15,9 @@ def record_team_event(record, event):
         team["expected_roles"] = event["roles"]
     elif kind == "role":
         team["active_role"] = event["role"]
+    elif kind == "fact_review":
+        audit = team.setdefault("research_audit", {})
+        audit.setdefault("fact_reviews", {}).setdefault(event["role"], []).append(event["review"])
     elif kind == "report":
         role = event["role"]
         team.pop("active_role", None)
@@ -63,7 +66,7 @@ def trading_team(python, fork, credentials, brief, execute, observe=None):
                     if observe:
                         observe(dict(type="query", entry=audit[-1]))
                     send(entry["result"])
-                elif kind in ("roster", "role", "report", "delivery"):
+                elif kind in ("roster", "role", "report", "delivery", "fact_review"):
                     if kind == "roster":
                         roster = message["roles"]
                     if observe:

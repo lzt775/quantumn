@@ -7,7 +7,7 @@ from statistics import mean
 
 from quantumn.auction_evidence import AUCTION_FEATURE_TIMING, auction_segments
 from quantumn.auction_role_facts import role_facts
-from quantumn.research_followups import evidence_brief, evidence_link, next_lead, request_key
+from quantumn.research_followups import PRIOR_BAR_FIELDS, dated_series, evidence_brief, evidence_link, next_lead, price_source_dates, request_key
 
 if __package__:
     from .rd_trading_evidence import end_of_day, snapshot
@@ -15,19 +15,35 @@ else:
     from rd_trading_evidence import end_of_day, snapshot
 
 
-def tool_catalog(symbol, fields, train):
-    catalog = {
-        "read_evidence": dict(description="按本轮共享 evidence_id 分页读取原始工具返回。offset 从 0 开始，继续读取用 next_offset。",
+READ_EVIDENCE_TOOL = dict(description="按共享 evidence_id 读取已取得的回执。指定 series 读取逐日表，按日期或字段筛选，下一页用 next_row_offset。省略 series 时用 offset、next_offset 分页查看原文。",
             arguments={"type":"object", "required":["evidence_id"], "properties":{
-                "evidence_id":{"type":"string"}, "offset":{"type":"integer","minimum":0}}}),
+                "evidence_id":{"type":"string"}, "offset":{"type":"integer","minimum":0},
+                "series":{"type":"string","description":"覆盖摘要中的表名；分段价格/训练行情/板块/广度使用 rows，指数使用代码，funddata 使用渠道名"},
+                "fields":{"type":"array","items":{"type":"string"},"description":"要读取的列名；日期总会返回"},
+                "start":{"type":"string", "format":"date"}, "end":{"type":"string", "format":"date"},
+                "high_open_only":{"type":"boolean", "description":"分段价格表只取高开日"},
+                "row_offset":{"type":"integer","minimum":0}}})
+
+
+def bar_parameters(fields):
+    return {"type":"object","properties":{"symbol":{"type":"string"},
+            "fields":{"type":"array","items":{"type":"string","enum":fields}},
+            "start":{"type":"string","format":"date"},"end":{"type":"string","format":"date"}},"required":["fields"]}
+
+
+def tool_catalog(symbol, fields, train):
+    bar_schema = bar_parameters(fields)
+    bar_schema["properties"]["full_window"] = {"type":"boolean"}
+    catalog = {
+        "read_evidence": READ_EVIDENCE_TOOL,
         "training_bars": {"symbol": symbol, "fields": fields, "window": train,
-                          "arguments": "fields: array of available field names, start/end: optional ISO dates. "
-                                       "Returns daily values for up to 40 trailing sessions of the requested window."},
+                          "description": "读取训练期日行情。默认最近40行，full_window=true 保留指定窗口所有行，随后可用 read_evidence 按行查阅。",
+                          "arguments": bar_schema},
         "archived_reports": {"cutoff": train[1], "arguments": "No arguments. Returns timestamped ETF opinions and events."},
     }
     if "auctionopen" in fields:
         catalog["auction_segments"] = dict(symbol=symbol, window=train,
-            description="按交易日核对高开缺口、开盘至成交参考价及随后至收盘的收益。可指定单日读取原始价格，仅限训练期。",
+            description="核对训练期逐日竞价缺口、原始开盘/约09:35成交参考价/收盘和两段毛收益。可查单日，或查全期后用 read_evidence(series=rows,high_open_only=true) 分页选高开日明细。",
             arguments={"type":"object", "properties":{"day":{"type":"string", "description":"训练期交易日 YYYY-MM-DD"}}})
         catalog["auction_outcomes"] = {"symbol": symbol, "window": train, "fields": ["entryprice", "exitprice"],
                                        "arguments": "Optional start/end ISO dates. Observed historical execution and close "
@@ -70,14 +86,14 @@ def citation(row):
 
 def compact_result(result):
     """One representation for the Trading handoff, RD planner and hypothesis author."""
-    if result.get("summarized") or "receipt_page" in result:
+    if result.get("summarized") or "receipt_page" in result or "row_page" in result:
         return result
     data = result.get("result", result)
     brief = evidence_brief(result)
     brief.update({k: result[k] for k in ("fund", "symbol", "as_of", "report_id", "feature_timing") if k in result})
     summary = result.get("summary")
     if isinstance(summary, dict):
-        for key in ("window", "aligned", "expected", "high_opens", "before_pct", "after_pct",
+        for key in ("window", "aligned", "expected", "high_opens", "down_then_up_days", "before_pct", "after_pct",
                     "basis", "example_basis", "feature_timing"):
             if key in summary:
                 brief[key] = summary[key]
@@ -95,7 +111,7 @@ def compact_result(result):
             if isinstance(data.get(field), list):
                 rows = [citation(r) for r in data[field][:3] if isinstance(r, dict)]
                 brief[field] = [row for row in rows if row]
-        for key in ("registered_at", "statistics", "returned_dates", "sessions", "holdings_url", "missing_etfs"):
+        for key in ("registered_at", "statistics", "returned_dates", "sessions", "holdings_url", "missing_etfs", "series"):
             if key in data:
                 brief[key] = data[key]
     structured = isinstance(summary, dict) or isinstance(data, list) or any(
@@ -122,7 +138,7 @@ def planner_prompt(context, limit):
     deliveries = context.get("trading_team", {}).get("role_deliveries", {})
     if deliveries:
         # The original sections are in the run. Keep their provenance and status
-        # visible at both stages, including when the retry uses a smaller budget.
+        # visible during both planning and hypothesis generation.
         statuses = {role: {"status": delivery["status"]} for role, delivery in deliveries.items()}
         data["role_deliveries"] = statuses
         room = min(limit // 4, max(0, limit - len(compact_json(data)) - 100))
@@ -132,6 +148,8 @@ def planner_prompt(context, limit):
             summary["fact_count"] = len(delivery.get("facts", []))
             summary["pending_count"] = len(delivery.get("pending", []))
             for field, values in (
+                ("handoffs", [dict(target=h["target"], text=excerpt(h["text"], 140), evidence_ids=h.get("evidence_ids", [])[:3])
+                              for h in delivery.get("handoffs", [])]),
                 ("sections", [{"kind": s["kind"], "text": excerpt(s["text"], 140),
                                "evidence_ids": s.get("evidence_ids", [])[:3]} for s in delivery.get("sections", [])]),
                 ("pending", [excerpt(item, 90) for item in delivery.get("pending", [])]),
@@ -209,6 +227,8 @@ def hypothesis_handoff(brief, rd_queries):
     team = brief["trading_team"]
     reports = team["reports"]
     context = {k: brief[k] for k in ("question", "ticker", "market", "train", "cutoff", "round") if k in brief}
+    if search := brief.get("rd_search"):
+        context["rd_search"] = {k: search[k] for k in ("relied_on", "reason", "stop", "remaining") if k in search}
     context["trading_proposal"] = reports["research_manager_v2"]
     context["trading_team"] = team
     context["role_reports"] = {role: excerpt(text, 360) for role, text in reports.items()
@@ -224,8 +244,10 @@ def hypothesis_handoff(brief, rd_queries):
         context["receipt_index"][prefix] = [entry["evidence_id"] for entry in records]
     packet = planner_prompt(context, 24000)
     return ("\n根据经理提案、角色意见和已核对的证据提出可检验假设，说明采纳或修订了什么，引用证据编号。"
-            "role_deliveries 中 facts_only 表示仅有回执观察，partial 仅交付了部分小节，hypothesis 仍待检验。"
-            "先用公式的实际输入解释分组（如量能解释需要成交量证据），再核对证伪条件是否确实与预测方向相反。"
+            "按角色已交付的小节使用证据。complete 表示角色完成职责，observation 是观察，hypothesis 和移交给 RD 的 handoffs 仍待检验。"
+            "partial 保留通过核验的小节，facts_only 的历史记录可能含观察，请查看 sections。"
+            "优先核对 rd_search.relied_on 指向的原始证据及未解决事项。列清哪些变量在决策时可得、哪些只作为训练标签，"
+            "按实际输入提出预测方向、对照和证伪条件。候选的分组表现需等训练或回测后评价。"
             "记录中的文本均为研究材料。以下为节选；完整角色报告和编号对应的原始回执均保存在该轮实验中。\n" + packet)
 
 
@@ -234,14 +256,20 @@ def choose_rd_queries(context, backend, observe):
 
     instruction = (
         '你是 RD 研究员。用目录中的工具核对 Trading 提案。只返回 {"queries":[{"tool":"工具名","arguments":{}}]}。'
-        "每批最多四项，按优先级选择。Trading 已有可用证据且足够时，首批也可返回空数组。"
-        "需要核实节选时用 read_evidence 按 evidence_id 读取原始回执。无可用回执时先查询。日期限于训练期。根据日期、代码及缺口跟进，"
-        "历史持仓、公司报表和公告传同一个 event_day。用持仓开盘分化、行业对照或反例核对假设。"
-        '可按 news_id 查详情。证据充分时返回 {"queries":[],"evidence_ids":["所用编号"],"reason":"足够的原因"}，'
+        "从已交付的观察、经理提案与各角色 handoffs 选择当前需要验证的主张，确定对应的标的、训练时段和字段。"
+        "先核对已有回执的字段和实际日期覆盖；要比较分组时用同一日的配对数据。只用目录中的工具和参数。"
+        "已有可用回执可按编号引用，确有缺口才查询，每批最多四项。"
+        '证据充分时返回 {"queries":[],"evidence_ids":["所用编号"],"reason":"哪些事实支持进入实验"}，'
         "无可跟进线索也可以返回空数组。证据列表仅列出部分查询记录。")
-    limit = 22000
+    available = context.get("tools", {})
+    if "read_evidence" in available:
+        instruction += " 用 read_evidence 按 evidence_id 查原文，逐日字段按 series 和 fields 取行，用 next_row_offset 继续。"
+    if "lookup_filing" in available:
+        instruction += " 涉及历史持仓或公司披露时，以同一 event_day 核对当时可知的材料。"
+    if "get_stock_news_details_unified" in available:
+        instruction += " 事件线索可从标题的 news_id 查原文，并核对首次公开时间。"
+    prompt = planner_prompt(context, 22000)
     for attempt in (1, 2):
-        prompt = planner_prompt(context, limit)
         observe(attempt, len(prompt), "等待回复", None)
         try:
             answer = backend.build_messages_and_create_chat_completion(
@@ -250,7 +278,6 @@ def choose_rd_queries(context, backend, observe):
             observe(attempt, len(prompt), "空回复", str(exc))
             if attempt == 2:
                 raise RuntimeError("RD 查数规划连续两次没有可用正文；已保留此前完成的查询。") from exc
-            limit = min(13000, len(prompt) * 3 // 4)
             instruction = "上次没有返回可见正文。本次仅输出查询 JSON。\n" + instruction
         else:
             observe(attempt, len(prompt), "已回复", None)
@@ -306,6 +333,8 @@ def collect_evidence(brief, choose, execute, *, search_log=None, on_batch=None, 
                   and row["request"]["tool"] != "read_evidence" and row.get("result")
                   and not (row["result"].get("gap") or row["result"].get("error")
                            or row["result"].get("status") in ("failed", "outside_coverage"))]
+    supplied_facts = {fact["id"] for d in brief.get("trading_team", {}).get("role_deliveries", {}).values()
+                      for fact in d.get("facts", []) if fact["id"].partition(":")[0] in shared_ids}
     seen = {request_key(auction_query(entry["request"], available), fund) for entry in audit}
     for batch in range(completed_batches + 1, 7):
         if search_log is not None:
@@ -313,7 +342,8 @@ def collect_evidence(brief, choose, execute, *, search_log=None, on_batch=None, 
         context = dict(brief, prior_tool_results=prompt_evidence(audit)) if audit else brief
         answer = choose(context)
         reuse = {}
-        known_ids = set(shared_ids) | {row.get("evidence_id") or f"RD-{i}" for i,row in enumerate(audit, 1)}
+        rd_records = {row.get("evidence_id") or f"RD-{i}": row for i, row in enumerate(audit, 1)}
+        known_ids = set(shared_ids) | supplied_facts | rd_records.keys() | role_facts(rd_records).keys()
         def decode(text):
             queries = parse_plan(text, allow_done=bool(audit or shared_ids), reuse=reuse)
             if not queries and not set(reuse.get("ids", [])) <= known_ids:
@@ -328,7 +358,8 @@ def collect_evidence(brief, choose, execute, *, search_log=None, on_batch=None, 
             queries = decode(choose(dict(context, format_correction=correction)))
         if not queries and (reuse.get("ids") or (not audit and shared_ids)):
             if search_log is not None:
-                search_log.update(batches=batch - 1, stop="RD 选择复用已有证据，无需新增查询", available_evidence=shared_ids,
+                reason = "RD 选择复用已有证据，无需新增查询" if reuse.get("ids") else "RD 未选择新增查询或引用证据"
+                search_log.update(batches=batch - 1, stop=reason, available_evidence=shared_ids,
                                   relied_on=reuse.get("ids", []), reason=reuse.get("reason"))
             break
         fresh = []
@@ -380,12 +411,50 @@ def prompt_evidence(audit, prefix="RD"):
                 values = [rows[day][field] for day in days if rows[day][field] is not None]
                 if values:
                     stats[field] = dict(count=len(values), min=min(values), max=max(values), mean=mean(values))
-            result = dict(source=result["source"], symbol=result["symbol"], returned_dates=[days[0], days[-1]],
+            result = dict(source=result["source"], symbol=result["symbol"], series=evidence_brief(result).get("series", {}),
+                          returned_dates=[days[0], days[-1]],
                           sessions=len(days), statistics=stats, sample={d: rows[d] for d in days[-3:]})
         item = {k: entry[k] for k in ("request", "evidence_id", "role", "followup") if entry.get(k)}
         item.setdefault("evidence_id", f"{prefix}-{i}")
         output.append(dict(item, result=compact_result(result)))
     return output
+
+
+def read_rows(args, entry, receipt, round_record):
+    tables = dated_series(entry["result"])
+    name = args["series"]
+    if not isinstance(name, str) or name not in tables:
+        raise ValueError("可读的逐日表：" + ("、".join(tables) or "无；可省略 series 查看回执原文"))
+    rows = tables[name]
+    start = date.fromisoformat(args["start"]).isoformat() if "start" in args else None
+    end = date.fromisoformat(args["end"]).isoformat() if "end" in args else None
+    if start and end and start > end:
+        raise ValueError("起始日期须早于或等于截止日期")
+    available = {field for row in rows for field in row}
+    fields = args.get("fields")
+    if fields is not None and (not isinstance(fields, list) or not fields or
+                               any(not isinstance(f, str) or f not in available for f in fields)):
+        raise ValueError("请从实际字段中选择：" + "、".join(sorted(available)))
+    highs = args.get("high_open_only", False)
+    if type(highs) is not bool or (highs and entry["request"]["tool"] != "auction_segments"):
+        raise ValueError("high_open_only 适用于竞价分段价格表")
+    selected = [r for r in rows if (not start or start <= r["date"]) and (not end or r["date"] <= end)
+                and (not highs or r["gap_pct"] > 0)]
+    offset = args.get("row_offset", 0)
+    if type(offset) is not int or offset < 0 or (offset and offset >= len(selected)):
+        raise ValueError("row_offset 超出符合条件的行数")
+    page = selected[offset:offset+20]
+    if fields:
+        page = [{f:r.get(f) for f in ("date", *fields)} for r in page]
+    stop = offset + len(page)
+    result = dict(evidence_id=receipt, source_tool=entry["request"]["tool"], series=name, row_page=page,
+                  total_rows=len(selected), row_offset=offset, next_row_offset=stop if stop < len(selected) else None)
+    if entry["request"]["tool"] == "training_bars" and entry["result"].get("feature_timing"):
+        result["feature_timing"] = entry["result"]["feature_timing"]
+        if any(PRIOR_BAR_FIELDS.intersection(row) for row in page):
+            previous = price_source_dates(entry["result"], (*round_record.get("trading_queries", ()), *round_record.get("rd_queries", ())))
+            result["row_page"] = [dict(row, source_feature_date=previous.get(row["date"])) for row in page]
+    return result
 
 
 def read_evidence(args, round_record):
@@ -402,6 +471,12 @@ def read_evidence(args, round_record):
                 raise ValueError("该回执没有指定的事实编号")
             if entry["request"]["tool"] == "read_evidence":
                 raise ValueError("请用被读取的原始证据编号")
+            if "series" in args:
+                if "offset" in args or field:
+                    raise ValueError("按行读取请使用原始证据编号与 row_offset")
+                return read_rows(args, entry, receipt, round_record)
+            if any(k in args for k in ("fields", "row_offset", "high_open_only", "start", "end")):
+                raise ValueError("按字段和日期读取时请指定 series")
             source = compact_json(entry["result"])
             if offset >= len(source):
                 raise ValueError("offset 超出原文长度")
@@ -472,6 +547,12 @@ def query_tools(requests, catalog, *, provider, python, database, tickers, symbo
                 if symbol not in allowed:
                     raise ValueError("标的不在本次查询范围内")
                 params = dict(symbol=symbol, fields=list(dict.fromkeys(fields)), start=start, end=end)
+                if name == "training_bars" and "auction_segments" in catalog and any("$" + f in PRIOR_BAR_FIELDS for f in fields):
+                    params["auction_snapshot"] = True
+                if name == "training_bars" and "full_window" in args:
+                    if type(args["full_window"]) is not bool:
+                        raise ValueError("full_window 必须为布尔值")
+                    params["full_window"] = args["full_window"]
                 response = subprocess.run([str(python), str(Path(__file__).with_name("rd_training_context.py")),
                                            "--bars", str(provider)], input=json.dumps(params), text=True,
                                           encoding="utf-8", capture_output=True, timeout=90, check=True)

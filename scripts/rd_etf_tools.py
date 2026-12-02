@@ -119,6 +119,10 @@ def dispatch(scope, fork):
                 description="历史事件日 YYYY-MM-DD。按当天09:25可见的持仓、财报和成分股开盘缺口查询。")
             catalog["lookup_news"]["arguments"]["properties"]["event_day"] = dict(type="string",
                 description="按历史事件日09:25筛选最近两周已公开的归档事件")
+            for name in ("get_market_breadth", "get_index_data"):
+                props = catalog[name]["arguments"]["properties"]
+                lookback = props.setdefault("lookback_days", dict(type="integer", minimum=1, maximum=365))
+                lookback["description"] = "最多读取多少条截止日前的日观测。广度来自沪深300成分股，指数按各代码分表。"
         props = {"symbol":{"type":"string","description":"研究范围中的证券代码，如 SH600519"},
                  "start":{"type":"string","description":"查询起始日 YYYY-MM-DD"},
                  "end":{"type":"string","description":"查询截止日 YYYY-MM-DD，使用 event_day 时不得晚于该事件日"}}
@@ -287,6 +291,14 @@ def dispatch(scope, fork):
     else:
         os.environ["ETF_SECTOR_CACHE"] = str(database.parent / "market_sources.sqlite3")
     data = ResearchTools(bundle).invoke("joint_research", name, args)
+    if name == "get_market_breadth" and "lookback_days" in args:
+        from quantumn.data.etf_market_context import archived_breadth_series, BREADTH_BASIS
+        start = scope.get("start") or bundle["start"]
+        source, series = archived_breadth_series(database.parent.parent, start, cutoff.date().isoformat())
+        return dict(tool=name, fund=fund, cutoff=scope["cutoff"], obtained_at=datetime.now().astimezone().isoformat(),
+                    access="按交易日回建广度序列，非当时实取", result=dict(data, daily=series[-args["lookback_days"]:],
+                    daily_source=source, daily_basis=BREADTH_BASIS,
+                    daily_window=[start, cutoff.date().isoformat()]))
     if name == "get_sector_daily_tool" and not live and cutoff.hour >= 15 and isinstance(data, dict) and data.get("gap"):
         from quantumn.data.etf_market_context import sector_context
         history = sector_context(dict(bundle, online_enabled=True), args["sector_name"],

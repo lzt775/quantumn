@@ -6,6 +6,16 @@ from scripts.rd_trading_team import evidence_digest, record_team_event, team_con
 
 
 class EvidenceHandoffTest(unittest.TestCase):
+    def test_partial_funddata_coverage_reaches_the_role(self):
+        from quantumn.auction_role_facts import receipt_observations
+        result = {"result": {"feed": "funddata", "data": {"eastmoney/nav": [
+            {"date": "2026-08-20", "premium_pct": 0},
+            {"date": "2026-08-19", "premium_pct": None},
+        ]}}}
+        observation, = receipt_observations("E-ab", {"request": {"tool": "get_research_feed"}, "result": result})
+        self.assertIn("2026-08-19 至 2026-08-20", observation["text"])
+        self.assertIn("premium_pct 1 条", observation["text"])
+
     def test_query_and_delivery_snapshots_reach_rd_with_separate_meanings(self):
         team = {"reports": {"research_manager_v2": "检验高开差异"}, "research_audit": {"roles": [], "tool_limits": {}}}
         record = dict(trading_team=team, trading_queries=[])
@@ -17,7 +27,8 @@ class EvidenceHandoffTest(unittest.TestCase):
         self.assertIn("命中条数 0", live["facts"][0]["text"])
         self.assertEqual(record["trading_queries"], [receipt])
         section = {"kind":"opinion", "text":"本次检索不足以解释回落。", "evidence_ids":["E-f0"]}
-        snapshot = dict(status="partial", sections=[section], pending=["其他来源是否覆盖该日？"], facts=[])
+        handoff = dict(target="RD", text="回测事件日前后的扣费差。", evidence_ids=["E-f0"])
+        snapshot = dict(status="partial", sections=[section], pending=["其他来源是否覆盖该日？"], facts=[], handoffs=[handoff])
         for _ in range(2):
             record_team_event(record, dict(type="delivery", role="news", delivery=snapshot))
         self.assertEqual(len(live["facts"]), 1)
@@ -28,6 +39,7 @@ class EvidenceHandoffTest(unittest.TestCase):
             self.assertEqual(summary["status"], "partial")
             self.assertEqual(summary["sections"][0], section)
             self.assertEqual(summary["pending"], snapshot["pending"])
+            self.assertEqual(summary["handoffs"], [handoff])
             self.assertEqual(summary["fact_ids"], ["E-f0"])
 
     def test_agents_can_page_round_receipts_and_rd_can_reuse_them_without_fetching(self):
@@ -55,6 +67,108 @@ class EvidenceHandoffTest(unittest.TestCase):
         self.assertEqual(found, [])
         self.assertEqual((log["batches"],log["available_evidence"]), (0, ["E-ac"]))
         self.assertEqual((log["relied_on"], log["reason"]), (["E-ac"], "公告已核对"))
+
+    def test_rd_cites_a_field_and_hypothesis_receives_its_search_conclusion(self):
+        key = "E-ac:after_pct"
+        brief = dict(trading_team={"reports":{"research_manager_v2":"比较前后两段"},
+                                   "role_deliveries":{"index":{"status":"complete","facts":[{"id":key}]}}},
+                     observations=[{"request":{"tool":"auction_segments"}, "evidence_id":"E-ac",
+                                    "result":{"aligned":315}}])
+        log = {}
+        def choose(context):
+            fact = key if "format_correction" in context else "E-ac:unknown"
+            return json.dumps(dict(queries=[], evidence_ids=[fact], reason="使用全体高开日的后段毛收益作对照"))
+        collect_evidence(brief, choose, lambda _: self.fail("已核对的回执无需再次查询"), search_log=log)
+        packet = json.loads(hypothesis_handoff(dict(brief, rd_search=log), []).splitlines()[-1])
+        self.assertEqual(packet["rd_search"]["relied_on"], [key])
+        self.assertEqual(packet["rd_search"]["reason"], log["reason"])
+
+    def test_shared_daily_table_filters_high_opens_and_keeps_nulls_and_zero_prices_distinct(self):
+        from scripts.rd_proposal_tools import read_evidence
+        from quantumn.research_followups import evidence_brief
+        rows = {f"2026-01-{i:02}": dict(entry=1+i/100, gap_pct=0 if i==1 else 1,
+                                       after_pct=None if i==2 else 0) for i in range(1,26)}
+        original = dict(evidence_id="E-aa", request={"tool":"auction_segments"}, result={"rows":rows})
+        record = {"trading_queries":[original]}
+        args = dict(evidence_id="E-aa", series="rows", fields=["entry","after_pct"], high_open_only=True,
+                    start="2026-01-01", end="2026-01-23")
+        first = read_evidence(args, record)
+        last = read_evidence(dict(args, row_offset=first["next_row_offset"]),record)
+        self.assertEqual((first["total_rows"], first["next_row_offset"], last["next_row_offset"]), (22,20,None))
+        self.assertEqual(last["row_page"][-1], dict(date="2026-01-23",entry=1.23,after_pct=0))
+        self.assertIsNone(first["row_page"][0]["after_pct"])
+        coverage = evidence_brief(original["result"])["series"]["rows"]
+        self.assertEqual(coverage["values_by_field"]["after_pct"],24)
+        self.assertEqual(coverage["rows_count"],25)
+        self.assertEqual(prompt_evidence([dict(request={"tool":"read_evidence"}, result=first)])[0]["result"], first)
+        with self.assertRaisesRegex(ValueError, "字段"):
+            read_evidence(dict(args, fields=["09:35预测"]),record)
+
+    def test_contradict_only_unqualified_denials_of_available_series(self):
+        from quantumn.research_followups import contradicted_series_claims
+        records = {"E-a1":dict(request={"tool":"auction_segments"}, result={"symbol":"SH588170","rows":{
+            "2026-01-02":{"entry":2.4},"2026-01-05":{"entry":2.8}}})}
+        self.assertTrue(contradicted_series_claims("588170 逐日 09:35 执行价在现有回执中不存在。",records))
+        for text in ("缺少覆盖完整训练期的逐日 09:35 执行价。", "没有逐日 09:35 执行价与份额配对表。",
+                     "该文件没有逐日 09:35 执行价。", "515050 的逐日 09:35 执行价不存在。",
+                     "日线回执没有逐日 09:35 执行价 [E-b2]。"):
+            self.assertFalse(contradicted_series_claims(text,records),text)
+
+    def test_product_fields_use_same_fund_and_observation_date_for_price_and_turnover(self):
+        from quantumn.research_followups import contradicted_series_claims, evidence_brief, same_day_product_quotes
+
+        snapshot = ("- 单位净值: 1.0185\n- 净值日期: 2026-08-20\n- 成交额: 100.0\n"
+                    "- 2026-08-20: 收盘 1.019\n- 2026-08-21: 收盘 1.012")
+        entries = {
+            "E-aa": dict(request={"tool": "get_etf_fundamentals"},
+                         result=dict(fund="588170", as_of="2026-08-21", result=snapshot)),
+            "E-bb": dict(request={"tool": "get_research_feed"}, result=dict(fund="588170", result=dict(
+                feed="funddata", data={"eastmoney/nav/588170": [
+                    dict(date="2026-08-20", unit_nav=1.0185, premium_pct=.049)]}))),
+            "E-cc": dict(request={"tool": "training_bars", "arguments": {"full_window": True}}, result=dict(
+                symbol="SH588170", feature_timing="竞价快照",
+                previous_sessions={"2026-08-17": "2026-08-14", "2026-08-21": "2026-08-20"},
+                rows={"2026-08-17": {"$amount": 125}, "2026-08-21": {"$amount": 200}})),
+        }
+        quotes = same_day_product_quotes(entries)["588170"]
+        self.assertEqual(quotes["latest_close"]["date"], "2026-08-21")
+        self.assertEqual(quotes["latest_same_day"], dict(date="2026-08-20", close=1.019, unit_nav=1.0185,
+            premium_pct=.049, close_evidence_id="E-aa", nav_evidence_id="E-bb"))
+        for claim in ("8/20 的场内市价为 1.012。", "最新收盘 1.012 对单位净值 1.0185，折溢价约 -0.64%。",
+                      "快照成交额 100，而 Qlib 同日成交额 200。"):
+            self.assertTrue(contradicted_series_claims(claim, entries), claim)
+        for claim in ("8/20 的场内市价为 1.019。", "8/21 的场内市价为 1.012。",
+                      "快照成交额 100 与 Qlib 成交额 200 不能按同日比较。"):
+            self.assertFalse(contradicted_series_claims(claim, entries), claim)
+        retraction = "原稿“8/20 市价 1.012、净值 1.0185，折价约 -0.64%”基于错日配对，应作废，"
+        self.assertFalse(contradicted_series_claims(retraction + "同日配对溢价 +0.049%。", entries))
+        self.assertTrue(contradicted_series_claims(retraction + "但 8/20 的场内市价为 1.012。", entries))
+        self.assertTrue(contradicted_series_claims(retraction + "但用 1.012 与 1.0185 算折价约 -0.64%。", entries))
+        covering = evidence_brief(entries["E-cc"]["result"])["series"]["rows"]
+        self.assertEqual(covering["prior_session_window"], ["2026-08-14", "2026-08-20"])
+        self.assertTrue(contradicted_series_claims("成交额实际场内日区间为 2026-08-17 至 2026-08-20。", entries))
+        self.assertFalse(contradicted_series_claims("成交额决策日区间为 2026-08-17 至 2026-08-21。", entries))
+
+    def test_frozen_receipts_accept_optional_selections_but_preserve_scope_and_required_arguments(self):
+        from copy import deepcopy
+        from scripts.run_rd_quant import compatible_frozen_tools
+        new = tool_catalog("SH588170", ["open","auctionopen"], ["2025-05-12","2026-08-21"])
+        old = deepcopy(new)
+        old["training_bars"]["arguments"] = ("fields: array of available field names, start/end: optional ISO dates. "
+                                             "Returns daily values for up to 40 trailing sessions of the requested window.")
+        old["read_evidence"]["arguments"]["properties"].pop("series")
+        self.assertTrue(compatible_frozen_tools(old,new))
+        for change in ("window","required","fields","offset"):
+            altered = deepcopy(new)
+            if change == "window":
+                altered["auction_segments"]["window"][0] = "2025-05-13"
+            elif change == "required":
+                altered["training_bars"]["arguments"]["required"].append("full_window")
+            elif change == "fields":
+                altered["training_bars"]["arguments"]["required"].remove("fields")
+            else:
+                altered["read_evidence"]["arguments"]["properties"]["offset"]["minimum"] = 5
+            self.assertFalse(compatible_frozen_tools(old,altered),change)
 
     def test_hypothesis_handoff_indexes_unique_receipts_and_preserves_original_reports(self):
         issuer = {"request": {"tool": "stock_disclosures"}, "result": {"matched": 1, "items": [

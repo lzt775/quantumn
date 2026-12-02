@@ -5,11 +5,14 @@ from math import isfinite
 from pathlib import Path
 from statistics import mean, median
 
+from quantumn.data.etf_research import INDEX
 
 AUCTION_FEATURE_TIMING = (
     "竞价快照第 T 行的 $auctionopen 是 T 日竞价开盘价，$gap = $auctionopen / $close - 1。"
     "$open、$high、$low、$close、$volume 和 $amount 均来自上一个完整交易日。"
     "因此下一行的 $open 与 T 日开盘可能数值相同。entry/exit 仅作历史标签。"
+    "训练行情逐日表的 date 是竞价决策日，source_feature_date 是上一完整交易日；"
+    "比较 $amount 与场内日成交额时按 source_feature_date 对齐。"
 )
 
 
@@ -44,9 +47,12 @@ def auction_segments(provider, spec, day=None):
             rows[d]["previous_raw_close"] = quote.get("prior_close")
     highs = [r for r in rows.values() if r["open"] > r["prior_close"]]
     summary = dict(window=[start, end], expected=len(days), aligned=len(rows), missing=missing, high_opens=len(highs),
+                   down_then_up_days=sum(r["before_pct"] < 0 and r["after_pct"] > 0 for r in highs),
                    basis="当日开盘、第二根五分钟线开价（约09:35成交参考）、收盘使用场内原价。拆分日前收按当日份额口径换算。分段为毛收益率，单位%。",
-                   feature_timing=AUCTION_FEATURE_TIMING,
-                   tracking_index="588170 跟踪指数 950125")
+                   feature_timing=AUCTION_FEATURE_TIMING)
+    ticker = spec["symbol"][-6:]
+    if ticker in INDEX:
+        summary["tracking_index"] = f"{ticker} 跟踪指数 {INDEX[ticker]}"
     for key in ("before_pct", "after_pct"):
         values = [r[key] for r in highs]
         summary[key] = dict(mean=mean(values), median=median(values), down=sum(v<0 for v in values)) if values else None

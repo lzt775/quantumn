@@ -153,7 +153,7 @@ Set-Location E:\qutumn
 
 - **PyCharm 没有出现菜单。** 运行类型选 Python，解释器为 `D:\miniconda3\envs\tradingagents-cn\python.exe`，脚本为 `E:\qutumn\scripts\research_etf.py`，工作目录为 `E:\qutumn`，脚本参数留空。
 - **更换模型或数据源密钥。** 编辑 `E:\TradingAgents-CN\.env`，保存后重新运行。模型使用 `ETF_LLM_BASE_URL`、`ETF_LLM_MODEL`、`ETF_LLM_API_KEY`；基础地址保留服务商要求的前缀，程序自行追加 `/chat/completions`。进程中已经设置的同名环境变量优先。当前国内默认渠道可直接使用，Finnhub 密钥也已配置。
-- **提示模型未授权、空报告或截断。** 遇到 403/404 时核对网关授权的模型 ID。当前真实日报跑通的设置是 `ETF_LLM_MAX_TOKENS=8192`、`ETF_LLM_THINKING=disabled`。换模型时按服务商支持情况调整。角色调用失败会终止该次分析。
+- **模型授权和输出长度。** 遇到 403/404 时核对网关授权的模型 ID。`ETF_LLM_MAX_TOKENS` 默认留空，由模型服务决定输出额度；如需自定上限，填写正整数并在下一次启动研究时生效。日报、联合研究中的 Trading 角色和交稿验收共用这个设置。遇到截断时，先查看调用日志的 `finish_reason` 和输出 token 用量。
 - **提示缺分析日收盘价。** 先用模式 3 检查同日行情，确认日期是已收盘的交易日、数据源包含编号 2。缺当日收盘价时，日报和深度分析会停止；数据检查仍可导出已有材料。
 - **迁移到其他机器。** 量化项目和 fork 默认放在同一父目录，另可用 `--fork` 指定 fork。按本机方式保留所需本地归档，并在新机器从 `.env.example` 创建 `.env`。使用 tradingagents-cn 解释器执行 `python -m pip install -r E:\TradingAgents-CN\requirements-etf-local.txt` 安装本地工作流依赖。
 

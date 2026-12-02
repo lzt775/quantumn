@@ -20,6 +20,7 @@ import psutil
 from quantumn.web.etf import ROOT, interpreter
 from quantumn.rd_options import ResearchOptions
 from quantumn.rd_history import RUN_ID, checkpoint
+from quantumn.research_followups import evidence_brief
 from quantumn.web.rd_progress import snapshot as research_progress
 from quantumn.web.rd_pause import identity, pause_tree, resume_tree
 
@@ -91,6 +92,27 @@ def describe(folder, mode, *, detail=False):
         return item
     if mode == "fin_quant":
         saved = checkpoint(folder)
+        rounds = meta.get("research_rounds") or []
+        for rnd in rounds:
+            for query in rnd.get("trading_queries", []):
+                info = evidence_brief(query.get("result"))
+                query["receipt_coverage"] = {key: info[key] for key in (
+                    "series", "aligned", "high_opens", "window", "source_window", "access",
+                    "rows_count", "events_count", "holdings_count", "matched", "gap") if key in info}
+        if (meta.get("status") == "failed" and rounds and
+                meta.get("stage") == "TradingAgents-CN 研究图 · research_manager_v2"):
+            # Earlier versions saved the terminal manager review only in the trace.
+            team = rounds[-1].get("trading_team", {})
+            review_path = folder / "trace" / "trading_fact_reviews.jsonl"
+            if review_path.is_file() and not team.get("research_audit", {}).get("fact_reviews", {}).get("research_manager_v2"):
+                with review_path.open(encoding="utf-8") as stream:
+                    for line in stream:
+                        try:
+                            review = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if review.get("role") == "research_manager_v2" and review.get("unresolved"):
+                            team.setdefault("research_audit", {}).setdefault("fact_reviews", {})["research_manager_v2"] = [review]
         if meta.get("protocol_type") == "opening_gap" and meta.get("periods", {}).get("train") and not any(
             q["request"]["tool"] == "auction_segments" for rnd in meta.get("research_rounds", [])
             for q in rnd.get("trading_queries", [])

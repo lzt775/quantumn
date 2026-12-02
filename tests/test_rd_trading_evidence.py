@@ -146,6 +146,7 @@ class TradingEvidenceTest(unittest.TestCase):
             (root / "gap_sessions.json").write_text(json.dumps({day:session}))
             result = auction_segments(provider, dict(symbol="SH588170", window=[day,day]))
             self.assertEqual(result["summary"]["high_opens"], 1)
+            self.assertEqual(result["summary"]["down_then_up_days"], 0)
             self.assertAlmostEqual(result["rows"][day]["gap_pct"], 1.5926, places=4)
             self.assertEqual(result["rows"][day]["previous_raw_close"], 3.579)
 

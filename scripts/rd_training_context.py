@@ -44,10 +44,16 @@ if __name__ == "__main__":
         q = json.load(sys.stdin)
         qlib.init(provider_uri=sys.argv[2], kernels=1)
         bars = D.features([q["symbol"]], ["$" + f for f in q["fields"]], start_time=q["start"], end_time=q["end"])
-        rows = bars.droplevel("instrument").sort_index().tail(40).copy()
+        rows = bars.droplevel("instrument").sort_index()
+        if not q.get("full_window"):
+            rows = rows.tail(40)
         rows.index = rows.index.strftime("%Y-%m-%d")
         result = dict(source="Qlib", symbol=q["symbol"], available_sessions=len(bars),
                       rows=json.loads(rows.to_json(orient="index")))
+        if q.get("auction_snapshot"):
+            calendar = (Path(sys.argv[2])/"calendars/day.txt").read_text().splitlines()
+            previous = dict(zip(calendar[1:],calendar))
+            result["previous_sessions"] = {day:previous.get(day) for day in rows.index}
     else:
         result = benchmark_context(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
     print(json.dumps(result, allow_nan=False))

@@ -47,7 +47,7 @@ def run(source, trading, mode):
     folder.mkdir(parents=True)
     os.environ["TRADINGAGENTS_LOG_DIR"] = str(folder / "trading_logs")
     os.environ["LOG_TRACE_PATH"] = str(folder / "trace")
-    from cli.local_etf_research import analyze
+    from cli.local_etf_research import analyze, model_request_options
     from cli.quant_completion import (
         ManagerAbstained,
         RoleReplyError,
@@ -55,6 +55,10 @@ def run(source, trading, mode):
         quant_turn,
     )
     from cli.quant_research_tools import QuantResearchTools
+    if __package__:
+        from .rd_proposal_tools import READ_EVIDENCE_TOOL, read_evidence
+    else:
+        from rd_proposal_tools import READ_EVIDENCE_TOOL, read_evidence
 
     from quantumn.auction_role_facts import report_conflicts, role_facts
 
@@ -67,6 +71,7 @@ def run(source, trading, mode):
         "source": str(path),
         "archive_sha256": hashlib.sha256(raw).hexdigest(),
         "receipts": [],
+        "receipt_reads": [],
         "accepted_events": [],
         "calls": [],
         "model_requests": 0,
@@ -84,9 +89,7 @@ def run(source, trading, mode):
         data["model"] = cfg["ETF_LLM_MODEL"]
     endpoint = cfg.get("ETF_LLM_BASE_URL", "").rstrip("/") + "/chat/completions"
     headers = {"Authorization": "Bearer " + cfg["ETF_LLM_API_KEY"]} if cfg.get("ETF_LLM_API_KEY") else {}
-    options = {"max_tokens": min(int(cfg.get("ETF_LLM_MAX_TOKENS", "1200")), 8192)}
-    if cfg.get("ETF_LLM_THINKING"):
-        options["thinking"] = {"type": cfg["ETF_LLM_THINKING"]}
+    options = model_request_options(cfg)
     print(f"验收目录 {folder}", flush=True)
 
     class Toolkit:
@@ -100,9 +103,15 @@ def run(source, trading, mode):
                 name: {"type": "function", "function": {"name": name, "parameters": {"type": "object"}}}
                 for name in self.catalog
             }
+            reader = QuantResearchTools(dict(tools={"read_evidence": READ_EVIDENCE_TOOL},
+                                            cutoff=brief["cutoff"], funds=[ticker]), sys.stdout)
+            self.schemas.update(reader.schemas)
+            self.catalog.update(reader.catalog)
 
         def names(self, role):
-            return list(self.catalog) if role == ANALYST else []
+            if role == ANALYST:
+                return list(self.catalog)
+            return ["read_evidence"] if role == MANAGER else []
 
         def preflight(self, role):
             if role == ANALYST and len(rows) > 1 and rows[1]["request"]["tool"] == "get_etf_fundamentals":
@@ -110,10 +119,15 @@ def run(source, trading, mode):
                 return q["tool"], q["arguments"]
 
         def invoke(self, role, name, args, **kwargs):
+            request_key = json.dumps({"tool": name, "arguments": args}, sort_keys=True)
+            if name == "read_evidence":
+                data["receipt_reads"].append(dict(role=role, **args))
+                if request_key not in by_request:
+                    return read_evidence(args, {"trading_queries": rows})
             assert role == ANALYST
-            e = by_request[json.dumps({"tool": name, "arguments": args}, sort_keys=True)]
-            data["receipts"].append(e["evidence_id"])
-            return e["result"]
+            entry = by_request[request_key]
+            data["receipts"].append(entry["evidence_id"])
+            return entry["result"]
 
         def emit(self, event, **fields):
             if fields.get("role") in (ANALYST, MANAGER) and event not in ("query", "role"):
@@ -166,12 +180,22 @@ def run(source, trading, mode):
 
         def post(url, **request):
             nonlocal first_delivered
+            messages = request["json"]["messages"]
             if role == MANAGER:
-                messages = request["json"]["messages"]
                 raw = messages[1]["content"].split("\n", 1)[1].lstrip()
                 packet, _ = json.JSONDecoder().raw_decode(raw)
                 data["manager_provider_etf"] = packet.get("upstream_deliveries", {}).get(ANALYST)
+            elif "analyst_input" not in data:
+                packet, _ = json.JSONDecoder().raw_decode(messages[1]["content"].split("\n", 1)[1].lstrip())
+                data["analyst_input"] = dict(facts=list(packet["fact_references"]),
+                                             receipts=packet["receipt_ids_by_tool"])
             if mode == "partial" and role == ANALYST:
+                if not any(r["evidence_id"] == key for r in data["receipt_reads"]):
+                    response = Mock(status_code=200)
+                    response.json.return_value = {"choices": [{"finish_reason": "tool_calls", "message": {"tool_calls": [
+                        {"id": "open_receipt", "type": "function", "function": {"name": "read_evidence",
+                         "arguments": json.dumps({"evidence_id": key})}}]}}]}
+                    return response
                 if first_delivered:
                     return mock_reply("")
                 first_delivered = True
@@ -207,7 +231,7 @@ def run(source, trading, mode):
             options,
             system,
             recovery,
-            (),
+            [tool for tool in specs if tool["function"]["name"] == "read_evidence"],
             unavailable,
             post=post,
             record=record,
@@ -261,6 +285,7 @@ def run(source, trading, mode):
     compact = data["manager_provider_etf"]
     assert compact and compact["status"] == role["status"] and compact["facts"]
     if mode == "partial":
+        assert key in data["analyst_input"]["facts"] and any(r["evidence_id"] == key for r in data["receipt_reads"])
         assert role["status"] == "partial" and role["pending"] and role["sections"], role
         assert data["manager_outcome"] == "proposed"
     assert data["manager_outcome"] in ("proposed", "abstained")

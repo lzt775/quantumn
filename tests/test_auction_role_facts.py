@@ -32,6 +32,16 @@ class AuctionRoleFactsTest(unittest.TestCase):
                       "这组持仓的平均权重为8%。", "[E-bb:event1] 无法证明半导体政策出台。"):
             self.assertFalse(report_conflicts(draft, self.facts))
 
+    def test_position_size_in_a_falsifier_is_not_a_realized_return(self):
+        self.assertFalse(report_conflicts("触发日减仓后扣费净收益差≤0（10%底仓不变前提下）则证伪。", self.facts))
+        self.assertTrue(report_conflicts("保留10%底仓后净收益率为3%。", self.facts))
+
+    def test_subgroup_compared_with_a_measured_population_median(self):
+        text = "证伪条件：减仓日的09:35至收盘收益中位数非负，或不低于全体高开日中位数 +0.124%。"
+        self.assertFalse(report_conflicts(text, self.facts))
+        self.assertTrue(report_conflicts(text.replace("+0.124%", "-0.124%"), self.facts))
+        self.assertTrue(report_conflicts("分组后09:35至收盘收益中位数 +0.124%。", self.facts))
+
     def test_opening_interval_and_price_only_causal_claims(self):
         for text in ("开盘到约09:35一共35分钟。", "09:30至09:35，时长为35分钟。",
                      "回落完全由机构抛售引起 [E-aa:before_pct]。"):
@@ -39,6 +49,19 @@ class AuctionRoleFactsTest(unittest.TestCase):
         for text in ("开盘至约09:35共5分钟。", "开盘至约09:35的变化不代表前35分钟的收益。",
                      "回落是否完全由机构抛售引起仍待检验。", "无法判断回落的唯一原因是机构抛售。"):
             self.assertFalse(report_conflicts(text, self.facts), text)
+
+    def test_quantities_are_checked_against_the_observed_day_or_segment(self):
+        self.facts["E-aa:down_then_up_days"] = dict(kind="paired", symbol="SH588170", window=["2025-05-12","2026-08-21"],
+                                                     high_opens=121, count=30)
+        for text in ("先跌后涨占30/121。", "按gap>0.5%分组后能否区分09:35后收益中位数？",
+                     "开盘至09:35毛收益中位数−0.146%而09:35至收盘毛收益中位数+0.124%。"):
+            self.assertFalse(report_conflicts(text, self.facts), text)
+        for text in ("先跌后涨占67/121。", "多数高开日都先跌后涨。", "每个高开日几乎都有一次弱向早盘。",
+                     "09:35至收盘毛收益中位数高达3.2%。"):
+            self.assertTrue(report_conflicts(text, self.facts), text)
+        problem, = report_conflicts("开盘至09:35毛收益中位数 +0.124%。", self.facts)
+        self.assertIn("「开盘至09:35毛收益中位数 +0.124%」", problem)
+        self.assertIn("E-aa:before_pct", problem)
 
     def test_snapshot_gap_is_known_at_auction_despite_next_rows_lagged_open(self):
         for text in ("观察：E-abc 的 gap 列整体错位一日——第 T 行的 gap 对应次日开盘。", "$gap 包含 T+1 开盘信息。"):

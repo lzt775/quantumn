@@ -19,6 +19,41 @@ class ResumeError(ValueError):
     """A checkpoint or dataset mismatch that can be shown in the dashboard."""
 
 
+def compatible_frozen_tools(archived, current):
+    """Frozen rechecks can read older receipts using newly added optional selectors."""
+    if __package__:
+        from .rd_proposal_tools import bar_parameters
+    else:
+        from rd_proposal_tools import bar_parameters
+    def strip_docs(value):
+        if isinstance(value, dict):
+            return {k: strip_docs(v) for k, v in value.items() if k != "description"}
+        if isinstance(value, list):
+            return [strip_docs(v) for v in value]
+        return value
+    old, new = strip_docs(archived), strip_docs(current)
+    if "read_evidence" not in old:
+        new.pop("read_evidence", None)
+    if old.keys() != new.keys():
+        return False
+    legacy_bars = ("fields: array of available field names, start/end: optional ISO dates. "
+                   "Returns daily values for up to 40 trailing sessions of the requested window.")
+    if old.get("training_bars", {}).get("arguments") == legacy_bars:
+        old["training_bars"]["arguments"] = bar_parameters(old["training_bars"]["fields"])
+    additions = {"training_bars": ("full_window",), "get_market_breadth": ("lookback_days",),
+                 "read_evidence": ("series", "fields", "start", "end", "high_open_only", "row_offset")}
+    for name, fields in additions.items():
+        if name not in old:
+            continue
+        old_schema, new_schema = old[name].get("arguments"), new[name].get("arguments")
+        if not isinstance(old_schema, dict) or not isinstance(new_schema, dict):
+            continue
+        for field in fields:
+            if field not in old_schema.get("properties", {}) and field not in new_schema.get("required", []):
+                new_schema.get("properties", {}).pop(field, None)
+    return old == new
+
+
 def research_signature(folder, brief, options, versions):
     digest = hashlib.sha256(json.dumps([brief, options, versions], ensure_ascii=False,
                                        sort_keys=True).encode("utf8"))
@@ -320,6 +355,17 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         shared = ETFResearchAccess(trading_python, fork, reports_db, funds, end_of_day(train[1]),
                                    symbols=query_symbols, start=train[0])
         catalog.update(shared.catalog)
+        training_context = dict(train=train, sample_unit="单只 ETF 的交易日" if ticker else "股票池中的证券与交易日")
+        calendar = Path(os.environ["RD_QLIB_PROVIDER"]) / "calendars/day.txt"
+        if calendar.is_file():
+            sessions = calendar.read_text().splitlines()
+            training_context["calendar_sessions"] = sum(train[0] <= day <= train[1] for day in sessions)
+        if ticker or query_symbols:
+            training_context["universe_members"] = 1 if ticker else len(set(query_symbols))
+        if (meta.get("period_coverage", {}).get("train", {}).get("high_opens") is not None and
+                meta["periods"]["train"] == train):
+            training_context["high_open_sessions"] = meta["period_coverage"]["train"]["high_opens"]
+        os.environ["RD_TRAINING_CONTEXT"] = json.dumps(training_context, ensure_ascii=False)
         tool_inputs = dict(provider=os.environ["RD_QLIB_PROVIDER"], python=os.getenv("RD_QLIB_PYTHON", sys.executable),
                            database=reports_db, tickers=funds, symbols=query_symbols, etf_tools=shared)
         base_brief = dict(question=instruction, ticker=ticker, market=meta["market"], train=train, tools=catalog,
@@ -357,9 +403,9 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                     for key in ("question", "train", "tools", "cutoff", "funds", "market"):
                         archived = recheck["research_context"].get(key)
                         current = json.loads(json.dumps(brief.get(key)))
-                        if key == "tools" and isinstance(archived, dict) and "read_evidence" not in archived:
-                            # A receipt reader adds no data source to the frozen recheck.
-                            current.pop("read_evidence", None)
+                        if key == "tools" and isinstance(archived, dict):
+                            if compatible_frozen_tools(archived, current):
+                                continue
                         if archived != current:
                             raise ResumeError("原轮和本轮的研究配置不一致：" + key)
                     old = recheck["research_rounds"][0]
@@ -412,7 +458,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                                                     initial_entries=list(record["rd_queries"]),
                                                     completed_batches=record["rd_search"].get("batches", 0))
             save()
-            return hypothesis_handoff(brief, record["rd_queries"])
+            return hypothesis_handoff(dict(brief, rd_search=record["rd_search"]), record["rd_queries"])
 
         inherited = meta.get("inherited_rounds", 0)
         prior_rows = previous.get("experiments", [])
@@ -426,12 +472,14 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             choices = {"trainer": ["group", "linear", "ridge", "elastic", "logistic", "forest", "lightgbm"],
                        "validation": ["holdout", "expanding", "rolling"]}
             requested = {k: v for k, v in choices.items() if training[k] == "rd"}
-            context = dict(question=question, universe=meta["market"], periods=meta["periods"],
+            context = dict(question=training_question, universe=meta["market"], training_data=training_context,
                            partner=meta.get("partner_proposal", {}).get("idea"), fixed=training, choices=requested)
             answer = json.loads(APIBackend().build_messages_and_create_chat_completion(
                 json.dumps(context, ensure_ascii=False),
                 "为本轮量化研究选择训练方案。只能从 choices 里选择。group 是按训练期相关性选单特征后五分组，"
-                "logistic 是方向分类并转为收益预测。结合样本量与问题给出简洁中文理由。返回 JSON 含所选字段和 reason。",
+                "logistic 是方向分类并转为收益预测。参考 training_data 的样本单位、训练日期和可核对数量；"
+                "日历交易日和股票池成员数不能当作已有有效标签数。结合目标、时序验证与过拟合风险解释选择。"
+                "仅返回 choices 要求的字段和中文 reason。",
                 json_mode=True))
             for k, values in requested.items():
                 if answer.get(k) not in values:
@@ -478,7 +526,8 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                 for number in range(inherited + 1, meta["rounds"] + 1):
                     if number > inherited + 1:
                         evidence = analyze_round(number, str(loop.trace.hist[-1][0].hypothesis))
-                    loop.plan["user_instruction"] = instruction + evidence + "\n" + language_instruction
+                    loop.plan["user_instruction"] = instruction + "\n" + language_instruction
+                    loop.plan["research_evidence"] = evidence
                     meta["stage"] = "运行官方研究循环"
                     save()
                     await loop.run(loop_n=number)
