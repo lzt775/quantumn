@@ -46,6 +46,13 @@ function roleStatus(run, round, role) {
   const report = team.reports?.[role] || "";
   const delivery = team.role_deliveries?.[role];
   if (/^研究经理依据不足，主动弃权/.test(report)) return "主动弃权";
+  // Older runs marked a successful three-section delivery partial when the
+  // last section proposed another question. Failed turns recorded a tool limit.
+  if (delivery?.status === "partial" && delivery.sections?.length === 3 &&
+      delivery.sections.some(s => s.kind !== "fact") && report.startsWith("部分完成\n") &&
+      delivery.pending?.length && report.endsWith("\n待处理：" + delivery.pending.join("；")) &&
+      audit.tool_limits && !audit.tool_limits[role] && !audit.fact_reviews?.[role]?.some(r => r.unresolved?.length) &&
+      delivery.pending.every(q => !isRoleReviewIssue(q))) return "已交稿";
   if (delivery?.status === "facts_only" && delivery.sections?.some(s => s.kind === "observation")) return "已交观察";
   if (delivery?.status === "unavailable" && (delivery.pending?.some(isRoleReviewIssue) ||
       audit.fact_reviews?.[role]?.some(check => check.unresolved?.length))) return "复核未通过";
@@ -762,7 +769,9 @@ function renderProgress(run, live) {
         if (sections.length) {
           const totals = new Map();
           for (const s of sections) totals.set(s.kind, (totals.get(s.kind) || 0) + 1);
-          d.append(node("p", [...totals].map(([kind, n]) => (sectionKinds[kind] || "已交小节") + " " + n + " 节").join("　·　"), "role-output-types"));
+          const summary = [...totals].map(([kind, n]) => (sectionKinds[kind] || "已交小节") + " " + n + " 节");
+          if (status === "已交稿" && delivery.pending?.length) summary.push("待查问题 " + delivery.pending.length + " 个");
+          d.append(node("p", summary.join("　·　"), "role-output-types"));
         }
         if (delivery) showRoleDelivery(d, delivery, queries, openQuery, run.question, previousSections.get(d.dataset.key));
         if (status === "未运行") d.append(node("p", "流程在上游角色停止，此角色尚未执行。"));

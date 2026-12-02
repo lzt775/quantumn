@@ -279,7 +279,9 @@ def run(source, trading, mode):
         (folder / "acceptance.json").write_text(
             json.dumps(data, ensure_ascii=False, indent=2), encoding="utf8"
         )
-    assert data["receipts"] == [e["evidence_id"] for e in rows]
+    # Current preflight may read an archived receipt before the replay asks for it.
+    # Compare IDs with multiplicity so omissions, substitutions and repeats still fail.
+    assert sorted(data["receipts"]) == sorted(e["evidence_id"] for e in rows)
     role = data["manager_received"]["structured"]
     assert role and role["facts"]
     compact = data["manager_provider_etf"]

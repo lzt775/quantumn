@@ -115,24 +115,68 @@ STAT_PAIR = re.compile(rf"({STAT_LABEL})\s*[/、与和]\s*({STAT_LABEL})\s*(?:�
                        rf"({MEASURE})\s*[/、与和]\s*({MEASURE})", re.I)
 NET_RESULT = re.compile(r"(?:扣费(?:后)?(?:净)?收益|净收益|净增益|策略增益|相对基线(?:提高|提升|改善|增益))"
                         r"(?:率|差|中位数|均值)?\s*(?:约为|约|为|是|达到|达|提升|提高|改善|[:：=])?\s*" + MEASURE, re.I)
-DOWN_COUNT = re.compile(r"(?:下跌|收跌|回落|为负)\s*(\d+)(?:\s*/\s*(\d+)\s*(?:个?交易日|天|日|次)?|\s*(?:个?交易日|天|日|次))|(\d+)\s*个?(?:下跌|回落)(?:交易日|日)")
+DOWN_COUNT = re.compile(r"(?:下跌|收跌|回落|为负|down\s*[=:：])\s*(\d+)(?:\s*/\s*(\d+)|\s*(?:个?交易日|天|日|次)|(?=\s*(?:$|[、，,）)\]。])))"
+                        r"|(\d+)\s*(?:个?(?:下跌|回落)(?:交易日|日)|(?:个?交易日|天|日)(?:下跌|收跌))")
 PERIODS = {
-    "before_pct": r"开盘\s*(?:至|到|→|[-–])\s*约?\s*0?9[:：]35",
-    "after_pct": r"(?:约?\s*0?9[:：]35\s*(?:后|以后|(?:至|到|→|[-–])\s*收盘))",
+    "before_pct": r"before_pct|前段|开盘\s*(?:至|到|→|[-–])\s*约?\s*0?9[:：]35",
+    "after_pct": r"after_pct|后段|约?\s*0?9[:：]35\s*(?:后|以后|(?:至|到|→|[-–])\s*收盘)",
 }
+PAIRED_COUNT = re.compile(r"(?:先跌后涨(?:的?高开日)?|down_then_up_days(?:/high_opens)?)\s*(?:有|为|占|共|[:：=])?\s*"
+                          r"(\d+)(?:\s*/\s*(\d+))?(?:\s*[天日])?")
+PAIRED_LEADING = re.compile(r"(\d+)(?:\s*/\s*(\d+))?\s*(?:个高开日|天|日)(?:属|为|呈现)?[“\"]?先跌后涨")
+PERIOD_MARKER = "|".join(PERIODS.values())
+CLAIM_BREAK = re.compile(rf"[，,]|(?:、|以及|但在|而在|而|但)\s*(?={PERIOD_MARKER}|先跌后涨|down_then_up_days)")
+RECEIPT_REF = re.compile(r"\b(E-[a-fA-F0-9]+)(?::(?:before_pct|after_pct|down_then_up_days|event\d+))?(?![a-zA-Z0-9])", re.ASCII)
+POPULATION_COUNT = re.compile(r"(\d+)\s*个?\s*高开(?:交易)?日|高开日\s*(\d+)\s*[个天日]")
+OTHER_POPULATION = re.compile(r"扣费|净收益|低开日|平开日|指数收益|超额收益|子样本|子组|分组|阈值|超过|大于|小于|低于|高于|筛选|验证期|评估期|样本外|[<>≥≤]")
+
+
+def sample_candidates(keys, facts, context):
+    # Receipt hashes sometimes end in six digits and are not instrument codes.
+    prose = RECEIPT_REF.sub("", context)
+    symbols = set(re.findall(r"(?<![\d.])(?:SH|SZ|BJ)?(\d{6})(?![\d.])", prose, re.I))
+    days = re.findall(r"\d{4}-\d{2}-\d{2}", prose)
+    return [k for k in keys if (not symbols or symbols == {str(facts[k]["symbol"])[-6:]})
+            and (not days or days == list(facts[k]["window"]))]
+
+
+def verify_paired(claim, raw_claim, context, paired, matched):
+    counts = [*PAIRED_COUNT.finditer(claim), *PAIRED_LEADING.finditer(claim)]
+    majority = re.search(r"(?:多数|大多数|大部分|几乎所有)高开日(?:都|呈现|为|是|出现)?先跌后涨", claim)
+    if not counts and not majority:
+        return
+    refs = FACT_REF.findall(raw_claim)
+    sources = set(RECEIPT_REF.findall(raw_claim))
+    keys = [k for k in paired if (not refs or k in refs) and (not sources or k.split(":")[0] in sources)]
+    keys = sample_candidates(keys, paired, context)
+    if len(keys) != 1:
+        return f"「{claim.strip()}」请引用对应样本的同日配对计数"
+    key, = keys
+    path = paired[key]
+    # A subsequent question about grouping these observed days does not change
+    # the population of the count already stated.
+    population = context
+    if counts:
+        end = len(context) - len(claim) + max(m.end() for m in counts)
+        population = context[:end] + re.split(r"是否|能否", context[end:], maxsplit=1)[0]
+    population = PAIRED_LEADING.sub("", population)
+    if (any(int(m[1]) != path["count"] or (m[2] and int(m[2]) != path["high_opens"]) for m in counts)
+            or any(int(a or b) != path["high_opens"] for a, b in POPULATION_COUNT.findall(population))
+            or OTHER_POPULATION.search(population)
+            or (majority and 2 * path["count"] <= path["high_opens"] and not re.search(r"不能|不足以|并非|是否|无法", claim))):
+        return f"「{claim.strip()}」请核对同一天的两段收益。{fact_text(key, path)}"
+    if matched is not None:
+        matched.append(key)
 
 
 def verify_segment(claim, scope, sentence, segments):
     """Resolve the population and period before comparing any quoted number."""
     cited = {k for k in FACT_REF.findall(scope) if k in segments}
-    periods = {p for p, pattern in PERIODS.items() if re.search(pattern, scope)}
-    candidates = [k for k in (cited or segments) if not periods or k.rsplit(":", 1)[1] in periods]
-    symbols = set(re.findall(r"(?<![\d.])(?:SH|SZ|BJ)?(\d{6})(?![\d.])", sentence, re.I))
-    days = re.findall(r"\d{4}-\d{2}-\d{2}", sentence)
-    if symbols:
-        candidates = [k for k in candidates if symbols == {str(segments[k]["symbol"])[-6:]}]
-    if days:
-        candidates = [k for k in candidates if days == list(segments[k]["window"])]
+    periods = {p for p, pattern in PERIODS.items() if re.search(pattern, RECEIPT_REF.sub("", scope))}
+    sources = set(RECEIPT_REF.findall(scope)) & {k.split(":")[0] for k in segments}
+    candidates = [k for k in (cited or segments) if (not periods or k.rsplit(":", 1)[1] in periods)
+                  and (not sources or k.split(":")[0] in sources)]
+    candidates = sample_candidates(candidates, segments, sentence)
     if len(candidates) != 1 or len(periods) > 1 or not (cited or periods):
         options = "、".join(f"{v['period']} [{k}]" for k, v in segments.items())
         return None, f"该统计无法唯一对应时段和样本。可引用：{options}"
@@ -144,10 +188,10 @@ def verify_segment(claim, scope, sentence, segments):
     population = sentence
     if reference and len(re.findall(MEASURE, claim, re.I)) == 1 and not re.search(r"验证期|评估期|样本外", sentence):
         population = reference[1]
-    if re.search(r"扣费|净收益|低开日|平开日|指数收益|超额收益|子样本|子组|分组|阈值|超过|大于|小于|低于|高于|筛选|验证期|评估期|样本外|[<>≥≤]", population):
+    if OTHER_POPULATION.search(population):
         return None, f"[{key}] 是训练期全体高开日的毛收益，无法验证该口径"
-    counts = re.findall(r"(\d+)\s*个?\s*高开(?:交易)?日", sentence)
-    if any(int(n) != fact["high_opens"] for n in counts):
+    counts = POPULATION_COUNT.findall(PAIRED_LEADING.sub("", sentence))
+    if any(int(a or b) != fact["high_opens"] for a, b in counts):
         return None, f"所写高开日样本数与 [{key}] 不符"
     averages = list(AVERAGE.finditer(claim))
     measures = re.findall(MEASURE, claim, re.I)
@@ -209,35 +253,29 @@ def report_conflicts(text, facts, *, matched=None):
         scope = sentence
         last_period = ""
         context_claims = []
-        for raw_claim in re.split(r"[，,]|(?:而|但|以及|但在|而在)(?=(?:约?0?9[:：]35|开盘)(?:后|至|到|→))", sentence):
+        for raw_claim in CLAIM_BREAK.split(sentence):
             claim = FACT_REF.sub("", raw_claim)
             claim = STAT_PAIR.sub(r"\1 \3、\2 \4", claim)
             if any(re.search(p, claim) for p in PERIODS.values()):
                 last_period = claim
                 scope = raw_claim
                 # A single citation elsewhere in this sentence may qualify this period.
-                if sum(bool(re.search(p, clause)) for p in PERIODS.values()) == 1:
+                if sum(bool(re.search(p, RECEIPT_REF.sub("", clause))) for p in PERIODS.values()) == 1:
                     scope = sentence
             elif any(k in segments for k in FACT_REF.findall(raw_claim)):
                 scope = last_period + " " + raw_claim
             if re.search(r"若|如果|假设|例如|目标|拟检验|待验证|待检验|证伪|验收|尚待|计划", claim):
                 continue
             context_claims.append(claim)
-            if len(paired) == 1 and "先跌后涨" in claim:
-                key, path = next(iter(paired.items()))
-                share = re.search(r"先跌后涨(?:的?高开日)?\s*(?:有|为|占|共|[:：])?\s*(\d+)\s*/\s*(\d+)", claim)
-                majority = re.search(r"(?:多数|大多数|大部分|几乎所有)高开日(?:都|呈现|为|是|出现)?先跌后涨", claim)
-                if ((share and (int(share[1]), int(share[2])) != (path["count"], path["high_opens"])) or
-                        (majority and 2 * path["count"] <= path["high_opens"] and not re.search(r"不能|不足以|并非|是否|无法", claim))):
-                    issues.append(f"「{claim.strip()}」请核对同一天的两段收益。{fact_text(key, path)}")
-                elif (share or majority) and matched is not None:
-                    matched.append(key)
+            if (paired or segments) and ("先跌后涨" in claim or "down_then_up_days" in claim):
+                if issue := verify_paired(claim, raw_claim, "，".join(context_claims), paired, matched):
+                    issues.append(issue)
             # Two endpoint prices verify a segment return, not how often a dip
             # occurred sometime inside that segment.
             if segments and re.search(r"(?:每个|所有)高开日.{0,6}都有(?:过)?一次.{0,4}(?:弱向早盘|盘中回落)", claim):
                 if not re.search(r"不能|不足以|并非|是否|无法", claim):
                     issues.append(f"「{claim.strip()}」描述了段内路径。分段回执只能核对开盘至约09:35的端点收益，请引用实际下跌日数。")
-            if segments and (AVERAGE.search(claim) and (re.search(r"收益|高开日|09[:：]35", clause) or any(k in segments for k in FACT_REF.findall(sentence)))
+            if segments and (AVERAGE.search(claim) and (re.search(rf"收益|高开日|09[:：]35|{PERIOD_MARKER}", clause) or any(k in segments for k in FACT_REF.findall(sentence)))
                              or DOWN_COUNT.search(claim)):
                 key, issue = verify_segment(claim, scope, "，".join(context_claims), segments)
                 if issue:

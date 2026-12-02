@@ -71,6 +71,32 @@ class AuctionRoleFactsTest(unittest.TestCase):
             self.assertFalse(report_conflicts(text, self.facts), text)
         self.assertFalse(report_conflicts("其他数据的 gap 列整体错位一日。", {}))
 
+    def test_mixed_periods_and_paired_counts_from_formal_run(self):
+        self.facts["E-aa:before_pct"]["mean_pct"] = -0.07438653
+        self.facts["E-aa:after_pct"]["mean_pct"] = 0.26433583
+        self.facts["E-aa:down_then_up_days"] = dict(kind="paired", symbol="SH588170",
+            window=["2025-05-12","2026-08-21"], high_opens=121, count=30)
+        facts = {k.replace("E-aa", "E-f7283c371203"): v for k, v in self.facts.items()}
+        prose = ("[E-f7283c371203] 高开日 121 天中前段下跌 67 天、后段下跌 58 天、先跌后涨 30 天。"
+                 "开盘至约 09:35 中位 -0.146%、均值 -0.074%（下跌 67/121），"
+                 "after_pct 中位 +0.124%、均值 +0.264%、down=58/121。down_then_up_days=30。")
+        matched = []
+        self.assertFalse(report_conflicts(prose, facts, matched=matched))
+        self.assertEqual(set(matched), {k for k in facts if "E-f7283c371203" in k})
+        for old, new in (("67 天", "58 天"), ("58 天", "67 天"), ("30 天", "31 天"),
+                         ("121 天", "120 天"), ("+0.264%", "+0.263%"), ("-0.146%", "+0.146%"),
+                         ("58/121", "58/120"), ("down_then_up_days=30", "down_then_up_days=31")):
+            with self.subTest(change=new):
+                self.assertTrue(report_conflicts(prose.replace(old, new), facts))
+        for text in ("after_pct 有 59 天下跌。", "before_pct 下跌 58 天。", "after_pct down=57。",
+                     "31/121 天属“先跌后涨”。", "down_then_up_days/high_opens=30/122。",
+                     "120 个高开日中先跌后涨 30 天。", "子样本中先跌后涨 30 天。"):
+            self.assertTrue(report_conflicts(text, facts), text)
+        self.assertFalse(report_conflicts("同时检验30日“先跌后涨”是否集中在特定量能分组。", facts))
+        self.assertTrue(report_conflicts("after_pct 中位 +0.124% [E-f7283c371203:before_pct]。", facts))
+        self.assertTrue(report_conflicts("after_pct 中位 +0.124%。", {**facts, "E-cc:after_pct": facts["E-f7283c371203:after_pct"]}))
+        self.assertTrue(report_conflicts("先跌后涨 30 天。", {**facts, "E-cc:down_then_up_days": facts["E-f7283c371203:down_then_up_days"]}))
+
     def test_match_by_period_metric_scope_and_precision_then_attach_source(self):
         for text in ("开盘至约09:35毛收益中位数 −0.15%，下跌 67/121 日。",
                      "09:35至收盘毛收益中位数约为12.39个基点。",
