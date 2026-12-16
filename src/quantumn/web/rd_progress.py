@@ -4,6 +4,7 @@ import csv
 import json
 from math import isfinite
 import re
+from quantumn.web.rd_accounts import account_details
 
 
 def training_series(recorder):
@@ -98,6 +99,7 @@ def snapshot(folder):
         accounts[frozen.name] = account_series(frozen)
         phases[frozen.name] = "frozen"
     return dict(events=sorted(events, key=lambda e: e["at"]), factors=sorted(factors,key=lambda e:e["at"]),
+                ledgers=account_details(folder, accounts, phases),
                 recorders=sorted(recorders, key=lambda r: r["start"]),
                 account_phases=phases,
                 accounts={k:v for k,v in accounts.items() if v})

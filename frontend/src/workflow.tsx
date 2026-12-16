@@ -1,10 +1,14 @@
 import {createRoot, type Root} from 'react-dom/client'
 import {useEffect, useState} from 'react'
 import './workflow.css'
+import {Performance,type Report} from './performance'
 
-type Stage = {id:string; label:string; state:string; detail:string; start?:string}
+import type {Stage} from './navigation'
+export {navigation,nextSelection,duration} from './navigation'
+export {startSession,closeSession,watchRun} from './session'
 type FactorEvent = {name:string; at:string; phase:string; status:string; code?:string; feedback?:string; error?:string; rows?:number; valid?:number}
 type Props = {
+  performance:Report
   id:string; round:number; status:string; live:boolean; stages:Stage[]; active:string; selected:string;
   follow:boolean; change:(id:string,follow:boolean)=>void; factors:string[]; entries:FactorEvent[];
   workers?:{analysts:number;factors:number}; roles:string[]
@@ -60,6 +64,7 @@ function Workflow(p:Props){
         <small>{s.state==='current'?(p.live?(s.start?elapsed(s.start,now):'进行中'):statusNames[p.status]||'最后记录'):s.state==='done'?s.detail:'待执行'}</small>
       </button>)}</nav>
     {p.selected==='team'&&<div className="wf-meta">{p.stages[0].detail} {p.workers&&' · 并发上限 '+p.workers.analysts}{p.live&&p.roles.length>0?' · 运行中 '+p.roles.join('、'):''}</div>}
+    {(p.selected==='charts'||p.selected==='review')&&<Performance report={p.performance} review={p.selected==='review'}/>}
     {p.selected==='coding'&&<>
       <div className="wf-meta">编写与校验 · {p.factors.length} 个任务 {p.workers&&' · 并发上限 '+p.workers.factors}</div>
       <FactorView {...p} now={now} key={p.round}/>
@@ -68,6 +73,11 @@ function Workflow(p:Props){
 }
 let root:Root|undefined
 let host:HTMLElement|undefined
+export function disposeFlow(){
+  root?.unmount()
+  root=undefined
+  host=undefined
+}
 export function renderFlow(element:HTMLElement,props:Props){
   if(host!==element){root?.unmount();host=element;root=createRoot(element)}
   root!.render(<Workflow {...props} key={props.id}/>)

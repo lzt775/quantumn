@@ -587,7 +587,7 @@ function accountSummary(parent, round, account, metrics, openingGap, validation)
   item("费用含滑点", account.cost_cny, " 元", 2);
   parent.append(grid);
 }
-const stageNames = {direct_exp_gen:"提出假设", coding:"编写与校验", running:"训练与回测", feedback:"研究评审", record:"归档"};
+
 const clockTime = value => new Date(value).toLocaleTimeString("zh-CN", {timeZone:"Asia/Shanghai", hour12:false});
 const auctionFactors = {
   AU_GAP: ["开盘涨跌幅", "今天比昨收高开了多少？", "今日开盘价 ÷ 昨日收盘价 − 1", "例如昨天收在 1 元，今天开在 1.02 元，开盘涨幅就是 2%。用它检验高开的幅度能否区分随后上涨和回落。"],
@@ -689,11 +689,7 @@ function renderMemory(body, run, expanded) {
   for(const h of history)card(h,true);
 }
 
-function duration(ms) {
-  if(!Number.isFinite(ms)||ms<0)return "已完成";
-  const seconds=Math.round(ms/1000);
-  return (seconds>=60?Math.floor(seconds/60)+" 分 ":"")+seconds%60+" 秒";
-}
+function duration(ms) {return QuantumnFlow.duration(ms)}
 
 function planningRows(events) {
   const map = new Map();
@@ -708,19 +704,26 @@ function planningRows(events) {
 }
 
 function renderProgress(run, live) {
+  const resumeStage=run.timeline?.resume_stage;
   const batchResume = !!run.saved_query_batches && !run.can_stop && !run.can_resume && !run.checkpoint_round;
-  el("resume-form").hidden = !(run.checkpoint_round || batchResume) || run.mode !== "fin_quant";
+  el("resume-form").hidden = !(resumeStage || run.checkpoint_round || batchResume) || run.mode !== "fin_quant" || live;
   el("resume-form").dataset.source = run.id;
   el("resume-form").dataset.kind = batchResume ? "batch" : "round";
   el("append-rounds").hidden = batchResume;
   el("resume-label").textContent = batchResume ? "已保存 " + run.saved_query_batches + " 批查数" : "从第 " + run.checkpoint_round + " 轮归档继续，追加轮数";
   el("resume-submit").textContent = batchResume ? "在新进程接着查" : "继续这次研究";
+  if(resumeStage){
+    el("resume-form").dataset.kind=resumeStage;
+    el("append-rounds").hidden=true;
+    el("resume-label").textContent="沿用第 "+run.timeline.round+" 轮"+(resumeStage==="1_coding"?"代码":"假设")+"，新建实验继续本轮（将调用模型）";
+    el("resume-submit").textContent=resumeStage==="1_coding"?"从训练继续":"从编写继续";
+  }
   const panel = el("research-progress"), root = el("round-progress");
   panel.hidden = run.mode !== "fin_quant";
   if (panel.hidden) return;
   const events = run.progress?.events || [], records = run.progress?.recorders || [];
-  const signature = JSON.stringify([run.id, run.status, live, run.stage, run.error, run.source_versions, run.partner_proposal?.idea, run.research_rounds,
-    run.workers, run.progress?.factors, run.training_effective, run.history_evidence, run.research_memory, events, records, run.progress?.accounts, run.archived_auction_check?.summary]);
+  const signature = JSON.stringify([run.id, run.status, live, run.stage, run.timeline, run.error, run.source_versions, run.partner_proposal?.idea, run.research_rounds,
+    run.workers, run.progress?.factors, run.progress?.ledgers, run.training_effective, run.history_evidence, run.research_memory, events, records, run.progress?.accounts, run.archived_auction_check?.summary]);
   if (panel.dataset.signature === signature) return;
   const sameRun = panel.dataset.run === run.id;
   if(!sameRun)for(const key of Object.keys(panel.dataset))if(/^factor\d+$/.test(key))delete panel.dataset[key];
@@ -728,7 +731,6 @@ function renderProgress(run, live) {
   const previousRoles = new Map(sameRun ? Array.from(root.querySelectorAll(".role-view"), v => [v.dataset.round, v.dataset.role]) : []);
   const previousSections = new Map(sameRun ? Array.from(root.querySelectorAll(".role-document[data-section]"), v => [v.dataset.key, Number(v.dataset.section)]) : []);
   const readings = new Map(sameRun?Array.from(root.querySelectorAll("[data-reading-key]"),d=>[d.dataset.readingKey,d.dataset.reading]):[]);
-  const previousChart = sameRun ? root.querySelector(".chart-choice")?.value : null;
   panel.dataset.run = run.id;
 
   const anchor = sameRun && Array.from(root.querySelectorAll("details[open][data-key]")).reverse()
@@ -751,7 +753,7 @@ function renderProgress(run, live) {
     panes[id]=node("div",undefined,"rd-pane");
     root.append(panes[id]);
   }
-  renderResearchCharts(panes.charts,run,previousChart);
+  const performance=performanceData(run);
   if(!sameRun)panel.dataset.follow="true";
   function selectPane(id,follow=false){
     panel.dataset.follow=String(follow);
@@ -762,7 +764,7 @@ function renderProgress(run, live) {
     const roles=roster?.active_roles || (roster?.active_role?[roster.active_role]:[]);
     QuantumnFlow.renderFlow(el("workflow"),{
       id:run.id,round:roundNo,live,status:run.status,workers:run.workers,roles:roles.map(r=>roleNames[r]||r),
-      stages,active,selected:id,follow,change:selectPane,
+      stages,active,selected:id,follow,change:selectPane,performance,
       factors:(trace.find(e=>e.kind==="tasks")?.value||[]).map(t=>t.name),
       entries:(run.progress?.factors||[]).filter(e=>e.round===roundNo)
     });
@@ -1002,7 +1004,7 @@ function renderProgress(run, live) {
   if (!panes.team.childElementCount) panes.team.append(node("p","本轮尚无已保存的角色意见。"));
   body = panes.progress;
   const latest = run.research_rounds?.at(-1);
-  const roundNo = Math.max(latest?.round || 1, events.at(-1)?.round || 1);
+  const roundNo = run.timeline?.round || Math.max(latest?.round || 1, events.at(-1)?.round || 1);
   const thisRound = latest?.round === roundNo ? latest : {};
   const statuses = teamRoles(run, thisRound).map(role => roleStatus(run, thisRound, role));
   const rolesDone = statuses.filter(s => ["已交稿","已交观察","部分完成","沿用原稿","主动弃权"].includes(s)).length;
@@ -1020,28 +1022,27 @@ function renderProgress(run, live) {
   const planned = planningRows(search?.events || []);
   const activeRole = thisRound.trading_team?.active_role;
   const reviewing = activeRole && thisRound.trading_team?.reports?.[activeRole];
-  const stages=[];
-  const paneOrder=["team","evidence","progress","coding","charts","review","memory"];
-  function step(label, detail, started, done, start){
-    stages.push({id:paneOrder[stages.length],label,detail,start,state:done?"done":started?"current":"pending"});
-  }
-  step("Trading 分析", (reviewing && !thisRound.proposal ? "复核 · "+(roleNames[activeRole]||activeRole)+" · " : "")+(statuses.length ? rolesDone+" / "+statuses.length+" 个角色有交付" : "本轮无 Trading 角色记录")+
+  const teamDetail=(reviewing && !thisRound.proposal ? "复核 · "+(roleNames[activeRole]||activeRole)+" · " : "")+(statuses.length ? rolesDone+" / "+statuses.length+" 个角色有交付" : "本轮无 Trading 角色记录")+
     (partialRoles ? "（其中 "+partialRoles+" 个部分完成）" : "")+(factsOnly ? " · "+factsOnly+" 个仅有事实" : "")+
     (rejected ? " · "+rejected+" 个复核未通过" : "")+(notRun ? " · "+notRun+" 个未运行" : "")+
-    (missingRoles ? " · "+missingRoles+" 个角色未交稿" : "")+" · "+queries+" 次查数",
-    !!thisRound.trading_team || queries > 0, !!thisRound.proposal);
-  const searchDone = !!search?.stop || trace.length>0;
-  step("RD 补查", search || calls.length ? reads+" 次读证据 · "+(calls.length-reads)+" 次其他调用" : "核对已有证据与缺口",
-    !!search || calls.length>0, searchDone);
-  for (const [id,label] of Object.entries(stageNames)) {
-    const entries = trace.filter(e=>e.stage===id);
-    const done = entries.some(e=>e.kind==="timing");
-    const timing=entries.find(e=>e.kind==="timing")?.value;
-    const detail = timing ? duration(Date.parse(timing.end_time)-Date.parse(timing.start_time)) :
-      ({direct_exp_gen:"RD 设计候选",coding:"生成并校验因子代码",running:"训练模型并验证账户",feedback:"与基线对照",record:"保存本轮结果"})[id];
-    step(label,detail,entries.length>0,done,entries.find(e=>e.kind==="start")?.at);
+    (missingRoles ? " · "+missingRoles+" 个角色未交稿" : "")+" · "+queries+" 次查数";
+  const searchDone=!!search?.stop || trace.length>0;
+  const timeline=run.timeline;
+  const {stages,active}=QuantumnFlow.navigation(timeline,teamDetail,reads+" 次读证据 · "+(calls.length-reads)+" 次其他调用");
+  if(timeline){
+    const checkpoint=timeline.last_saved;
+    const name=timeline.stages.find(s=>s.stage===checkpoint?.stage)?.title;
+    const status=node("section",null,"lookup-overview");
+    status.append(node("strong",checkpoint?"最近保存 · 第 "+checkpoint.round+" 轮 · "+name:"本次研究还没有阶段检查点"));
+    status.append(node("p",resumeStage?"可从"+(resumeStage==="1_coding"?"训练与回测":"编写与校验")+"继续本轮，启动时校验检查点签名。":timeline.resume_round?"可从第 "+timeline.resume_round+" 轮归档继续研究。":
+      timeline.resume_batches?"可从已保存的 "+timeline.resume_batches+" 批查数继续。":
+      "尚无可续跑的完整轮次或查数批次。"));
+    for(const step of timeline.stages.filter(s=>s.start||s.end)){
+      status.append(node("p",[step.title,step.start?clockTime(step.start):"开始时间未记录",
+        step.end?clockTime(step.end):"结束时间未记录",step.duration_ms!=null?duration(step.duration_ms):""].filter(Boolean).join("　")));
+    }
+    panes.memory.prepend(status);
   }
-  const active=stages.findLast(s=>s.state==="current")?.id || stages.findLast(s=>s.state==="done")?.id || "team";
   el("stage-now").hidden=true;
   if(search || calls.length) {
     const card=node("section",null,"lookup-overview");
@@ -1118,10 +1119,9 @@ function renderProgress(run, live) {
     body.append(section);
   }
   if(!panes.review.childElementCount)panes.review.append(node("p","尚未收到研究评审。完成训练与回测后，这里会显示采纳决定和理由。"));
-  if(!panes.charts.childElementCount)panes.charts.append(node("p","尚无训练或回测数据。"));
   if(!trace.some(e=>e.kind==="tasks"||e.kind==="proposal"))panes.progress.prepend(node("p","RD 尚未生成本轮假设。"));
   const follow=panel.dataset.follow!=="false";
-  selectPane(follow||!panes[panel.dataset.view]?active:panel.dataset.view,follow);
+  selectPane(QuantumnFlow.nextSelection(active,panel.dataset.view,follow),follow);
   body=panes.charts;
   if(anchor){
     const next=Array.from(root.querySelectorAll("details[open][data-key]")).find(d=>d.dataset.key===anchor.dataset.key);

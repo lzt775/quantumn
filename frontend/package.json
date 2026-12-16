@@ -1,8 +1,21 @@
 {
-  "name":"quantumn-workspace",
-  "private":true,
-  "type":"module",
-  "scripts":{"build":"tsc --noEmit && vite build"},
-  "dependencies":{"react":"^19.2.0","react-dom":"^19.2.0"},
-  "devDependencies":{"@types/react":"^19","@types/react-dom":"^19","typescript":"^5.9","vite":"^7.3.0"}
+  "name": "quantumn-workspace",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "echarts": "^6.1.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.9",
+    "vite": "^7.3.0"
+  }
 }

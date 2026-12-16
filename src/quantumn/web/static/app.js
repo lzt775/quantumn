@@ -160,6 +160,7 @@ function sidebar(open){
 }
 $("menu").onclick=()=>sidebar(true);$("veil").onclick=()=>sidebar(false);
 function view(name,title){
+  if(!$("lab").hidden){QuantumnFlow.closeSession();QuantumnFlow.disposeFlow()}
   sidebar(false);
   clearTimeout(watchTimer);watching++;
   for(const id of ["work","library","live"])$(id).setAttribute("aria-pressed",id===name);
@@ -352,49 +353,27 @@ async function openReport(ticker,id){
     if(!toc.children[1])toc.remove();
   }catch(e){if(seq===watching)box.textContent=e.message}
 }
-async function openRun(path){
+function openRun(path){
   view("lab","因子实验");
-  const seq=watching,apiPath="/api/rd/runs/"+path;
   history.replaceState(null,"","/?run="+path);
-  for(const id of ["summary","detail","round-progress","controls","downloads"])$(id).replaceChildren();
+  for(const id of ["summary","detail","round-progress","downloads"])$(id).replaceChildren();
   $("research-progress").hidden=true;$("resume-form").hidden=true;
   $("research-progress").dataset.signature="";
-  $("lab-state").textContent="读取实验…";
-  let working=false;
-  async function update(){
-    if(seq!==watching||working)return;
-    working=true;
-    try{
-      const run=await api(apiPath);
-      if(seq!==watching)return;
-      const live=!!(run.can_stop||run.can_resume||run.status==="queued"||run.status==="stopping");
-      const status=run.status==="running"&&!live?"inactive":run.status;
-      $("lab-state").replaceChildren(pill(status),node("strong",run.ticker||run.market||"研究详情"));
-      $("controls").replaceChildren(button("← 研究记录",()=>goHome("library")));
-      function control(label,action){
-        const c=button(label,async()=>{
-          c.disabled=true;
-          try{await api(apiPath+"/"+action,{});await update();loadHistory()}
-          catch(e){notice(e.message);c.disabled=false}
-        });
-        $("controls").append(c);
-      }
-      if(run.can_pause)control("暂停","pause");
-      if(run.can_resume)control("继续运行","resume");
-      if(run.can_stop)control("中断实验","stop");
-      if(live){clearTimeout(watchTimer);watchTimer=setTimeout(update,3500)}
+  delete $("research-progress").dataset.run;
+  QuantumnFlow.startSession($("lab-session"),{
+    url:"/api/rd/runs/"+path,labels,api,back:()=>goHome("library"),refresh:loadHistory,
+    display(run,live){
       render(run,live);
       showSync(run);
       if(live)$("resume-form").hidden=true;
-    }catch(e){
-      if(seq===watching)$("lab-state").replaceChildren(node("span",e.message,"problem"),button("重新读取",update));
-    }finally{working=false}
-  }
-  await update();
+    }
+  });
 }
 $("resume-form").onsubmit=async e=>{
   e.preventDefault();const f=e.currentTarget;
-  const payload=f.dataset.kind==="batch"?{research_from:f.dataset.source}:{resume_from:f.dataset.source,rounds:Number($("append-rounds").value)};
+  const payload=f.dataset.kind==="batch"?{research_from:f.dataset.source}:
+    f.dataset.kind==="round"?{resume_from:f.dataset.source,rounds:Number($("append-rounds").value)}:
+    {resume_from:f.dataset.source,resume_stage:f.dataset.kind};
   $("resume-submit").disabled=true;
   try{const job=await api("/api/rd/jobs",{mode:"fin_quant",...payload});openRun(job.mode+"/"+job.run_id);loadHistory()}
   catch(err){notice(err.message)}

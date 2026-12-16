@@ -15,11 +15,12 @@ function researchChartData(run) {
       series:[series("开盘 → 约 09:35",0),series("约 09:35 → 收盘",1)]});
   }
   for (const [workspace, ledger] of Object.entries(progress.accounts || {})) {
+    if(progress.ledgers?.[workspace]?.days?.length)continue;
     const phase = progress.account_phases?.[workspace];
     const test = phase === "valid" ? run.periods?.valid : run.periods?.test;
     const rows = Object.entries(ledger).filter(([date]) => !test || (test[0] <= date && date <= test[1]))
       .sort(([a],[b]) => a.localeCompare(b)).map(([x,y]) => ({x,y}));
-    if (rows.length) charts.push({id:"account-"+workspace,title:"组合权益",unit:"元",axis:"账户交易日",rows,
+    if (rows.length) charts.push({workspace,id:"account-"+workspace,title:"组合权益",unit:"元",axis:"账户交易日",rows,
       note:(phase === "valid" ? "开发验证期" : phase === "frozen" ? "冻结后评估期" : test ? "评估期" : "归档交易日") + "扣费后账户权益 · 工作区 " + workspace.slice(0,8),
       series:["原组合","模型策略","逢高开减仓"].slice(0,rows[0].y.length).map(series)});
   }
@@ -37,7 +38,7 @@ function researchChartData(run) {
     for (const [metric, curves] of groups) {
       const steps = [...new Set(curves.flatMap(c => [...c.points.keys()]))].sort((a,b) => a-b);
       if (!steps.length) continue;
-      charts.push({id:recorder.id+"-"+metric,title:"训练与验证 · "+metric,unit:"",axis:"训练步",numericX:true,
+      charts.push({workspace:recorder.workspace,id:recorder.id+"-"+metric,title:"训练与验证 · "+metric,unit:"",axis:"训练步",numericX:true,
         note:(recorder.params?.["model.class"] || "Qlib") + " · 训练记录 " + recorder.id.slice(0,8),
         rows:steps.map(x => ({x,y:curves.map(c => c.points.get(x) ?? null)})),
         series:curves.map((c,i) => series(c.name,i))});
@@ -57,109 +58,53 @@ function researchChartData(run) {
   return charts;
 }
 
-function renderResearchCharts(parent, run, previous) {
-  const charts = researchChartData(run);
-  if (!charts.length) {
-    parent.append(node("p","尚未记录可绘制的分段收益、训练指标或回测结果。"));
-    return false;
-  }
-  const choice = node("select",undefined,"chart-choice");
-  choice.setAttribute("aria-label","选择研究图表与记录");
-  for (const chart of charts) {
-    const source = chart.id.startsWith("account-") || chart.numericX ? " · " + chart.note.split(" · ").at(-1) : "";
-    choice.append(new Option(chart.title + source, chart.id));
-  }
-  if (charts.some(c => c.id === previous)) choice.value = previous;
-  else if (!charts.some(c => c.id === "auction") && charts.some(c => c.numericX)) choice.value = charts.find(c => c.numericX).id;
-  const article = node("article",undefined,"rd-plot");
-  if (charts.length > 1) parent.append(choice);
-  parent.append(article);
-  function draw() {
-    const c = charts[choice.selectedIndex];
-    const {rows,series} = c;
-    article.replaceChildren(node("h3", c.title),node("small", c.note));
-    const legend = node("div",undefined,"plot-legend");
-    for (const s of series) {
-      const label = node("span",s.name);
-      label.style.setProperty("--swatch",s.color);
-      legend.append(label);
-    }
-    article.append(legend);
-    const ns = "http://www.w3.org/2000/svg";
-    function svgNode(name,attrs,text) {
-      const n = document.createElementNS(ns,name);
-      for (const [k,v] of Object.entries(attrs)) n.setAttribute(k,v);
-      if (text !== undefined) n.textContent=text;
-      return n;
-    }
-    const w = matchMedia("(max-width:700px)").matches ? 410 : 900;
-    const h=238, left=72,right=w-22,top=14,bottom=h-32;
-    const svg=svgNode("svg",{viewBox:"0 0 "+w+" "+h,role:"img",tabindex:0,"aria-label":c.title+"，左右方向键查看数据"});
-    const ys=rows.flatMap(r=>r.y).filter(Number.isFinite);
-    let lo=c.bars ? Math.min(0,...ys) : Math.min(...ys), hi=c.bars ? Math.max(0,...ys) : Math.max(...ys);
-    const pad=(hi-lo || Math.abs(hi)*.05 || 1)*.07;
-    hi+=pad;lo-=pad;
-    const y = v => bottom-(v-lo)/(hi-lo)*(bottom-top);
-    const slot=(right-left)/rows.length;
-    const x = i => c.numericX && rows.length>1
-      ? left+(right-left)*(rows[i].x-rows[0].x)/(rows.at(-1).x-rows[0].x)
-      : left+(i+.5)*slot;
-    const fmt = v => v==null ? "—" : v.toLocaleString("zh-CN",{maximumSignificantDigits:5});
-    for(let i=0;i<5;i++) {
-      const v=lo+(hi-lo)*i/4, py=y(v);
-      svg.append(svgNode("line",{x1:left,x2:right,y1:py,y2:py,stroke:"#304551","stroke-dasharray":"3 5"}),
-        svgNode("text",{x:left-7,y:py+4,"text-anchor":"end"},v.toLocaleString("zh-CN",{maximumSignificantDigits:3})));
-    }
-    if(lo<0 && hi>0) svg.append(svgNode("line",{x1:left,x2:right,y1:y(0),y2:y(0),stroke:"#8c9eaa"}));
-    for(const i of new Set([0,Math.floor((rows.length-1)/2),rows.length-1]))
-      svg.append(svgNode("text",{x:x(i),y:bottom+21,"text-anchor":i===0?"start":i===rows.length-1?"end":"middle"},String(rows[i].x)));
-    series.forEach((s,j)=>{
-      let path="", connected=false;
-      const bw=Math.min(slot*.75/series.length,18);
-      rows.forEach((r,i)=>{
-        const v=r.y[j]; if(!Number.isFinite(v)){connected=false;return;}
-        if(c.bars) {
-          svg.append(svgNode("rect",{x:x(i)+(j-series.length/2)*bw,y:Math.min(y(v),y(0)),width:bw*.9,height:Math.max(1,Math.abs(y(v)-y(0))),fill:s.color,rx:1}));
-        } else {
-          path+=(connected?" L":" M")+x(i)+" "+y(v);connected=true;
-          if(rows.length===1 || (!Number.isFinite(rows[i-1]?.y[j]) && !Number.isFinite(rows[i+1]?.y[j])))
-            svg.append(svgNode("circle",{cx:x(i),cy:y(v),r:3,fill:s.color}));
-        }
-      });
-      if(path) svg.append(svgNode("path",{d:path,stroke:s.color,"stroke-width":2,fill:"none","vector-effect":"non-scaling-stroke"}));
+function accountCharts(workspace, ledger) {
+  const {initial,days,kind}=ledger;
+  const names=["原组合","模型策略","逢高开减仓"].slice(0,initial.length);
+  const colors=["#7c8da8","#5347de","#c77616"];
+  const peaks=initial.slice(), costs=initial.map(()=>0);
+  const minDraw=initial.map(()=>0);
+  const values=days.map(day=>{
+    const nav=day.equity.map((value,i)=>value/initial[i]);
+    const draw=day.equity.map((value,i)=>{
+      peaks[i]=Math.max(peaks[i],value);
+      const v=(value/peaks[i]-1)*100;
+      minDraw[i]=Math.min(minDraw[i],v);
+      costs[i]+=day.cost[i];
+      return v;
     });
-    const cursor=svgNode("line",{y1:top,y2:bottom,stroke:"#b1c0cc","stroke-dasharray":"2 4"});
-    svg.append(cursor);
-    const readout=node("div",undefined,"plot-readout");
-    let index=rows.length-1;
-    function inspect(i) {
-      index=Math.max(0,Math.min(rows.length-1,i));
-      cursor.setAttribute("x1",x(index));cursor.setAttribute("x2",x(index));
-      readout.replaceChildren(node("strong",c.axis+" "+rows[index].x));
-      series.forEach((s,j)=>readout.append(node("span",s.name+"　"+fmt(rows[index].y[j])+c.unit)));
-    }
-    svg.onpointermove=e=>{
-      const point=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
-      let closest=0;for(let i=1;i<rows.length;i++) if(Math.abs(x(i)-point.x)<Math.abs(x(closest)-point.x)) closest=i;
-      inspect(closest);
-    };
-    svg.onkeydown=e=>{
-      if(e.key==="ArrowLeft" || e.key==="ArrowRight"){e.preventDefault();inspect(index+(e.key==="ArrowLeft"?-1:1));}
-    };
-    article.append(node("small",c.unit ? "纵轴 · "+c.unit : "纵轴 · "+c.title.split(" · ").at(-1)),svg,readout);
-    inspect(index);
-    const raw=fold(article,"查看图表数据 · "+rows.length+" 行");
-    const table=node("table",undefined,"segment-stats");
-    const header=table.createTHead().insertRow();
-    for (const name of [c.axis,...series.map(s=>s.name)]) header.append(node("th",name));
-    const body=table.createTBody();
-    for (const r of rows) {
-      const row=body.insertRow();row.append(node("th",String(r.x)));
-      for (const v of r.y) row.append(node("td",v==null?"—":String(v)));
-    }
-    raw.append(table);
+    const excess=nav.map((v,i)=>(nav[1]-v)*100).filter((_,i)=>i!==1);
+    return {...day,nav,draw,excess,cumulative:costs.slice()};
+  });
+  const charts=[];
+  function add(key,title,unit,note,labels=names,inks=colors,bars=false) {
+    charts.push({id:key+"-"+workspace,workspace,title,unit,note,bars,axis:"交易日",
+      series:labels.map((name,i)=>({name,color:inks[i]})),
+      rows:values.map(v=>({x:v.date,y:v[key]}))});
   }
-  choice.onchange=draw;draw();
-  if (!charts.some(c=>c.numericX)) parent.append(node("p","本次记录尚无分训练步的指标。", "hint"));
-  return true;
+  add("nav","累计净值","","期初权益归一为 1，曲线从首个交易日收盘起算，已扣费。");
+  add("excess","收益差"," 个百分点","模型策略的累计扣费收益减去对照账户同期收益。",
+    ["相对原组合","相对逢高开减仓"].slice(0,initial.length-1),[colors[1],colors[2]]);
+  add("draw","回撤","%","按各账户从期初起的历史最高权益计算。");
+  add("cumulative","累计费用"," 元","包含日常调仓和机动仓的手续费与滑点，已计入权益。");
+  if(kind==="daily"){
+    add("exposure","仓位","%","按日末现金占比计算组合持仓比例。");
+    add("turnover","换手","%","按模拟器交易日账本记录。",names,colors,true);
+  }else{
+    add("orders","机动仓成交"," 份","仅显示额外成交，负数表示卖出。",names,colors,true);
+  }
+  add("equity","账户权益"," 元","各账户每日收盘时的组合权益。");
+  const summary=names.map((name,i)=>({name,initial:initial[i],net:(values.at(-1).nav[i]-1)*100,
+    draw:minDraw[i],cost:costs[i],end:values.at(-1).equity[i]}));
+  return {charts,summary,days,kind,changed:days.filter(x=>x.changed).length};
+}
+
+function performanceData(run) {
+  const progress=run.progress||{};
+  const books=Object.entries(progress.ledgers||{}).map(([id,book])=>({
+    id,phase:book.phase,error:book.error,...(book.days?.length?accountCharts(id,book):{})
+  }));
+  const order=(progress.recorders||[]).map(r=>r.workspace);
+  books.sort((a,b)=>Number(b.phase==="frozen")-Number(a.phase==="frozen")||order.lastIndexOf(b.id)-order.lastIndexOf(a.id));
+  return {books,charts:researchChartData(run),recorders:(progress.recorders||[]).length};
 }

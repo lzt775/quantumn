@@ -7,13 +7,13 @@
   <link rel="icon" href="/assets/favicon.svg">
   <link rel="stylesheet" href="/assets/rd.css?v=reader2">
   <link rel="stylesheet" href="/assets/home.css">
-  <link rel="stylesheet" href="/assets/workflow.css">
-  <script defer src="/assets/workflow.js"></script>
+  <link rel="stylesheet" href="/assets/workflow.css?v=session2">
+  <script defer src="/assets/workflow.js?v=session2"></script>
   <script defer src="/assets/katex.min.js"></script>
   <script defer src="/assets/rd-report.js?v=reader2"></script>
-  <script defer src="/assets/rd-charts.js"></script>
-  <script defer src="/assets/rd.js?v=reader2"></script>
-  <script defer src="/assets/app.js"></script>
+  <script defer src="/assets/rd-charts.js?v=performance1"></script>
+  <script defer src="/assets/rd.js?v=session2"></script>
+  <script defer src="/assets/app.js?v=session2"></script>
 </head>
 <body>
   <aside id="rail">
@@ -57,7 +57,7 @@
     </div>
     <section id="output" hidden tabindex="-1"></section>
     <section id="lab" hidden>
-      <div class="line"><div id="lab-state"></div><div class="actions" id="controls"></div></div>
+      <div id="lab-session"></div>
       <form id="resume-form" hidden><label id="resume-label" for="append-rounds">追加轮数</label><input id="append-rounds" type="number" min="1" required value="1"><button id="resume-submit">继续研究</button></form>
       <div id="summary"></div>
       <section id="research-progress" class="sheet" hidden>
