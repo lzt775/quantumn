@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import re
 import shutil
@@ -599,7 +599,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
 
         def observe_node(number, node, feedback=None):
             log_stage(os.environ["QUANTUMN_TRACE_DB"], trace_id, f"round.{number}.{node}")
-            event = dict(round=number, node=node)
+            event = dict(round=number, node=node, at=datetime.now(timezone.utc).isoformat())
             if feedback is not None:
                 event["feedback"] = feedback
                 meta["research_rounds"][-1]["feedback"] = feedback

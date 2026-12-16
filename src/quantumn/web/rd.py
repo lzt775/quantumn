@@ -22,6 +22,7 @@ from quantumn.rd_options import ResearchOptions
 from quantumn.rd_history import RUN_ID, checkpoint
 from quantumn.research_followups import evidence_brief
 from quantumn.web.rd_progress import snapshot as research_progress
+from quantumn.web.rd_timeline import timeline
 from quantumn.web.rd_pause import identity, pause_tree, resume_tree
 
 
@@ -274,6 +275,8 @@ def rd_router(outputs, jobs, base_config, handlers=None):
         result = describe(folder, mode, detail=True)
         with controls:
             control_state(result, folder, task)
+        if mode == "fin_quant":
+            result["timeline"] = timeline(folder, result)
         return result
 
     @router.post("/runs/{mode}/{rid}/stop")

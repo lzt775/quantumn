@@ -17,6 +17,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any, Callable, Optional, Union, cast
 
 import psutil
@@ -429,8 +430,18 @@ class LoopBase:
             RD_Agent_TIMER_wrapper.timer.update_remain_time()
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("wb") as f:
-            secure_pickle_dump(self, f)
+        # The dashboard can inspect this directory while the worker is writing.
+        # A killed worker must never leave a partially published checkpoint.
+        with NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as f:
+            temporary = Path(f.name)
+        try:
+            with temporary.open("wb") as f:
+                secure_pickle_dump(self, f)
+                f.flush()
+                os.fsync(f.fileno())
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     def truncate_session_folder(self, li: int, si: int) -> None:
         """

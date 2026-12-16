@@ -9,7 +9,7 @@ RUN_ID = re.compile(r"\d{8}T\d{6}(?:\d{6})?Z(?:_[a-f0-9]{8})?")
 
 def checkpoint(folder):
     paths = (folder / "trace" / "__session__").glob("*/4_record")
-    return max((p for p in paths if p.parent.name.isdigit() and p.is_file()),
+    return max((p for p in paths if p.parent.name.isdigit() and p.is_file() and p.stat().st_size),
                key=lambda p: int(p.parent.name), default=None)
 
 

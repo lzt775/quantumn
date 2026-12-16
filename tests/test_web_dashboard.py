@@ -396,6 +396,8 @@ class WebDashboardTest(unittest.TestCase):
         saved = root / "trace/__session__/0/4_record"
         saved.parent.mkdir(parents=True)
         saved.touch()
+        self.assertEqual(self.client.post("/api/rd/jobs", json=req).status_code, 409)
+        saved.write_bytes(b"complete checkpoint fixture")
         self.assertEqual(self.client.post("/api/rd/jobs", json={**req, "use_history":True}).status_code, 422)
         with patch("quantumn.web.rd.interpreter", return_value=sys.executable), \
                 patch("quantumn.web.service.JobManager.run_process", return_value=CompletedProcess([],0)) as launch:
