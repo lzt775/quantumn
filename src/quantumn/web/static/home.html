@@ -1,112 +1,15 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Quantumn · 研究工作台</title>
-  <link rel="icon" href="/assets/favicon.svg">
-  <link rel="stylesheet" href="/assets/rd.css?v=reader2">
-  <link rel="stylesheet" href="/assets/home.css">
-  <link rel="stylesheet" href="/assets/workflow.css?v=session2">
-  <script defer src="/assets/workflow.js?v=session2"></script>
-  <script defer src="/assets/katex.min.js"></script>
-  <script defer src="/assets/rd-report.js?v=reader2"></script>
-  <script defer src="/assets/rd-charts.js?v=performance1"></script>
-  <script defer src="/assets/rd.js?v=session2"></script>
-  <script defer src="/assets/app.js?v=session2"></script>
-</head>
-<body>
-  <aside id="rail">
-    <a href="/" class="logo"><svg width="35" height="35" viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#5b50e6"/><circle cx="17" cy="17" r="9.5" stroke="white" stroke-width="3.6"/><path d="m17 20 10 8" stroke="#c4c2ff" stroke-linecap="round" stroke-width="4"/></svg>Quantumn</a>
-    <button id="new" class="primary"><i data-icon="plus"></i>新建研究</button>
-    <nav aria-label="工作空间">
-      <button id="work" aria-pressed="true"><i data-icon="grid"></i>工作台</button>
-      <button id="library"><i data-icon="history"></i>研究记录</button>
-      <button id="live"><i data-icon="pulse"></i>进行中<span id="badge">0</span></button>
-    </nav>
-    <div class="rail-group"><small>近期研究</small><div id="recent"></div></div>
-    <div class="rail-foot">
-      <button id="manage"><i data-icon="tools"></i>数据与工具</button>
-      <button id="compare"><i data-icon="chart"></i>因子对比</button>
-      <div class="identity"><b>Q</b><div><strong>个人工作区</strong><small>本地运行</small></div></div>
-    </div>
-  </aside>
-  <button hidden id="veil" aria-label="关闭侧栏"></button>
-  <main id="desk">
-    <header><button id="menu" aria-label="打开侧栏"><i data-icon="menu"></i></button><h1 id="heading">研究工作台</h1><span id="today"></span><span id="online">本地环境</span></header>
-    <div id="intro">
-      <form id="composer">
-        <div class="compose-main">
-          <div class="entry"><i data-icon="spark"></i><textarea id="question" required maxlength="1200" rows="2" aria-label="研究问题" placeholder="想研究什么？输入标的或研究问题…"></textarea></div>
-          <div class="line toolbar">
-            <div class="actions">
-              <label class="pick"><i data-icon="route"></i><select id="mode" aria-label="任务类型"><option value="auto">自动识别</option><option value="data">数据查询</option><option value="analysis">行情分析</option><option value="deep_research">深度调研</option><option value="experiment">因子实验</option></select></label>
-              <button type="button" id="advanced"><i data-icon="sliders"></i>研究设置</button>
-              <small id="dates-label"></small>
-            </div>
-            <button id="submit" class="primary" disabled>开始研究 <i data-icon="arrow"></i></button>
-          </div>
-        </div>
-        <div id="plan" hidden><div class="line"><strong id="engine"></strong><span id="cost"></span></div><div id="flow"></div><div id="note" role="status"></div></div>
-      </form>
-      <div class="examples"><span>试试</span><button data-demo="0">行情与折溢价</button><button data-demo="1">半导体产业链</button><button data-demo="2">高开减仓因子</button></div>
-      <section class="watchlist">
-        <div class="line"><h2>市场跟踪</h2><small id="asof">本地收盘快照</small></div>
-        <div id="quotes"></div>
-      </section>
-    </div>
-    <section id="output" hidden tabindex="-1"></section>
-    <section id="lab" hidden>
-      <div id="lab-session"></div>
-      <form id="resume-form" hidden><label id="resume-label" for="append-rounds">追加轮数</label><input id="append-rounds" type="number" min="1" required value="1"><button id="resume-submit">继续研究</button></form>
-      <div id="summary"></div>
-      <section id="research-progress" class="sheet" hidden>
-        <div class="line"><h2>研究进度</h2><small id="progress-count"></small></div>
-        <div id="stage-now"></div><small id="progress-sync"></small><div id="workflow"></div><div id="round-progress"></div>
-      </section>
-      <section class="sheet"><div class="line"><h2 id="result-title">实验结果</h2><div id="downloads"></div></div><div id="detail"></div></section>
-    </section>
-    <section id="activity">
-      <div class="line"><h2 id="list-label">最近研究</h2><div class="actions"><label class="search"><i data-icon="search"></i><input id="filter" placeholder="搜索标的或问题" aria-label="搜索研究记录" type="search"></label><button id="refresh" aria-label="刷新研究记录" title="刷新"><i data-icon="refresh"></i></button></div></div>
-      <div id="types" role="group" aria-label="筛选研究记录"></div>
-      <div id="records"></div>
-      <div class="line pager"><small id="total"></small><div class="actions"><button id="back">上一页</button><button id="forward">下一页</button></div></div>
-    </section>
-  </main>
-  <dialog id="settings">
-    <div class="line"><h2>研究设置</h2><button id="close-settings" class="primary">完成</button></div>
-    <p id="scope-hint"></p>
-    <div class="fields">
-      <label>研究标的<input id="symbol" placeholder="从问题识别，如 SH600519"></label>
-      <label class="dates">开始日期<input id="start" type="date" required></label>
-      <label class="dates">截止日期<input id="end" type="date" required></label>
-      <label id="depth-field">持仓下钻数量<input id="depth" type="number" min="0" max="10" value="3"></label>
-    </div>
-    <div id="report-options" hidden>
-      <h3>ETF 报告</h3>
-      <div class="fields">
-        <label>报告类型<select id="report-mode"><option value="deep">深度归因</option><option value="daily">收盘日报</option><option value="evidence">数据检查</option><option value="review">到期复盘</option><option value="compare">策略对照</option></select></label>
-        <label>多空辩论轮数<input id="debate" type="number" min="1" value="1" required></label>
-        <label>风险评审轮数<input id="risk" type="number" min="1" value="1" required></label>
-      </div>
-    </div>
-    <div class="trial" hidden>
-      <h3>实验方案</h3>
-      <div class="fields">
-        <label>补查方式<select id="planner"><option value="native">RD 自主查数</option><option value="deepagents">Deep Agents</option></select></label>
-        <label>探索轮数<input id="rounds" type="number" min="1" value="1" required></label>
-        <label>分析师并发数<input id="analyst-workers" type="number" min="1" max="7" value="3" required></label>
-        <label>因子并发数<input id="factor-workers" type="number" min="1" max="8" value="2" required></label>
-        <label>研究方向<select id="direction"><option value="bandit">自动调度</option><option value="llm">模型选择</option><option value="factor">仅因子</option><option value="model">仅模型</option><option value="random">随机探索</option></select></label>
-        <label>训练方式<select id="trainer"><option value="official">默认方案</option><option value="rd">RD 选择</option><option value="group">分组检验</option><option value="linear">线性回归</option><option value="ridge">岭回归</option><option value="elastic">弹性网络</option><option value="logistic">逻辑回归</option><option value="forest">随机森林</option><option value="lightgbm">LightGBM</option></select></label>
-        <label>验证方式<select id="validation"><option value="holdout">固定区间</option><option value="rd">RD 选择</option><option value="rolling">滚动窗口</option><option value="expanding">扩展窗口</option></select></label>
-        <label id="horizon-field">预测交易日<input id="horizon" type="number" min="1" max="60" value="1"></label>
-      </div>
-      <label class="check"><input id="memory" type="checkbox">参考同范围和预测期限的历史研究</label>
-    </div>
-    <div id="tool-picker"><div class="line"><h3>可用数据集</h3><button id="reset-tools">恢复自动</button></div><div id="choices"></div></div>
-  </dialog>
-  <dialog id="utility"><div class="line"><h2 id="util-title"></h2><button id="dismiss">关闭</button></div><div id="util-body"></div></dialog>
-  <div role="status" hidden id="toast"></div>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Quantumn · 研究工作台</title>
+    <link rel="icon" href="/assets/favicon.svg" />
+    <link rel="stylesheet" href="/assets/app.css?v=279d9e6d0652" />
+    <script defer src="/assets/app.js?v=279d9e6d0652"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>请启用 JavaScript 使用研究工作台。</noscript>
+  </body>
 </html>

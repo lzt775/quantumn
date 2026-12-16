@@ -1,25 +1,139 @@
-#workflow{margin:0 0 20px;color:#202840;font-size:14px}
-.wf-top,.wf-top>div{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
-.wf-top{justify-content:space-between;margin:8px 0 16px}
-.wf-top b{font-size:18px}
-.wf-top span,.wf-meta{color:#626e86}
-#workflow button{background:white;border:1px solid #e2e6ef;border-radius:9px;padding:8px 12px;font:inherit;color:inherit;cursor:pointer}
-#workflow button:hover{background:#f7f8ff;border-color:#928bf1}
-#workflow button[aria-pressed=true]{background:#efefff;color:#483dc2;border-color:#8882ed}
-.wf-track{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
-#workflow .wf-track button,#workflow .wf-task-list button{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:8px;padding:13px 9px;min-width:0}
-.wf-track span{display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px}
-.wf-track i{font:600 11px/20px system-ui;text-align:center;border-radius:50%;width:20px;background:#edf0f6;color:#647188}
-.wf-track .wf-done i{background:#d5f6ea;color:#08745b}
-.wf-track .wf-current i{background:#574ae6;color:white}
-#workflow small{font-size:12px;line-height:1.45;color:#647188}
-.wf-meta{margin:16px 0;font-size:13px}
-.wf-factors{display:grid;grid-template-columns:minmax(170px,25%) minmax(0,1fr);border:1px solid #e2e6ef;border-radius:12px;overflow:hidden}
-.wf-task-list{background:#f7f8fc;padding:9px}
-#workflow .wf-task-list button{width:100%;margin:4px 0;overflow-wrap:anywhere}
-.wf-factors article{padding:16px 20px;min-width:0;line-height:1.65}
-.wf-factors h3{margin-top:0}
-.wf-event{display:grid;grid-template-columns:90px 1fr 1fr;gap:5px;border-top:1px solid #edf0f6;padding:8px 0}
-.wf-event time{font-variant-numeric:tabular-nums;color:#69728a}
-@media(max-width:1150px){.wf-track{grid-template-columns:repeat(4,minmax(0,1fr))}}
-@media(max-width:680px){.wf-track{grid-template-columns:repeat(2,minmax(0,1fr))}.wf-factors{grid-template-columns:1fr}.wf-top>div{gap:6px}}
+#workflow {
+  margin: 0 0 20px;
+  color: #202840;
+  font-size: 14px;
+}
+.wf-top,
+.wf-top > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.wf-top {
+  justify-content: space-between;
+  margin: 8px 0 16px;
+}
+.wf-top b {
+  font-size: 18px;
+}
+.wf-top span,
+.wf-meta {
+  color: #626e86;
+}
+#workflow button {
+  background: white;
+  border: 1px solid #e2e6ef;
+  border-radius: 9px;
+  padding: 8px 12px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+#workflow button:hover {
+  background: #f7f8ff;
+  border-color: #928bf1;
+}
+#workflow button[aria-pressed='true'] {
+  background: #efefff;
+  color: #483dc2;
+  border-color: #8882ed;
+}
+.wf-track {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+#workflow .wf-track button,
+#workflow .wf-task-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 8px;
+  padding: 13px 9px;
+  min-width: 0;
+}
+.wf-track span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.wf-track i {
+  font: 600 11px/20px system-ui;
+  text-align: center;
+  border-radius: 50%;
+  width: 20px;
+  background: #edf0f6;
+  color: #647188;
+}
+.wf-track .wf-done i {
+  background: #d5f6ea;
+  color: #08745b;
+}
+.wf-track .wf-current i {
+  background: #574ae6;
+  color: white;
+}
+#workflow small {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #647188;
+}
+.wf-meta {
+  margin: 16px 0;
+  font-size: 13px;
+}
+.wf-factors {
+  display: grid;
+  grid-template-columns: minmax(170px, 25%) minmax(0, 1fr);
+  border: 1px solid #e2e6ef;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.wf-task-list {
+  background: #f7f8fc;
+  padding: 9px;
+}
+#workflow .wf-task-list button {
+  width: 100%;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.wf-factors article {
+  padding: 16px 20px;
+  min-width: 0;
+  line-height: 1.65;
+}
+.wf-factors h3 {
+  margin-top: 0;
+}
+.wf-event {
+  display: grid;
+  grid-template-columns: 90px 1fr 1fr;
+  gap: 5px;
+  border-top: 1px solid #edf0f6;
+  padding: 8px 0;
+}
+.wf-event time {
+  font-variant-numeric: tabular-nums;
+  color: #69728a;
+}
+@media (max-width: 1150px) {
+  .wf-track {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 680px) {
+  .wf-track {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wf-factors {
+    grid-template-columns: 1fr;
+  }
+  .wf-top > div {
+    gap: 6px;
+  }
+}

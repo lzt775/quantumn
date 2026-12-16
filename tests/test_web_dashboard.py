@@ -102,6 +102,11 @@ class WebDashboardTest(unittest.TestCase):
         page = self.client.get("/")
         self.assertEqual(page.status_code, 200)
         self.assertIn("研究工作台", page.text)
+        self.assertIn('id="root"', page.text)
+        self.assertEqual(page.text.count("<script "), 1)
+        self.assertRegex(page.text, r'/assets/app\.js\?v=[a-f0-9]{12}')
+        self.assertRegex(page.text, r'/assets/app\.css\?v=[a-f0-9]{12}')
+        self.assertEqual(self.client.get("/assets/app.css").status_code, 200)
         self.assertEqual(self.client.get("/assets/app.js").status_code, 200)
         meta = self.client.get("/api/meta").json()
         self.assertIn("momentum", {item["name"] for item in meta["factors"]})
@@ -131,7 +136,7 @@ class WebDashboardTest(unittest.TestCase):
             self.assertIn(key, client.get("/api/research/activity").text)
 
     def test_etf_evidence_job_and_report_files(self):
-        self.assertIn('id="settings"', self.client.get("/").text)
+        self.assertIn("default_day", self.client.get("/api/etf/options").json())
         self.assertIn("588170", self.client.get("/api/etf/options").json()["tickers"])
         params = {"day": "2024-01-02", "mode": "evidence", "ticker": "588170"}
         with patch.dict(os.environ, {"ETF_RESEARCH_PYTHON": sys.executable}):
@@ -266,7 +271,7 @@ class WebDashboardTest(unittest.TestCase):
     def test_rd_partial_review_keeps_backtest_accessible(self):
         from subprocess import CompletedProcess
 
-        self.assertIn('id="research-progress"', self.client.get("/").text)
+        self.assertEqual(self.client.get("/api/rd/runs").status_code, 200)
         self.assertEqual(self.client.post("/api/rd/jobs", json={"rounds": 4}).status_code, 422)
 
         def simulate(job_id, cmd, **kwargs):

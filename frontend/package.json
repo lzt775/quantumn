@@ -3,18 +3,24 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && vite build",
-    "test": "npm run build && node --test test/*.test.mjs"
+    "build": "tsc --noEmit && vite build && node publish.mjs",
+    "test": "npm run build && node --experimental-strip-types --test test/*.test.mjs"
   },
   "dependencies": {
     "echarts": "^6.1.0",
+    "katex": "^0.19.1",
+    "lucide-react": "^1.93.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@types/katex": "^0.16.8",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "jsdom": "^26.1.0",
+    "prettier": "^3.10.3",
     "typescript": "^5.9",
     "vite": "^7.3.0"
   }

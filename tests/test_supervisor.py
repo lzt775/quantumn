@@ -19,7 +19,7 @@ class SupervisorTest(TestCase):
                 patch.object(jobs,"run_process",return_value=SimpleNamespace(returncode=0)) as process:
             body = dict(mode="experiment",question="研究588170高开因子",planner="deepagents",
                         start="2026-01-01",end="2026-12-14")
-            self.assertIn("deepagents",client.get("/").text)
+            self.assertEqual(client.post("/api/research/plan", json=body).json()["planner"],"deepagents")
             res = client.post("/api/research/jobs",json=body)
             self.assertEqual(res.status_code,202,res.text)
             submit.call_args.args[0]("fixture")

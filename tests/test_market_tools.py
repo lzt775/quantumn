@@ -60,6 +60,6 @@ class MarketToolsTest(TestCase):
         from fastapi.testclient import TestClient
         from quantumn.web.app import create_app
         with TestClient(create_app()) as client:
-            self.assertIn('id="choices"',client.get("/").text)
+            self.assertIn("daily", {t["id"] for t in client.get("/api/tools").json()["tools"]})
             self.assertIn("daily", {t["id"] for t in client.get("/api/tools").json()["tools"]})
             self.assertEqual(client.get("/api/tools/daily?symbol=000001&start=2026-01-01&end=2026-01-02").status_code,422)
