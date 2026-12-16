@@ -12,7 +12,8 @@ class MarketToolsTest(TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name)/"qlib"
+        self.root.mkdir()
         for folder in ("calendars", "instruments"):
             (self.root / folder).mkdir()
         for file in ("day", "day_future"):

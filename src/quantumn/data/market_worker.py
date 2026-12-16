@@ -23,6 +23,14 @@ def fetch(tool, symbol, start, end):
         return issuer_frame(tool, code, start, end)
     if tool == "holdings":
         return ak.fund_portfolio_hold_em(symbol=code, date=start[:4])
+    if tool == "us_daily":
+        return ak.stock_us_hist_sina(symbol=symbol,period="daily",adjust="")
+    if tool == "business":
+        return ak.stock_zygc_em(symbol=symbol)
+    if tool == "industry":
+        from datetime import date
+        return ak.stock_industry_change_cninfo(symbol=code,start_date="19900101",
+                                               end_date=date.today().strftime("%Y%m%d"))
     statement = {"income": "利润表", "balance": "资产负债表", "cashflow": "现金流量表"}[tool]
     return ak.stock_financial_report_sina(symbol=symbol.lower(), indicator=statement)
 

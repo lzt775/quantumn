@@ -24,6 +24,8 @@ class Request(BaseModel):
 
 def resolve(code):
     code = code.strip().upper()
+    if code.startswith("US."):
+        return normalize(code,us=True)
     if re.fullmatch(r"\d{6}", code):
         if code.startswith(("5", "6")):
             return "SH"+code
@@ -36,8 +38,25 @@ def plan(req):
     q = req.question.strip()
     if not q or req.start > req.end:
         raise ValueError("请填写研究问题并检查日期区间")
-    found = re.findall(r"(?<![A-Za-z0-9])(?:SH|SZ)?\d{6}(?:\.(?:SH|SZ))?(?![A-Za-z0-9])", q.upper())
-    symbol = resolve(req.symbol) if req.symbol.strip() else resolve(found[0] if found else "")
+    found = re.findall(r"(?<![A-Za-z0-9])(?:US\.[A-Z]{1,6}|(?:SH|SZ)?\d{6}(?:\.(?:SH|SZ))?)(?![A-Za-z0-9])", q.upper())
+    raw = req.symbol.strip() or (found[0] if found else "")
+    if not raw and re.search("CPI|PMI|PPI|美债|美国国债|FOMC|通胀|美联储|采购经理",q,re.I) and req.mode in ("auto","data"):
+        keys = []
+        if re.search("中国|国内|我国",q) and re.search("通胀|CPI",q,re.I):
+            keys.append("cn_cpi")
+        if re.search("PPI",q,re.I) and "美国" not in q:
+            keys.append("cn_ppi")
+        if re.search("PMI|采购经理",q,re.I) and "美国" not in q:
+            keys.append("cn_pmi")
+        if re.search("美债|美国国债",q):
+            keys.append("treasury")
+        if re.search("美联储|FOMC|美国.*(?:通胀|CPI)",q,re.I):
+            keys.append("macro")
+        if keys:
+            return dict(symbol="SH000300",mode="data",engine="tools",question=q,tools=keys,
+                        steps=[TOOLS[k].title for k in keys],drill=0,note="宏观序列为全市场数据，沪深 300 仅作查询上下文。")
+    symbol = normalize(raw,us=True) if re.fullmatch("[A-Za-z]{1,6}",raw) else resolve(raw)
+    us = symbol.isalpha()
     if any(code != symbol[2:] and resolve(code) != symbol for code in found):
         raise ValueError("问题与所选代码不一致。多标的实验请在 RD 实验室选择股票池")
     fund = symbol.startswith(("SH5", "SZ15", "SZ16", "SZ18"))
@@ -54,10 +73,16 @@ def plan(req):
     if req.planner == "deepagents" and mode not in ("experiment","deep_research"):
         raise ValueError("使用 Deep Agents 请指定 deep_research 或 experiment 模式")
     base = dict(symbol=symbol, mode=mode, question=q)
+    if us:
+        if mode=="experiment" or set(req.tools)-{"us_daily"}:
+            raise ValueError("当前美股标的支持日线调研，未接入美股实验与交易日历")
+        if mode!="deep_research":
+            return dict(**base,engine="tools",tools=["us_daily"],steps=["美股日线"],drill=0,
+                        note=TOOLS["us_daily"].note)
     if mode == "deep_research":
         if set(req.tools) - TOOLS.keys():
             raise ValueError("工具不在目录内")
-        return dict(**base, engine="deepagents", tools=list(dict.fromkeys(req.tools or TOOLS)),
+        return dict(**base, engine="deepagents", tools=list(dict.fromkeys(req.tools or (["us_daily"] if us else TOOLS))),
                     steps=["制定调查计划", "分派专业调查", "核对原始回执", "综合研究报告"],
                     note="调用模型。限定查询日期和工具，可下钻持仓和成分股，不启动训练或回测。")
     if mode == "experiment":
@@ -87,6 +112,20 @@ def plan(req):
     }
     keys = list(dict.fromkeys(req.tools or [k for k,v in choices.items() if re.search(v,q,re.I)]))
     if not req.tools:
+        if not index:
+            if re.search("行业|产业链|同行",q):
+                keys.append("industry")
+            if re.search("主营|业务构成|产业链|产品收入",q):
+                keys.append("business")
+        domestic = re.search("国内|中国|我国",q)
+        if domestic and not re.search("美国|美联储|FOMC",q,re.I) and "macro" in keys:
+            keys.remove("macro")
+        if domestic and re.search("通胀|CPI",q,re.I):
+            keys.append("cn_cpi")
+        if re.search("PPI",q,re.I) and (domestic or "美国" not in q):
+            keys.append("cn_ppi")
+        if re.search("PMI|采购经理",q,re.I) and (domestic or "美国" not in q):
+            keys.append("cn_pmi")
         if "前复权" in q or "后复权" in q:
             keys = [k for k in keys if k!="daily"]
             keys.extend(k for word,k in (("前复权","qfq"),("后复权","hfq")) if word in q)
@@ -102,8 +141,16 @@ def plan(req):
         keys = ["daily"]
     if any(k not in TOOLS for k in keys):
         raise ValueError("不支持的工具")
-    if fund and "news" in keys:
-        keys = list(dict.fromkeys("holdings" if k=="news" else k for k in keys))
-    return dict(**base, engine="tools", tools=keys, steps=[TOOLS[k].title for k in keys],
-                drill=req.depth if "holdings" in keys and (mode=="analysis" or "新闻" in q or "资讯" in q) else 0,
+    follow = []
+    if fund:
+        follow = [k for k in keys if k in ("news","industry","business","income","balance","cashflow")]
+        if follow:
+            keys = list(dict.fromkeys("holdings" if k in follow else k for k in keys))
+        elif mode=="analysis" and not req.tools:
+            follow = ["news"]
+    steps = [TOOLS[k].title for k in keys]
+    if follow and req.depth:
+        steps.append(f"前 {req.depth} 只沪深持仓 · " + "、".join(TOOLS[k].title for k in follow))
+    return dict(**base, engine="tools", tools=keys, steps=steps, follow=follow,
+                drill=req.depth if follow else 0,
                 note="程序查数和统计，不调用模型。仅展示可核对的观察，不判断因果。")

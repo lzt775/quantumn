@@ -36,19 +36,22 @@ def graph(root, req, submit, progress):
             latest = max(row["date"] for row in rows)
             candidates = sorted((r for r in rows if r["date"] == latest),
                                 key=lambda r: float(r.get("占净值比例") or 0), reverse=True)
+            targets = set()
+            follow = state["plan"]["follow"]
             for row in candidates:
-                if len([t for t in todo if t[0]=="news"]) >= state["plan"]["drill"]:
+                if len(targets) >= state["plan"]["drill"]:
                     break
                 code = str(row["股票代码"]).zfill(6)
-                if not code.startswith(("60","68","00","30")):
+                if not code.isdigit() or code=="000000" or not code.startswith(("60","68","00","30")):
                     continue
                 target = resolve(("SH" if code.startswith("6") else "SZ")+code)
-                if ("news", target) not in todo:
-                    todo.append(("news", target))
-            notes.append(f"按 {latest} 披露持仓的权重选择沪深股票查新闻。季度末不代表公告日，仅用于回溯调查。")
+                if target not in targets:
+                    targets.add(target)
+                    todo.extend((tool,target) for tool in follow)
+            notes.append(f"按 {latest} 持仓权重选取 {len(targets)} 只沪深股票。季度末不代表公告日，仅用于回溯调查。")
         if key=="daily" and any(r.get("basis_warning") for r in rows):
             notes.append(f"{symbol} 场内价格存在跳变，暂不计算不复权区间涨跌幅。")
-        elif key in ("daily","local","nav","qfq","hfq") and len(rows)>1:
+        elif key in ("daily","local","nav","qfq","hfq","us_daily") and len(rows)>1:
             field = "unit_nav" if key=="nav" else "close"
             first,last = rows[0],rows[-1]
             if first[field] > 0:
@@ -70,5 +73,6 @@ def graph(root, req, submit, progress):
 
 
 def execute(root, req, plan, submit, progress):
+    tasks = len(plan.get("tools",[])) + plan.get("drill",0)*len(plan.get("follow",[]))
     return graph(root,req,submit,progress).invoke(dict(plan=plan, evidence=[], findings=[]),
-                                                  {"recursion_limit": 60})
+                                                  {"recursion_limit": 2*tasks+6})

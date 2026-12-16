@@ -1,5 +1,6 @@
 """Market-wide observations. Quote dates and publication times have distinct meanings."""
 import csv
+from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
 from io import StringIO
 import math
@@ -10,6 +11,30 @@ from bs4 import BeautifulSoup
 import requests
 
 from .etf_sessions import SHANGHAI
+
+
+def china_series(tool):
+    columns = {
+        "cn_cpi":{"NATIONAL_SAME":"cpi_yoy_pct","NATIONAL_SEQUENTIAL":"cpi_mom_pct"},
+        "cn_ppi":{"BASE_SAME":"ppi_yoy_pct","BASE":"ppi_index"},
+        "cn_pmi":{"MAKE_INDEX":"manufacturing_pmi","NMAKE_INDEX":"nonmanufacturing_pmi"},
+    }[tool]
+    name = tool.removeprefix("cn_")
+    response = requests.get("https://datacenter-web.eastmoney.com/api/data/v1/get",params={
+        "reportName":"RPT_ECONOMY_"+name.upper(),"columns":"REPORT_DATE,TIME,"+",".join(columns),
+        "sortColumns":"REPORT_DATE","sortTypes":"-1","pageSize":2000,"pageNumber":1,
+        "source":"WEB","client":"WEB"},timeout=(5,15))
+    response.raise_for_status()
+    result = response.json()["result"]
+    if int(result.get("pages",1))>1:
+        raise ValueError("宏观序列分页未取全")
+    for row in result["data"]:
+        d = date.fromisoformat(row["REPORT_DATE"][:10])
+        fields = {alias:float(row[k]) if row[k] not in (None,"") else None for k,alias in columns.items()}
+        if any(v is not None and not math.isfinite(v) for v in fields.values()):
+            raise ValueError("宏观序列包含非有效数值")
+        yield dict(date=d.replace(day=monthrange(d.year,d.month)[1]).isoformat(),**fields,
+                   reference_month=d.isoformat()[:7],published=None,source=f"https://data.eastmoney.com/cjsj/{name}.html")
 
 
 def yields(year):

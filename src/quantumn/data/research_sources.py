@@ -71,7 +71,26 @@ def disclosure_rows(tool, symbol, start, end):
         reason = proc.stderr.strip().splitlines()[-1:] or ["worker stopped"]
         raise ValueError("数据进程异常 · " + reason[0].split(":")[0][:80])
     for row in json.loads(proc.stdout):
-        if tool == "holdings":
+        if tool == "industry":
+            if str(row["证券代码"]).zfill(6) != symbol[2:]:
+                raise ValueError("行业归属代码不匹配")
+            day = date.fromisoformat(row["变更日期"][:10]).isoformat()
+            row = {"分类标准":row["分类标准"],"行业编码":row["行业编码"],
+                   "行业门类":row.get("行业门类"),"行业大类":row.get("行业大类"),**row}
+        elif tool == "business":
+            if str(row["股票代码"]).zfill(6) != symbol[2:]:
+                raise ValueError("主营构成代码不匹配")
+            day = date.fromisoformat(row["报告日期"][:10]).isoformat()
+            for field in ("收入比例","成本比例","利润比例","毛利率"):
+                value = row.pop(field,None)
+                row[field+"（%）"] = None if value is None else round(value*100,6)
+        elif tool == "us_daily":
+            day = date.fromisoformat(row.pop("date")[:10]).isoformat()
+            op,hi,lo,cl = [float(row[k]) for k in ("open","high","low","close")]
+            if not all(map(math.isfinite,(op,hi,lo,cl))) or not 0<lo<=min(op,cl)<=max(op,cl)<=hi:
+                continue
+            row.update(adjustment="raw",currency="USD",source=f"https://stock.finance.sina.com.cn/usstock/quotes/{symbol}.html")
+        elif tool == "holdings":
             year, q = re.search(r"(\d{4})年([1-4])季度", row["季度"]).groups()
             day = year + ("-03-31", "-06-30", "-09-30", "-12-31")[int(q) - 1]
         elif tool == "news":
@@ -120,6 +139,9 @@ def fund_announcements(code, start, end):
 
 
 def fetch(root, tool, symbol, start, end, source):
+    if tool.startswith("cn_"):
+        from .macro import china_series
+        return list(china_series(tool))
     if tool == "news" and source == "sina":
         from .news_history import history
         return history(symbol,start,end)

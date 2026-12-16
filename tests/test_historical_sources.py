@@ -1,5 +1,6 @@
 from datetime import date
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock,patch
 
@@ -15,6 +16,11 @@ def article(day, title):
 
 
 class HistoricalSources(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)/"qlib"
+
     @patch("quantumn.data.news_history.page")
     def test_seek_cross_page_boundary(self, page):
         pages = {1:[article("2026-09-01","a")],2:[article("2026-08-31","b")],
@@ -27,7 +33,7 @@ class HistoricalSources(TestCase):
     def test_merge_preserves_sources(self, fetch):
         fetch.side_effect=[[article("2026-08-21","a")],
                            [article("2026-08-21","a"),article("2026-07-07","b")]]
-        r=query(Path("."),"news","SH688019","2026-07-07","2026-08-21")
+        r=query(self.root,"news","SH688019","2026-07-07","2026-08-21")
         self.assertEqual([row["provider"] for row in r["rows"]],["sina","eastmoney"])
         self.assertEqual(len(r["attempts"]),2)
 
@@ -54,6 +60,6 @@ class HistoricalSources(TestCase):
         import json
         run.return_value=Mock(returncode=0,stdout=json.dumps([{"公告日期":"20261031","报告日":"20260930",
                                                               "营业收入":0,"净利润":1}]))
-        response=query(Path("."),"income","SH688012","2026-10-01","2026-10-31")
+        response=query(self.root,"income","SH688012","2026-10-01","2026-10-31")
         self.assertEqual(response["status"],"partial")
         self.assertEqual(response["rows"][0]["缺失核心字段"],"归属于母公司所有者的净利润")

@@ -98,7 +98,7 @@ class Workspace:
     def investigate(self, tool: str, symbol: str = "") -> dict:
         """在指定日期内查询金融数据。默认研究标的，也可传已查到的持仓或成分代码如 SH600519。"""
         try:
-            code = normalize(symbol) if symbol else self.route["symbol"]
+            code = normalize(symbol,us=tool=="us_daily") if symbol else self.route["symbol"]
         except ValueError as exc:
             return {"error":str(exc)}
         with self.lock:

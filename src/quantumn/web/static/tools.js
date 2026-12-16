@@ -4,6 +4,8 @@ const names = {archive:'本地事件档案',fed:'美联储',treasury:'美国财�
 const statuses = {success:'查询成功',partial:'覆盖不完整',outside_coverage:'超出覆盖',no_match:'无匹配记录',
   unavailable:'渠道异常',permission_denied:'无权限',rate_limited:'渠道限流'};
 const fields = {symbol:'证券代码',date:'日期',time:'时间',open:'开盘',high:'最高',low:'最低',close:'收盘',
+  currency:'币种',reference_month:'统计月份',cpi_yoy_pct:'CPI 同比（%）',cpi_mom_pct:'CPI 环比（%）',
+  ppi_yoy_pct:'PPI 同比（%）',ppi_index:'PPI 指数',manufacturing_pmi:'制造业 PMI',nonmanufacturing_pmi:'非制造业 PMI',
   volume:'成交量',amount:'成交额',unit_nav:'单位净值',source:'来源',provider:'渠道',since:'纳入日期',
   subscriptions:'申购（份）',redemptions:'赎回（份）',net_subscriptions:'净申购（份）',closing_shares:'期末总份额（份）',
   assets_cny:'净资产（元）',raw_10k:'来源原值（万份）',adjustment:'复权口径',obtained_at:'快照取得时间',
@@ -15,9 +17,11 @@ const size = 30;
 function setup() {
   const t = tools.find(x=>x.id===$('tool').value);
   $('source').replaceChildren(new Option('自动选择','auto'), ...t.sources.map(s=>new Option(names[s],s)));
+  const globalSeries = ['macro','treasury','cn_cpi','cn_ppi','cn_pmi'].includes(t.id);
   $('symbol').value = t.example;
-  $('from').hidden = t.id==='members';
-  $('refresh-field').hidden = t.id!=='shares';
+  $('symbol').parentElement.hidden = globalSeries;
+  $('from').hidden = ['members','industry'].includes(t.id);
+  $('refresh-field').hidden = !t.cacheable;
   $('refresh').checked = false;
   $('hint').textContent = t.note+(t.id==='shares'?' 首次按日下载，长区间可能需要数分钟。':'');
 }
@@ -48,7 +52,8 @@ function table() {
   $('next').disabled=(page+1)*size>=result.count;
 }
 function chart() {
-  const rows=result.rows, key=result.tool==='treasury'?'us10y_pct':['shares','flows'].includes(result.tool)?'closing_shares':result.tool==='nav'?'unit_nav':'close';
+  const rows=result.rows, key=({cn_cpi:'cpi_yoy_pct',cn_ppi:'ppi_yoy_pct',cn_pmi:'manufacturing_pmi',
+    treasury:'us10y_pct',shares:'closing_shares',flows:'closing_shares',nav:'unit_nav'})[result.tool]||'close';
   $('visual').hidden=rows.length<2 || !rows.every(r=>Number.isFinite(r[key]));
   if($('visual').hidden) return;
   const svg=document.querySelector('#visual svg');
@@ -93,8 +98,9 @@ form.onsubmit=async e=>{
   const t=tools.find(v=>v.id===$('tool').value);
   const end=$('end').value;
   const params=new URLSearchParams({symbol:$('symbol').value,source:$('source').value,start:t.id==='members'?end:$('start').value,end});
-  if(t.id==='shares' && $('refresh').checked) params.set('refresh','true');
-  $('title').textContent=t.title+' · '+params.get('symbol');
+  if($('from').hidden) params.set('start',end);
+  if(t.cacheable && $('refresh').checked) params.set('refresh','true');
+  $('title').textContent=t.title+($('symbol').parentElement.hidden?'':' · '+params.get('symbol'));
   $('results').hidden=true;
   $('status').textContent='查询中…';
   $('info').textContent=t.note;
@@ -107,7 +113,8 @@ form.onsubmit=async e=>{
     $('info').textContent=result.count+' 条记录  ·  '+result.window.join(' 至 ')+'  ·  获取于 '+result.obtained_at+'\n'+result.note;
     $('alerts').textContent=result.warnings.join('\n');
     $('attempts').textContent=result.attempts.map(a=>[names[a.source],a.window.join(' 至 '),statuses[a.status],
-      a.error??a.count+' 条',a.returned_range?'渠道返回 '+a.returned_range.join(' 至 '):''].join('  ')).join('\n');
+      a.error??a.count+' 条',a.returned_range?'渠道返回 '+a.returned_range.join(' 至 '):'',
+      a.cache?({hit:'缓存命中',live:'实时获取',stale:'更新失败，使用旧快照'})[a.cache]+' '+a.obtained_at:''].join('  ')).join('\n');
     page=0;raw(false);table();chart();
     $('results').hidden=false;
   }catch(err){$('status').textContent='查询失败';$('info').textContent=err.message}

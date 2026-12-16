@@ -8,6 +8,7 @@ import subprocess
 import requests
 
 from quantumn.data.etf_sessions import SHANGHAI
+from quantumn.data.provider_cache import CACHEABLE, retrieve
 from quantumn.data.research_sources import POOLS, calendar, fetch
 
 
@@ -21,6 +22,12 @@ class Tool:
 
 TOOLS = {
     "daily": Tool("日线行情", "SH600519", ("tencent", "eastmoney"), "在线不复权；自动模式按交易日补缺。"),
+    "us_daily": Tool("美股日线","NVDA",("sina",),"美元、不复权、美国交易日。不能把同日美国收盘价用于 A 股开盘决策。"),
+    "industry": Tool("公司行业归属","SH688012",("cninfo",),"按截止日为每套分类标准保留最近一条变更。日期为变更日，不保证当时已披露或该标准仍在维护。"),
+    "business": Tool("主营业务构成","SH688012",("eastmoney",),"按报告期筛选。行业、产品、地域为不同口径，不能跨类别求和，不能据此确认具体客户。"),
+    "cn_cpi": Tool("中国 CPI","SH000300",("eastmoney",),"全国 CPI 同比及环比，按统计月末筛选，非发布日期。"),
+    "cn_ppi": Tool("中国 PPI","SH000300",("eastmoney",),"工业品出厂价格指数及同比，按统计月末筛选，非发布日期。"),
+    "cn_pmi": Tool("中国 PMI","SH000300",("eastmoney",),"制造业和非制造业 PMI，按统计月末筛选，非发布日期。"),
     "shares": Tool("上交所每日 ETF 份额","SH510300",("sse",),"原值为万份，换算为份后可能有舍入差。按交易日缓存全市场快照。份额变化可能包含拆分，不能直接当作净申购。"),
     "flows": Tool("基金报告期申赎","SH510300",("eastmoney",),"按期间截止日筛选，单位为份。空值表示未披露，净申购为申购减赎回。无公告时点，仅供回溯。"),
     "qfq": Tool("前复权日线","SH600519",("tencent","eastmoney"),"按来源当前前复权口径回溯，不代表历史当时可见的成交价。"),
@@ -41,11 +48,16 @@ TOOLS = {
 
 
 def catalog():
-    return [dict(id=k, **asdict(v)) for k, v in TOOLS.items()]
+    return [dict(id=k, cacheable=k in CACHEABLE or k=="shares", **asdict(v)) for k, v in TOOLS.items()]
 
 
-def normalize(value):
+def normalize(value, *, us=False):
     code = value.strip().upper()
+    if us:
+        code = code.removeprefix("US.")
+        if not re.fullmatch("[A-Z]{1,6}",code):
+            raise ValueError("美股代码示例 NVDA 或 US.ASML")
+        return code
     match = re.fullmatch(r"(\d{6})\.(SH|SZ)", code)
     if match:
         code = match[2] + match[1]
@@ -55,7 +67,7 @@ def normalize(value):
 
 
 def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
-    symbol = normalize(symbol)
+    symbol = normalize(symbol,us=tool=="us_daily")
     spec = TOOLS.get(tool)
     if not spec or (source != "auto" and source not in spec.sources):
         raise ValueError("工具或数据渠道不匹配")
@@ -70,7 +82,7 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
         raise ValueError("指数请查询原始日线")
     if tool in ("nav", "holdings", "fund_announcements","flows") and not symbol.startswith(("SH5", "SZ15", "SZ16", "SZ18")):
         raise ValueError("请使用沪深上市基金代码")
-    if tool in ("disclosures", "income", "balance", "cashflow", "news") and not symbol.startswith(
+    if tool in ("disclosures", "income", "balance", "cashflow", "news","industry","business") and not symbol.startswith(
             ("SH60", "SH68", "SZ00", "SZ30")):
         raise ValueError("请使用沪深 A 股代码")
     warnings, attempts, records = [], [], []
@@ -118,7 +130,20 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
                     if errors:
                         attempt["errors"] = errors
                 else:
-                    raw = fetch(root, tool, symbol, left, right, provider)
+                    raw = retrieve(root,tool,symbol,left,right,provider,
+                                   lambda:fetch(root,tool,symbol,left,right,provider),attempt,refresh)
+                    if attempt.get("cache")=="stale":
+                        warnings.append("渠道更新失败，使用上次快照，取得时间见渠道记录")
+                if tool=="industry":
+                    latest = {}
+                    for row in sorted(raw,key=lambda r:r["date"]):
+                        if row["date"]<=right:
+                            latest[row["分类标准编码"]] = row
+                    raw = list(latest.values())
+                if tool in ("us_daily","business","cn_cpi","cn_ppi","cn_pmi") and raw:
+                    first,last = min(r["date"] for r in raw),max(r["date"] for r in raw)
+                    attempt["returned_range"] = [first,last]
+                    outside = right < first or left > last
                 if raw and tool == "flows":
                     attempt["returned_range"] = [min(r["date"] for r in raw),max(r["date"] for r in raw)]
                     outside = right < attempt["returned_range"][0]
@@ -132,7 +157,7 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
                     outside = right < first
                     if left < first and tool=="minutes":
                         warnings.append("渠道仅返回近期样本，起始日覆盖不足")
-                rows = [r for r in raw if tool == "members" or left <= r["date"] <= right]
+                rows = [r for r in raw if tool in ("members","industry") or left <= r["date"] <= right]
                 if tool in ("daily","qfq","hfq"):
                     basis = "raw" if tool=="daily" else tool
                     rows = [dict(r,adjustment=basis) for r in rows]
@@ -202,7 +227,7 @@ def main():
     for arg in ("symbol", "start", "end"):
         parser.add_argument(arg)
     parser.add_argument("--source", default="auto")
-    parser.add_argument("--refresh",action="store_true",help="重新获取上交所份额快照")
+    parser.add_argument("--refresh",action="store_true",help="跳过本地缓存，重新获取来源数据")
     args = parser.parse_args()
     result = query(load_config(ROOT / "configs/research.toml").data_dir, **vars(args))
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
