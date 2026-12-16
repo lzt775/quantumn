@@ -386,6 +386,33 @@ class WebDashboardTest(unittest.TestCase):
         history = self.client.get("/api/rd/runs").json()
         self.assertEqual(next(item for item in history if item["id"] == rid)["strategy_mode"], "joint")
 
+    def test_stage_resume_is_pinned_to_stopped_source(self):
+        rid = "20251216T073417Z_aaabbbcc"
+        root = self.root / "outputs/rdagent_fin_quant" / rid
+        session = root / "trace/__session__/0"
+        session.mkdir(parents=True)
+        (session/"1_coding").write_bytes(b"checkpoint fixture")
+        request = dict(mode="fin_quant",resume_from=rid,resume_stage="1_coding")
+        meta = dict(status="running",research_rounds=[dict(round=1,proposal={"idea":"x"})],
+                    training_effective={"trainer":"ridge"})
+        (root/"run.json").write_text(json.dumps(meta))
+        self.assertEqual(self.client.post("/api/rd/jobs",json=request).status_code,409)
+        (root/"cancelled").touch()
+        detail = self.client.get("/api/rd/runs/fin_quant/"+rid).json()
+        self.assertEqual(detail["timeline"]["resume_stage"],"1_coding")
+        self.assertEqual(self.client.post("/api/rd/jobs",json=dict(request,resume_stage="0_direct_exp_gen")).status_code,409)
+        with patch("quantumn.web.rd.interpreter",return_value=sys.executable), \
+                patch("quantumn.web.service.JobManager.run_process",return_value=subprocess.CompletedProcess([],0)) as launch:
+            job = self.client.post("/api/rd/jobs",json=request).json()
+            for _ in range(100):
+                if self.client.get("/api/jobs/"+job["id"]).json()["status"]=="completed":
+                    break
+                time.sleep(.02)
+            cmd = launch.call_args.args[1]
+            self.assertEqual(cmd[cmd.index("--resume-stage")+1],"1_coding")
+            self.assertEqual(cmd[cmd.index("--checkpoint-round")+1],"1")
+            self.assertNotEqual(job["run_id"],rid)
+
     def test_resume_pins_completed_round_and_rejects_changed_settings(self):
         from subprocess import CompletedProcess
         rid = "20251124T010000Z_eeeeeeee"

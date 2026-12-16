@@ -105,12 +105,15 @@ def source_version(repo, paths):
 
 def run(destination, rounds, question, config, strategy_mode="joint", trading_python=None, reports_db=None,
         ticker=None, market="csi300", symbols=None, training_options=None, resume_from=None, use_history=False, checkpoint_round=None,
-        opening_gap=False, research_from=None, recheck_trading_from=None, planner="native"):
+        opening_gap=False, research_from=None, recheck_trading_from=None, planner="native", resume_stage=None):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     from quantumn.rd_options import ResearchOptions
     from quantumn.rd_history import (RUN_ID, checkpoint, checkpoint_memory, matching_history,
                                      remember_round, memory_prompt, MEMORY_RULE)
     previous = {}
+    from quantumn.rd_resume import partial_checkpoint, carry_stage, isolate_workspaces
+    if resume_stage and (not resume_from or checkpoint_round is None):
+        raise ResumeError("阶段恢复需要来源实验和轮次")
     batch_source = None
     recheck = None
     if recheck_trading_from:
@@ -145,11 +148,13 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         if not RUN_ID.fullmatch(resume_from) or use_history:
             raise ValueError("续跑需要有效的来源实验，且沿用原有研究上下文")
         parent = destination.resolve().parent / resume_from
-        saved = (parent / "trace/__session__" / str(checkpoint_round-1) / "4_record"
+        saved = (parent / "trace/__session__" / str(checkpoint_round-1) / (resume_stage or "4_record")
                  if checkpoint_round is not None else checkpoint(parent))
         if saved is None or not saved.is_file():
             raise ValueError("来源实验没有完整一轮的检查点")
         previous = json.loads((parent / "run.json").read_bytes())
+        if resume_stage and saved != partial_checkpoint(parent,previous):
+            raise ResumeError("来源阶段不匹配或已变化")
         ticker, question = previous.get("ticker"), previous.get("question","")
         market = previous.get("market", ticker or "csi300")
         symbols = market.split(", ") if re.fullmatch(r"[A-Z]{2}\d{6}(?:, [A-Z]{2}\d{6})*", market) else None
@@ -201,7 +206,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
     save()
     try:
         if resume_from:
-            inherited = int(saved.parent.name) + 1
+            inherited = int(saved.parent.name) + (0 if resume_stage else 1)
             meta.update(resume_from=resume_from, inherited_rounds=inherited, rounds=inherited + rounds)
             if "training_reason" in previous:
                 meta["training_reason"] = previous["training_reason"]
@@ -399,6 +404,8 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             instruction += "\n" + MEMORY_RULE + "\n" + json.dumps(prior_research,ensure_ascii=False)
         meta["research_context"] = base_brief.copy()
         meta["research_rounds"] = []
+        if resume_stage:
+            carry_stage(parent,destination,saved,previous,meta)
 
         def analyze_round(number, previous_hypothesis=None, feedback=None):
             brief = dict(base_brief, round=number, previous_hypothesis=previous_hypothesis)
@@ -587,6 +594,8 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                 meta["stage"] = "恢复官方研究检查点"
                 save()
                 loop = QuantRDLoop.load(saved, checkout=destination / "trace")
+                if resume_stage:
+                    isolate_workspaces(loop,inherited,resume_stage,destination)
                 if len(loop.trace.hist) != inherited:
                     raise ResumeError("检查点归档轮数与实验历史不一致")
             else:
@@ -608,8 +617,9 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
 
         async def experiment(number, packet):
             os.environ["QUANTUMN_FACTOR_EVENTS"] = str(destination / "factor_events" / str(number))
-            loop.plan["user_instruction"] = instruction + "\n" + language_instruction
-            loop.plan["research_evidence"] = packet
+            if not resume_stage or number!=inherited+1:
+                loop.plan["user_instruction"] = instruction + "\n" + language_instruction
+                loop.plan["research_evidence"] = packet
             await loop.run(loop_n=number)
             if len(loop.trace.hist) != number:
                 raise RuntimeError(f"RD did not archive round {number}")
@@ -632,7 +642,8 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         try:
             asyncio.run(coordinate(first=inherited + 1, last=meta["rounds"], previous=prior_state,
                                    investigate=analyze_round, supplement=supplement_round,
-                                   prepare=prepare_loop, experiment=experiment, observe=observe_node))
+                                   prepare=prepare_loop, experiment=experiment, observe=observe_node,
+                                   resume_stage=bool(resume_stage)))
         finally:
             logger.remove(sink)
             rdagent_logger.other_storages.remove(progress)
@@ -697,6 +708,7 @@ if __name__ == "__main__":
     parser.add_argument("--research-from")
     parser.add_argument("--recheck-trading-from")
     parser.add_argument("--checkpoint-round", type=int)
+    parser.add_argument("--resume-stage", choices=("0_direct_exp_gen","1_coding"))
     parser.add_argument("--use-history", action="store_true")
     parser.add_argument("--opening-gap", action="store_true")
     parser.add_argument("--strategy-mode", choices=("joint",), default="joint")
@@ -711,4 +723,4 @@ if __name__ == "__main__":
         parser.error("--rounds must be positive")
     run(args.output_dir, args.rounds, args.question, args.config, args.strategy_mode, args.trading_python, args.reports_db,
         args.etf, args.market, args.symbols, args.training_options, args.resume_from, args.use_history, args.checkpoint_round,
-        args.opening_gap, args.research_from, args.recheck_trading_from,args.planner)
+        args.opening_gap, args.research_from, args.recheck_trading_from,args.planner,args.resume_stage)

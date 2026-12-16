@@ -20,6 +20,7 @@ import psutil
 from quantumn.runtime import ROOT, interpreter
 from quantumn.rd_options import ResearchOptions
 from quantumn.rd_history import RUN_ID, checkpoint
+from quantumn.rd_resume import partial_checkpoint
 from quantumn.research_followups import evidence_brief
 from quantumn.web.rd_progress import snapshot as research_progress
 from quantumn.web.rd_timeline import timeline
@@ -48,6 +49,7 @@ class ResearchRequest(BaseModel):
     planner: Literal["native","deepagents"] = "native"
     opening_gap: bool = False
     resume_from: str | None = None
+    resume_stage: Literal["0_direct_exp_gen","1_coding"] | None = None
     research_from: str | None = None
     use_history: bool = False
     training: ResearchOptions = Field(default_factory=ResearchOptions)
@@ -277,6 +279,9 @@ def rd_router(outputs, jobs, base_config, handlers=None):
             control_state(result, folder, task)
         if mode == "fin_quant":
             result["timeline"] = timeline(folder, result)
+            saved = partial_checkpoint(folder,result)
+            if saved and not (result["can_stop"] or result["can_resume"]):
+                result["timeline"]["resume_stage"] = saved.name
         return result
 
     @router.post("/runs/{mode}/{rid}/stop")
@@ -366,10 +371,19 @@ def rd_router(outputs, jobs, base_config, handlers=None):
             raise HTTPException(422, "竞价专项需要 588170 官方因子研究和固定评估区间")
         if (req.resume_from or req.use_history) and req.mode != "fin_quant":
             raise HTTPException(422, "续跑和历史经验用于官方 RD 研究")
+        if req.resume_stage and not req.resume_from:
+            raise HTTPException(422, "阶段恢复需要来源实验")
         if req.resume_from:
-            if req.model_fields_set - {"resume_from","mode","rounds"}:
+            if req.model_fields_set - {"resume_from","mode","rounds","resume_stage"}:
                 raise HTTPException(422, "续跑沿用原实验设置，只需指定追加轮数")
-            selected_checkpoint = checkpoint(directory("fin_quant", req.resume_from))
+            source = directory("fin_quant", req.resume_from)
+            if req.resume_stage:
+                selected_checkpoint = partial_checkpoint(source,read(source/"run.json",{}))
+                if (not selected_checkpoint or selected_checkpoint.name!=req.resume_stage
+                        or external_runner("fin_quant",source) or ("fin_quant",req.resume_from) in jobs.active_rd_jobs()):
+                    raise HTTPException(409, "来源仍在运行或阶段检查点已变化，请刷新实验")
+            else:
+                selected_checkpoint = checkpoint(source)
             if selected_checkpoint is None:
                 raise HTTPException(409, "此实验尚无已归档轮次")
         if req.mode != "fin_quant" and req.rounds > 3:
@@ -430,6 +444,8 @@ def rd_router(outputs, jobs, base_config, handlers=None):
                     cmd.append("--use-history")
                 if req.resume_from:
                     cmd.extend(["--resume-from", req.resume_from, "--checkpoint-round", str(int(selected_checkpoint.parent.name)+1)])
+                    if req.resume_stage:
+                        cmd.extend(["--resume-stage", req.resume_stage])
                 if req.symbols:
                     cmd.extend(["--symbols", *dict.fromkeys(req.symbols)])
                 cmd.extend(["--trading-python", interpreter("tradingagents-cn", "ETF_RESEARCH_PYTHON")])
