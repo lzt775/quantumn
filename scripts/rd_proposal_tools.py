@@ -35,6 +35,9 @@ def tool_catalog(symbol, fields, train):
     bar_schema = bar_parameters(fields)
     bar_schema["properties"]["full_window"] = {"type":"boolean"}
     catalog = {
+        "macro_events": dict(window=train,
+            description="按北京时间查询训练窗口内已归档的美联储决议和美国 CPI 初值，部分覆盖。session 为首个观察日。",
+            arguments={"type":"object","properties":{"start":{"type":"string"},"end":{"type":"string"}}}),
         "read_evidence": READ_EVIDENCE_TOOL,
         "training_bars": {"symbol": symbol, "fields": fields, "window": train,
                           "description": "读取训练期日行情。默认最近40行，full_window=true 保留指定窗口所有行，随后可用 read_evidence 按行查阅。",
@@ -533,6 +536,18 @@ def query_tools(requests, catalog, *, provider, python, database, tickers, symbo
         try:
             if name == "read_evidence" and name in catalog:
                 result = read_evidence(query.get("arguments", query), round_record or {})
+            elif name == "macro_events" and name in catalog:
+                from quantumn.data.macro import archive
+                lo,hi = catalog[name]["window"]
+                args = query.get("arguments", {})
+                start = date.fromisoformat(args.get("start",lo)).isoformat()
+                end = date.fromisoformat(args.get("end",hi)).isoformat()
+                if not lo <= start <= end <= hi:
+                    raise ValueError("日期超出训练窗口")
+                events = [row for row in archive() if start<=row["date"]<=end and row["session"]<=hi]
+                result = dict(events=events,window=[start,end],matched=len(events),source="宏观事件归档",
+                              access="按北京时间公布，日内使用需早于决策；仅部分覆盖",
+                              gap=None if events else "此窗口未匹配已归档事件")
             elif etf_tools is not None and name in etf_tools.catalog:
                 # In auction research a date range ending on the event must respect
                 # the same decision time as an explicit event_day lookup.

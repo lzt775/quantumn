@@ -81,7 +81,18 @@ def disclosure_rows(tool, symbol, start, end):
                 continue
             day = row["公告时间"][:10]
         else:
+            if not row.get("公告日期"):
+                continue
             day = date.fromisoformat(str(row["公告日期"])).isoformat()
+            row["报告期"] = date.fromisoformat(str(row["报告日"])).isoformat()
+            if row["报告期"] > day:
+                raise ValueError("财报报告日晚于披露日期")
+            required = {"income":["营业收入","净利润","归属于母公司所有者的净利润"],
+                        "balance":["资产总计","负债合计"],
+                        "cashflow":["经营活动产生的现金流量净额","投资活动产生的现金流量净额","筹资活动产生的现金流量净额"]}[tool]
+            row = {"报告期":row["报告期"],"类型":row.get("类型"),"币种":row.get("币种"),
+                   **{key:row.get(key) for key in required},
+                   "缺失核心字段":"、".join(k for k in required if row.get(k) is None),**row}
         yield dict(date=day, **row)
 
 
@@ -109,6 +120,15 @@ def fund_announcements(code, start, end):
 
 
 def fetch(root, tool, symbol, start, end, source):
+    if tool == "news" and source == "sina":
+        from .news_history import history
+        return history(symbol,start,end)
+    if tool == "treasury":
+        from .macro import yields
+        return list(yields(int(start[:4])))
+    if tool == "macro":
+        from .macro import archive
+        return archive()
     if tool == "fund_announcements":
         return [dict(date=r["published_date"], **r) for r in fund_announcements(symbol[2:], start, end)]
     if tool == "members":

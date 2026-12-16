@@ -22,4 +22,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "quantumn.web" = ["static/*"]
-"quantumn.data" = ["etf_attribution_events.csv"]
+"quantumn.data" = ["etf_attribution_events.csv", "macro_events.csv"]

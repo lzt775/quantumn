@@ -1,12 +1,14 @@
 const $ = id => document.getElementById(id);
 const form = document.querySelector('form');
-const names = {sse:'上交所',qlib:'本地 Qlib', tencent:'腾讯财经', eastmoney:'东方财富', sina:'新浪财经', cninfo:'巨潮资讯'};
+const names = {archive:'本地事件档案',fed:'美联储',treasury:'美国财政部',sse:'上交所',qlib:'本地 Qlib', tencent:'腾讯财经', eastmoney:'东方财富', sina:'新浪财经', cninfo:'巨潮资讯'};
 const statuses = {success:'查询成功',partial:'覆盖不完整',outside_coverage:'超出覆盖',no_match:'无匹配记录',
   unavailable:'渠道异常',permission_denied:'无权限',rate_limited:'渠道限流'};
 const fields = {symbol:'证券代码',date:'日期',time:'时间',open:'开盘',high:'最高',low:'最低',close:'收盘',
   volume:'成交量',amount:'成交额',unit_nav:'单位净值',source:'来源',provider:'渠道',since:'纳入日期',
   subscriptions:'申购（份）',redemptions:'赎回（份）',net_subscriptions:'净申购（份）',closing_shares:'期末总份额（份）',
   assets_cny:'净资产（元）',raw_10k:'来源原值（万份）',adjustment:'复权口径',obtained_at:'快照取得时间',
+  us2y_pct:'美债 2 年（%）',us10y_pct:'美债 10 年（%）',spread_bp:'10 年减 2 年（基点）',
+  published:'北京时间',session:'A 股观察日',category:'类别',detail:'内容',time_precision:'时间精度',
   basis_warning:'价格跳变',title:'标题',published_date:'公告日',url:'原文'};
 let tools, result, page;
 const size = 30;
@@ -46,7 +48,7 @@ function table() {
   $('next').disabled=(page+1)*size>=result.count;
 }
 function chart() {
-  const rows=result.rows, key=['shares','flows'].includes(result.tool)?'closing_shares':result.tool==='nav'?'unit_nav':'close';
+  const rows=result.rows, key=result.tool==='treasury'?'us10y_pct':['shares','flows'].includes(result.tool)?'closing_shares':result.tool==='nav'?'unit_nav':'close';
   $('visual').hidden=rows.length<2 || !rows.every(r=>Number.isFinite(r[key]));
   if($('visual').hidden) return;
   const svg=document.querySelector('#visual svg');

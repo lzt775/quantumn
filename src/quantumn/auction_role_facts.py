@@ -39,6 +39,10 @@ def role_facts(records):
             if paired is not None:
                 facts[f"{receipt}:down_then_up_days"] = dict(kind="paired", symbol=result.get("symbol"),
                     window=summary["window"], high_opens=summary["high_opens"], count=paired)
+        if tool == "macro_events":
+            for i, row in enumerate(result.get("events", [])):
+                facts[f"{receipt}:event{i + 1}"] = dict(kind="event",event_day=row["session"],
+                    **{k:row.get(k) for k in ("title","category","published","detail","source")})
         if tool == "lookup_news" and args.get("event_day"):
             data = result.get("result", {})
             for i, row in enumerate(data.get("events", []) if isinstance(data, dict) else []):

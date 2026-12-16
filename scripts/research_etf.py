@@ -290,6 +290,8 @@ def main():
                              "debate_rounds": args.debate_rounds, "risk_rounds": args.risk_rounds})
         if "research_audit" in result:
             bundle["research_audit"] = result["research_audit"]
+            for role, issues in result["research_audit"].get("coverage_warnings",{}).items():
+                bundle["gaps"].extend(f"{role} · {issue}" for issue in issues)
             reports = result["reports"]
         else:
             reports = result

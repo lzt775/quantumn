@@ -76,7 +76,7 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
     from app.services.etf_workflow_prompt_template_service import _build_etf_prompt_templates
     from tradingagents.debate_routing import DebateRouting
     from quantumn.data.etf_research_facts import contradicts_financial_totals
-    from quantumn.data.etf_attribution import attribution_conflicts
+    from quantumn.data.etf_attribution import attribution_conflicts, missing_attribution
     from quantumn.research_followups import (contradicted_lookups, contradicted_series_claims, dated_series,
                                              event_receipts, evidence_brief, evidence_link, next_lead,
                                              same_day_product_quotes)
@@ -90,6 +90,7 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
     reports = {}
     earlier_reports = {}
     fact_reviews = {}
+    coverage_warnings = {}
     role_deliveries = {}
     manager_evidence = set()
     turns, tools_used, views = [], {}, {}
@@ -567,6 +568,8 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
             raise ValueError(f"{role} 正文中的财报汇总仍与归档数据不符")
         if issues := attribution_conflicts(answer, bundle, role):
             raise ValueError(f"{role} 归因事实冲突：" + "；".join(issues))
+        if missing := missing_attribution(answer, bundle, role):
+            coverage_warnings[role] = missing
         if quant_tools:
             # Manager/trader/risk roles can gather more receipts inside this call.
             references = role_facts(tools_used)
@@ -727,7 +730,7 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
         return {"reports": reports, "earlier_reports":earlier_reports, "tools": tools_used, "tool_limits": tool_limits,
                 "fact_reviews": fact_reviews, "role_deliveries":role_deliveries}
     return {"reports": reports, "earlier_reports": earlier_reports, "role_deliveries":role_deliveries,
-            "research_audit": {"graph": "TradingAgents-CN", "roles": path,
+            "research_audit": {"graph": "TradingAgents-CN", "roles": path, "coverage_warnings":coverage_warnings,
             "available_tools": {r: toolkit.names(r) for r in (dict.fromkeys(path) if quant_tools else analysts)},
             "tools": tools_used, "tool_limits": tool_limits, "fact_reviews": fact_reviews,
             "debate": turns, "risk_debate": risk_turns, "views": views}}

@@ -204,6 +204,22 @@ def dispatch(scope, fork):
                         items=items, obtained_at=datetime.now().astimezone().isoformat(),
                         access="按公告日期回溯，未提供盘中公开时刻；当日竞价不可使用仅标当日的公告",
                         gap=None if items else "基金公告索引在窗口内无匹配")
+        if name=="stock_news" and code.startswith(("60","68","00","30")):
+            from quantumn.tools.market import query as market_query
+            from quantumn.data.etf_sessions import CALENDAR
+            listed = ("SH" if code.startswith(("60","68")) else "SZ")+code
+            packet = market_query(CALENDAR.parents[1],"news",listed,start,end)
+            items = [row for row in packet["rows"] if visible(
+                row["date"] if row["发布时间"][11:16]=="00:00" else row["发布时间"])]
+            status = packet["status"]
+            if not items and status in ("success","partial"):
+                status = "no_match"
+            return dict(symbol=code,window=[start,end],matched=len(items),event_day=event_day,
+                        cutoff=cutoff.isoformat(),holdings_published=holding_published,
+                        source="东方财富与新浪个股资讯",obtained_at=packet["obtained_at"],
+                        access="按公开日期回建，时刻不明时按日终处理",items=items,status=status,
+                        channels={a["source"]:a["status"] for a in packet["attempts"]},
+                        gap=None if items else "指定时点无可核对的记录，不能据此断言没有事件")
         if name == "stock_disclosures":
             rows = issuer_frame("disclosures", code, start, end)
             fields = ("代码", "公告标题", "公告时间", "公告链接")

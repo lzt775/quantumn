@@ -38,6 +38,8 @@ class QuantResearchTools:
         if role in ("research_manager_v2", "trader_v2", "risk_manager_v2", "bull", "bear", "safe_analyst_v2", "risky", "neutral"):
             return list(self.schemas)
         names = [*ROLE_TOOLS.get(role, ()), *common]
+        if role in ("news_analyst_v2", "market_analyst_v2", "index", "sector", "sentiment"):
+            names.append("macro_events")
         if role in ("news_analyst_v2", "sector", "market_analyst_v2") and self.funds:
             names.append("lookup_filing")
         if role in ("sector", "index"):

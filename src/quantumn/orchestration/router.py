@@ -78,6 +78,7 @@ def plan(req):
         return dict(**base, engine="trading", steps=["行情和基金资料", "Trading 深度分析", "辩论与风险评审"],
                     note="调用模型，生成 ETF 深度报告。")
     choices = {
+        "macro":"利率决议|美联储|通胀|CPI|FOMC|宏观事件","treasury":"美债|美国国债",
         "daily":"日线|行情|走势|涨跌|收盘", "local":"本地|Qlib", "minutes":"分时|分钟",
         "members":"成分|股票池", "nav":"净值", "holdings":"持仓|重仓",
         "fund_announcements" if fund else "disclosures":"公告",

@@ -404,6 +404,8 @@ class LocalETFResearch(unittest.TestCase):
         with closing(sqlite3.connect(self.outputs / "etf_research/reports.sqlite3")) as db:
             bundle = json.loads(db.execute("SELECT evidence FROM etf_research ORDER BY rowid DESC LIMIT 1").fetchone()[0])
         audit = bundle["research_audit"]
+        self.assertIn("news_analyst_v2",audit["coverage_warnings"])
+        self.assertTrue(any("美国利率" in gap for gap in bundle["gaps"]))
         self.assertEqual([x["role"] for x in audit["debate"]], ["bull", "bear"] * 2)
         self.assertEqual([x["role"] for x in audit["risk_debate"]], ["risky", "safe_analyst_v2", "neutral"] * 2)
         self.assertEqual(audit["graph"], "TradingAgents-CN")

@@ -20,6 +20,14 @@ def attribution_events(outputs, ticker, start, cutoff):
             records[key] = dict(family=family, category=category, stage=stage, published=stamp.isoformat(),
                                 session=session, title=title, detail=detail, source=source, **fields)
 
+    from .macro import archive as macro_archive
+    for row in macro_archive():
+        if row["category"] == "美国利率":
+            day = datetime.strptime(row["source"].split("monetary")[-1][:8],"%Y%m%d").date()
+            family,stage = "FOMC-"+day.isoformat(),"决议"
+        else:
+            family,stage = "CPI-"+row["title"].split()[1],"初值公布"
+        add(family,row["category"],stage,row["published"],row["session"],row["title"],row["detail"],row["source"])
     archive = outputs / "etf_fomc"
     for r in read_rows(archive / "windows.csv"):
         if r["etf"] == ticker:
@@ -91,6 +99,12 @@ def attribution_conflicts(text, bundle, role=None):
             fragment = clause[max(0, claim.start()-9):claim.end()]
             if not re.search(r"不能|无法|不可|不足以|并非|没有|未能|难以|不构成|不等于", fragment):
                 problems.append(f"核实“{claim[0]}”：成分股增持只能确认持股变化，期间净申购另需独立证据")
+    return list(dict.fromkeys(problems))
+
+
+def missing_attribution(text, bundle, role):
+    """Missing discussion is a coverage warning, distinct from a false statement."""
+    problems = []
     if role in ("news_analyst_v2", "trader_v2", "research_manager_v2"):
         categories = {e["category"] for e in bundle.get("attribution_events", []) if not e["prior_context"]}
         for category, words in (("美国利率", r"FOMC|美联储|联储|联邦基金"), ("美国通胀", r"CPI|通胀"),

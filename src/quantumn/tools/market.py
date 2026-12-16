@@ -1,6 +1,6 @@
 """One query contract for Python, the CLI and the local dashboard."""
 from dataclasses import dataclass, asdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import json
 import re
 import subprocess
@@ -32,7 +32,9 @@ TOOLS = {
     "fund_announcements": Tool("基金公告", "SH510300", ("eastmoney",), "按公告日期查询，缺少盘中发布时间。"),
     "holdings": Tool("基金股票持仓", "SH510300", ("eastmoney",), "按季度末筛选，季报可能只含前十；不能视为当时已公开。"),
     "disclosures": Tool("公司公告", "SH600519", ("cninfo",), "按公告日期检索，包含原文链接。"),
-    "news": Tool("近期个股新闻", "SZ300750", ("eastmoney",), "近期检索结果，无法证明历史窗口内没有新闻。"),
+    "news": Tool("个股历史新闻", "SH688019", ("eastmoney","sina"), "合并近期与分页资讯，按链接及同日标题去重。属于关联线索，零条不代表没有事件。"),
+    "macro": Tool("美国宏观事件", "SH000300", ("archive","fed"), "按北京时间查询。存档覆盖部分 CPI 和 FOMC，自动模式在线补查美联储决议。市场公共数据，代码仅作研究上下文。"),
+    "treasury": Tool("美国国债收益率", "SH000300", ("treasury",), "美国财政部 2 年及 10 年期收益率，按美国报价日记录，不能用作同日 A 股已知值。"),
     **{key: Tool(label, "SH600519", ("sina",), "按公告日期筛选，保留报告日和更新日期，可能含后续修订。")
        for key, label in (("income", "利润表"), ("balance", "资产负债表"), ("cashflow", "现金流量表"))},
 }
@@ -82,7 +84,7 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
         except (OSError, IndexError):
             warnings.append("缺交易日历，未检查缺日")
     windows = [(start, end)]
-    if tool == "holdings":
+    if tool in ("holdings","treasury"):
         windows = [(max(start, f"{y}-01-01"), min(end, f"{y}-12-31"))
                    for y in range(int(start[:4]), int(end[:4]) + 1)]
     outside = False
@@ -92,7 +94,25 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
             attempt = dict(source=provider, window=[left, right])
             attempts.append(attempt)
             try:
-                if tool == "shares":
+                if provider == "fed":
+                    from quantumn.data.macro import fed_dates, fed_statement
+                    days = fed_dates()
+                    known = {r["source"] for r in records}
+                    raw = []
+                    for day in days:
+                        if not date.fromisoformat(left)-timedelta(days=1) <= day <= date.fromisoformat(right):
+                            continue
+                        if any(url.endswith(f"monetary{day:%Y%m%d}a.htm") for url in known):
+                            continue
+                        try:
+                            statement = fed_statement(day)
+                            sessions = calendar(root,"day_future")
+                            statement["session"] = next((d for d in sessions if d>=statement["date"]),None)
+                            raw.append(statement)
+                        except (OSError,ValueError) as exc:
+                            attempt.setdefault("errors",{})[day.isoformat()] = type(exc).__name__
+                            warnings.append(f"{day} 决议未能核对原文")
+                elif tool == "shares":
                     from quantumn.data.fund_capital import daily_shares
                     raw,errors = daily_shares(root,symbol,sorted(expected),refresh)
                     if errors:
@@ -110,7 +130,7 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
                     first, last = min(r["date"] for r in raw), max(r["date"] for r in raw)
                     attempt["returned_range"] = [first, last]
                     outside = right < first
-                    if left < first:
+                    if left < first and tool=="minutes":
                         warnings.append("渠道仅返回近期样本，起始日覆盖不足")
                 rows = [r for r in raw if tool == "members" or left <= r["date"] <= right]
                 if tool in ("daily","qfq","hfq"):
@@ -131,9 +151,24 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
                     status = {403:"permission_denied", 401:"permission_denied", 429:"rate_limited"}.get(
                         exc.response.status_code, status)
                 attempt.update(status=status, error=str(exc)[:240])
+        if tool in ("news","macro"):
+            continue
         if records and (tool not in ("daily","qfq","hfq") or not expected.difference(r["date"] for r in records)):
             break
-    records.sort(key=lambda r: (r["date"], r.get("time", "")))
+    if tool=="news":
+        from quantumn.data.news_history import unique_news
+        records = list(unique_news(records))
+        ranges = [r["returned_range"] for r in attempts if "returned_range" in r]
+        if ranges:
+            earliest = min(r[0] for r in ranges)
+            outside = end < earliest
+            if start < earliest:
+                warnings.append(f"最早返回 {earliest}，历史起点覆盖不足")
+    if tool=="macro":
+        warnings.append("事件日历为部分覆盖，CPI 未联网补齐，不保证每个发布期都有记录。")
+    if tool in ("income","balance","cashflow") and any(r.get("缺失核心字段") for r in records):
+        warnings.append("部分报表缺少核心字段，未填零，请核对报告类型及披露原文。")
+    records.sort(key=lambda r: (r["date"], r.get("发布时间",r.get("time","")),r.get("报告期","")))
     if tool=="daily" and symbol.startswith(("SH5","SZ15","SZ16","SZ18")):
         for prev, row in zip(records,records[1:]):
             if abs(row["close"]/prev["close"]-1)>0.30:
@@ -145,8 +180,8 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
     errors = [a for a in attempts if "error" in a]
     if missing:
         warnings.append(f"{len(missing)} 个交易日无记录，需核查停牌、上市日期或渠道覆盖")
-    if tool == "holdings" and errors:
-        warnings.append("部分年度持仓查询失败")
+    if tool in ("holdings","news","treasury") and errors:
+        warnings.append("部分渠道或年度查询失败，请查看渠道记录")
     if records:
         status = "partial" if warnings else "success"
     elif len(errors) == len(attempts):
