@@ -398,6 +398,9 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
                 user += "\n可引用的已核验事实\n" + json.dumps(references, ensure_ascii=False)
             system += "\n" + fact_rules
             recovery = dict(role=role, question=bundle["research"]["question"], cutoff=bundle["as_of"],
+                            memory={k:bundle["research"][k] for k in ("memory_rule","prior_research",
+                                    "previous_hypothesis","previous_feedback","previous_handoffs")
+                                    if bundle["research"].get(k)},
                             scope=bundle["ticker"], upstream={p:reports[p] for p in parents}, discussion=list(discussion or ()),
                             upstream_deliveries={p:role_deliveries[p] for p in parents if p in role_deliveries},
                             feature_timing=feature_timing,

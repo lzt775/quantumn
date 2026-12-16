@@ -144,6 +144,9 @@ def planner_prompt(context, limit):
     histories = ("prior_tool_results", "observations")
     narratives = ("trading_proposal", "previous_hypothesis")
     data = {k: v for k, v in context.items() if k not in (*histories, *narratives, "trading_team", "trading_evidence")}
+    if data.get("prior_research"):
+        from quantumn.rd_history import planner_memory
+        data["prior_research"] = planner_memory(data["prior_research"])
     counts = {key: len(context.get(key, [])) for key in histories}
     data["available_entries"] = counts
     for key in histories:
@@ -264,7 +267,8 @@ def hypothesis_handoff(brief, rd_queries):
     """Addressable excerpts for factor generation; the run retains the complete reports and receipts."""
     team = brief["trading_team"]
     reports = team["reports"]
-    context = {k: brief[k] for k in ("question", "ticker", "market", "train", "cutoff", "round") if k in brief}
+    context = {k: brief[k] for k in ("question", "ticker", "market", "train", "cutoff", "round",
+               "previous_feedback","previous_hypothesis","previous_handoffs") if k in brief}
     if search := brief.get("rd_search"):
         context["rd_search"] = {k: search[k] for k in ("relied_on", "reason", "stop", "remaining") if k in search}
     context["trading_proposal"] = reports["research_manager_v2"]

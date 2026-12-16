@@ -259,7 +259,6 @@ function configure() {
   const auction = el("mode").value === "opening_gap";
   const official = el("mode").value === "fin_quant" || nativeETF || auction;
   el("training-options").hidden = auction;
-  el("use-history").closest("label").hidden = auction;
   el("official-fields").hidden = !official;
   const factor = el("direction").value !== "model";
   const selectable = factor && el("trainer").value !== "official";
@@ -630,6 +629,47 @@ function addRoundFactors(section, tasks, run, round, expanded) {
   }
   section.append(grid);
 }
+function renderMemory(body, run, expanded) {
+  const journal=run.research_memory||[], history=run.history_evidence||[];
+  const labels={pending:"待验证",plan_only:"仅参考设计",accepted:"RD 采纳",rejected:"RD 未采纳",no_result:"无有效评测"};
+  function card(h,prior) {
+    const status=h.outcome || (h.decision===true?"accepted":h.decision===false?"rejected":"pending");
+    const item=node("article",undefined,"memory-entry");
+    const top=node("div",undefined,"memory-heading");
+    top.append(node("strong","第 "+h.round+" 轮"),node("span",labels[status] || status));
+    item.append(top);
+    if(prior) recordLink(item,h.run_id+" ↗","/rd?run=fin_quant/"+h.run_id);
+    if(h.known_through)item.append(node("small","参考数据截至 "+h.known_through));
+    if(h.hypothesis||h.plan)item.append(reportParagraph(h.hypothesis||h.plan));
+    if(status==="plan_only")item.append(node("p","仅提供研究思路和已登记公式，未传入结果。"));
+    if(h.reason)item.append(node("strong","评审理由"),reportParagraph(h.reason));
+    if(h.next_hypothesis)item.append(node("strong","下一项检验建议"),reportParagraph(h.next_hypothesis));
+    if(h.repeats?.length)item.append(node("p","相同公式曾出现于 "+h.repeats.map(t=>t.run_id+" 第 "+t.round+" 轮 · "+t.name).join("、")));
+    if(h.followups?.length) {
+      item.append(node("strong","角色提交的检验问题"));
+      for(const t of h.followups)item.append(node("p",(roleNames[t.role]||t.role)+" · "+t.text));
+    }
+    if(h.tasks?.length||h.metrics){
+      const detail=fold(item,"因子与评测明细");
+      detail.dataset.key="memory-"+(h.run_id||"current")+"-"+h.round;
+      detail.open=expanded.has(detail.dataset.key);
+      for(const t of h.tasks||[]){
+        detail.append(node("strong",t.name));
+        if(t.formula)detail.append(factorFormula(t.formula));
+      }
+      if(h.metrics)detail.append(node("pre",h.metrics));
+    }
+    body.append(item);
+  }
+  body.append(node("h3","本次任务 · "+journal.length+" 轮记录"));
+  if(!journal.length)body.append(node("p","暂无逐轮记忆。历史任务仍可在实验结果中查看原记录。"));
+  for(const h of [...journal].reverse())card(h,false);
+  body.append(node("h3","其他任务 · 引用 "+history.length+" 轮"));
+  if(run.history_cutoff)body.append(node("p","本次研究的共同训练截止日为 "+run.history_cutoff+"。历史采纳不代表独立验证。"));
+  if(!history.length)body.append(node("p",run.history_cutoff?"未找到符合时间、范围和实验类型的记录。":"本次没有引入其他任务的研究记忆。"));
+  for(const h of history)card(h,true);
+}
+
 function renderProgress(run, live) {
   const batchResume = !!run.saved_query_batches && !run.can_stop && !run.can_resume && !run.checkpoint_round;
   el("resume-form").hidden = !(run.checkpoint_round || batchResume) || run.mode !== "fin_quant";
@@ -643,7 +683,7 @@ function renderProgress(run, live) {
   if (panel.hidden) return;
   const events = run.progress?.events || [], records = run.progress?.recorders || [];
   const signature = JSON.stringify([run.id, run.status, live, run.stage, run.error, run.source_versions, run.partner_proposal?.idea, run.research_rounds,
-    run.training_effective, run.history_evidence, events, records, run.progress?.accounts, run.archived_auction_check?.summary]);
+    run.training_effective, run.history_evidence, run.research_memory, events, records, run.progress?.accounts, run.archived_auction_check?.summary]);
   if (panel.dataset.signature === signature) return;
   const sameRun = panel.dataset.run === run.id;
   const expanded = new Set(sameRun ? Array.from(root.querySelectorAll("details[open]"), d => d.dataset.key) : []);
@@ -673,6 +713,7 @@ function renderProgress(run, live) {
     charts:"查看历史样本分布。训练指标与账户回测曲线在生成后显示。",
     team:"选择角色，查看它的判断、原文和引用的证据。",
     evidence:"按轮次核对 Trading 和 RD 调用了哪些工具、传了什么参数、拿到了什么数据。",
+    memory:"查看本次研究如何逐轮推进，以及从其他任务沿用了哪些设计和评测结果。",
     settings:"查看启动时的研究问题、数据范围和训练配置。"
   };
   root.append(nav, sectionHint);
@@ -684,7 +725,7 @@ function renderProgress(run, live) {
       buttons[key].setAttribute("aria-pressed", String(key === id));
     }
   }
-  for (const [id,label] of [["progress","实验进度"],["charts","研究图表"],["team","角色意见"],["evidence","数据与证据"],["settings","研究设置"]]) {
+  for (const [id,label] of [["progress","实验进度"],["charts","研究图表"],["team","角色意见"],["evidence","数据与证据"],["memory","研究记忆"],["settings","研究设置"]]) {
     panes[id] = node("div", undefined, "rd-pane");
     buttons[id] = node("button", label);
     buttons[id].type = "button";
@@ -696,19 +737,7 @@ function renderProgress(run, live) {
   selectPane(sameRun && panes[panel.dataset.view] ? panel.dataset.view : "progress");
   let body = panes.settings;
   if (run.resume_from) recordLink(body, "查看来源实验（继承 " + run.inherited_rounds + " 轮）", "/rd?run=fin_quant/" + run.resume_from);
-  if (run.history_evidence) {
-    const d = fold(body, "引用历史实验 · " + run.history_evidence.length + " 条", "");
-    d.dataset.key = "history"; d.open = expanded.has("history");
-    for (const h of run.history_evidence) {
-      recordLink(d, h.run_id + " · 第 " + h.round + " 轮", "/rd?run=fin_quant/" + h.run_id);
-      d.append(reportParagraph(h.hypothesis));
-      for (const task of h.tasks || []) {
-        d.append(node("strong", task.name));
-        if (task.formula) d.append(factorFormula(task.formula));
-      }
-      d.append(node("pre", h.metrics), reportParagraph(h.reason));
-    }
-  }
+  renderMemory(panes.memory, run, expanded);
   body.append(node("h3", "研究问题"), reportParagraph(run.question || "本轮未指定问题"));
   const training = run.training_effective || run.training_requested;
   if (training) {
@@ -1403,7 +1432,7 @@ el("rd-form").onsubmit = async event => {
       ...(["fin_quant","etf_native"].includes(el("mode").value) ? {training, use_history:el("use-history").checked} : {}),
       ...(["fin_quant","etf_native","opening_gap"].includes(el("mode").value) ? {planner:el("research-planner").value} : {}),
       mode:["etf_native","opening_gap"].includes(el("mode").value) ? "fin_quant" : el("mode").value, strategy_mode:el("strategy-mode").value,
-      ...(el("mode").value === "opening_gap" ? {ticker:"588170",opening_gap:true,training:{direction:"factor",trainer:"ridge"}} : {}),
+      ...(el("mode").value === "opening_gap" ? {ticker:"588170",opening_gap:true,use_history:el("use-history").checked,training:{direction:"factor",trainer:"ridge"}} : {}),
       ...(el("mode").value === "etf_native" ? {ticker:el("native-ticker").value} : {}),
       ...(el("mode").value === "fin_quant" ? (el("market").value === "_symbols" ?
         {symbols:el("symbols").value.toUpperCase().split(/[\s,，]+/).filter(Boolean)} : {market:el("market").value}) : {}),

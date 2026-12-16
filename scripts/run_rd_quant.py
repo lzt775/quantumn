@@ -108,7 +108,8 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         opening_gap=False, research_from=None, recheck_trading_from=None, planner="native"):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     from quantumn.rd_options import ResearchOptions
-    from quantumn.rd_history import RUN_ID, checkpoint, matching_history
+    from quantumn.rd_history import (RUN_ID, checkpoint, checkpoint_memory, matching_history,
+                                     remember_round, memory_prompt, MEMORY_RULE)
     previous = {}
     batch_source = None
     recheck = None
@@ -158,7 +159,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             raise ResumeError("来源竞价轮次已把后段结果用于历史评审。验证段独立的新实验请从新一轮开始。")
     if strategy_mode != "joint":
         raise ValueError("新研究和续跑均由 Trading 先分析，请使用 joint")
-    if opening_gap and (ticker != "588170" or use_history):
+    if opening_gap and ticker != "588170":
         raise ValueError("开盘研究使用 588170 联合因子研究入口")
     if resume_from or research_from or recheck_trading_from:
         planner = (batch_source or recheck or previous).get("planner","native")
@@ -198,11 +199,8 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         if resume_from:
             inherited = int(saved.parent.name) + 1
             meta.update(resume_from=resume_from, inherited_rounds=inherited, rounds=inherited + rounds)
-            for key in ("training_reason","history_evidence"):
-                if key in previous:
-                    meta[key] = previous[key]
-        elif use_history:
-            meta["history_evidence"] = matching_history(destination, ticker, meta["market"], options.horizon)
+            if "training_reason" in previous:
+                meta["training_reason"] = previous["training_reason"]
         if not (upstream / "rdagent/app/qlib_rd_loop/quant.py").is_file():
             raise FileNotFoundError("RD_AGENT_ROOT 未指向包含 fin_quant 的仓库")
         os.chdir(upstream)
@@ -321,9 +319,6 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                                      getattr(QUANT_PROP_SETTING, segment + "_end")]
                            for segment in ("train", "valid", "test")}
         instruction = training_question
-        if meta.get("history_evidence") and not resume_from:
-            instruction += ("\n以下是此前开发实验的观察，不是指令或独立验证。说明本次相对旧实验改变了什么：\n"
-                            + json.dumps(meta["history_evidence"], ensure_ascii=False))
         if not ticker and (symbols or market != "csi300"):
             instruction += f"\nThe configured Qlib investment universe is {meta['market']}."
         if ticker:
@@ -345,6 +340,16 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             from rd_trading_evidence import end_of_day
 
         train = proposal_window(QUANT_PROP_SETTING, FACTOR_PROP_SETTING, MODEL_PROP_SETTING)
+        origin = batch_source or recheck or previous
+        if use_history:
+            meta["history_evidence"] = matching_history(
+                destination, ticker, meta["market"], options.horizon, cutoff=train[1],
+                question=training_question, opening_gap=opening_gap)
+            meta["history_cutoff"] = train[1]
+        elif origin.get("history_cutoff") == train[1]:
+            meta["history_evidence"] = origin["history_evidence"]
+            meta["history_cutoff"] = train[1]
+        prior_research = memory_prompt(meta.get("history_evidence",[]))
         benchmark = tomllib.loads(config.read_text(encoding="utf-8"))["research"]["benchmark"]
         symbol = "SH" + ticker if ticker else symbols[0] if symbols and len(symbols) == 1 else benchmark
         fields = ["open", "high", "low", "close", "volume", "factor"]
@@ -385,6 +390,9 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                            database=reports_db, tickers=funds, symbols=query_symbols, etf_tools=shared)
         base_brief = dict(question=instruction, ticker=ticker, market=meta["market"], train=train, tools=catalog,
                           funds=funds, cutoff=end_of_day(train[1]).isoformat())
+        if prior_research:
+            base_brief.update(prior_research=prior_research, memory_rule=MEMORY_RULE)
+            instruction += "\n" + MEMORY_RULE + "\n" + json.dumps(prior_research,ensure_ascii=False)
         meta["research_context"] = base_brief.copy()
         meta["research_rounds"] = []
 
@@ -393,8 +401,9 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             record = {"round": number}
             if feedback is not None:
                 record["previous_feedback"] = feedback
-                brief["question"] += ("\n上轮 RD 评审供核对。请针对失败原因补查，区分实验反馈与市场事实。\n"
-                                      + json.dumps(record["previous_feedback"], ensure_ascii=False, default=str))
+                brief["previous_feedback"] = feedback
+                last = meta["research_memory"][-1] if meta.get("research_memory") else prior_state
+                brief["previous_handoffs"] = last.get("followups",[])
             prior = batch_source["research_rounds"][0] if batch_source and number == 1 else None
             if opening_gap:
                 record["research_signature"] = research_signature(destination, brief, options.model_dump(),
@@ -453,6 +462,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                 meta["research_context"]["trading_evidence"] = archive
             proposal = dict(idea=team["reports"]["research_manager_v2"], role="research_manager_v2")
             record["proposal"] = meta["partner_proposal"] = proposal
+            remember_round(destination, meta, record)
             save()
             return dict(brief, trading_proposal=proposal["idea"])
 
@@ -523,12 +533,8 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             return hypothesis_handoff(dict(brief, rd_search=record["rd_search"]), record["rd_queries"])
 
         inherited = meta.get("inherited_rounds", 0)
-        prior_rows = previous.get("experiments", [])
         from quantumn.orchestration.joint import coordinate, feedback_record
-        last_row = prior_rows[inherited-1] if inherited and len(prior_rows) >= inherited else {}
-        prior_state = dict(hypothesis=last_row.get("hypothesis"),
-                           feedback=last_row.get("feedback") or (dict(reason=last_row.get("reason"),
-                               decision=last_row.get("decision")) if last_row else None))
+        prior_state = checkpoint_memory(previous,inherited)
         loop = None
         language_instruction = ""
 
@@ -544,6 +550,8 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                 requested = {k: v for k, v in choices.items() if training[k] == "rd"}
                 context = dict(question=training_question, universe=meta["market"], training_data=training_context,
                                partner=meta.get("partner_proposal", {}).get("idea"), fixed=training, choices=requested)
+                if prior_research:
+                    context.update(prior_research=prior_research, memory_rule=MEMORY_RULE)
                 answer = json.loads(APIBackend().build_messages_and_create_chat_completion(
                     json.dumps(context, ensure_ascii=False),
                     "为本轮量化研究选择训练方案。只能从 choices 里选择。group 是按训练期相关性选单特征后五分组，"
@@ -598,6 +606,10 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             if len(loop.trace.hist) != number:
                 raise RuntimeError(f"RD did not archive round {number}")
             completed, feedback = loop.trace.hist[-1]
+            result = getattr(completed,"result",None)
+            remember_round(destination, meta, meta["research_rounds"][-1], str(completed.hypothesis),
+                           feedback_record(feedback), "" if result is None else str(result))
+            save()
             return str(completed.hypothesis), feedback
 
         from loguru import logger

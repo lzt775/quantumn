@@ -37,7 +37,8 @@
             <option value="deepagents">Deep Agents 规划与分工</option>
           </select></label>
           <p class="field-help">Trading 先分析，RD 负责假设和实验。深度规划可委派子任务，可能增加模型费用。</p>
-          <label><input type="checkbox" id="use-history">新研究引用同标的、同预测期限的历史实验</label>
+          <label><input type="checkbox" id="use-history">参考同范围、同预测期限、同研究类型的历史实验</label>
+          <p>本次各轮自动衔接。勾选后还会查找其他任务，超出训练截止日的评测结果不会传给模型。</p>
           <details id="training-options"><summary>研究方向、训练与评估</summary>
             <button type="button" class="ghost-button" id="rd-select-training">让 RD 选择方向、训练器和验证方法</button>
             <label>研究方向<select id="direction">

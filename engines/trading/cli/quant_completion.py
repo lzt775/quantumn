@@ -108,6 +108,14 @@ def packet_for_role(context):
 
     size = 1000
     packet = {k: context[k] for k in ("role", "scope", "question", "cutoff") if context.get(k)}
+    if context.get("memory"):
+        memory = context["memory"]
+        packet["research_memory"] = {k:v for k,v in memory.items() if k!="previous_handoffs"}
+        tasks = memory.get("previous_handoffs",[])
+        if context["role"]!="research_manager_v2":
+            tasks = [t for t in tasks if t["role"]==context["role"]]
+        if tasks:
+            packet["research_memory"]["previous_handoffs"] = tasks
     if context.get("previous_report"):
         packet["previous_report"] = clip(context["previous_report"], size)
     for key in ("conflicts", "draft"):
@@ -332,6 +340,9 @@ def _quant_reply(endpoint, headers, model, options, system, role, evidence, spec
             break
         system_text = system + (
             "\n按本角色职责用中文简明交稿，允许短句、列表和公式。证据不足时说明查询范围或缺口。")
+        if '"research_memory":' in evidence:
+            system_text += ("\n历史研究只作设计参考。先核查与本角色有关的上轮问题和竞争解释，"
+                            "说明沿用或改变的理由。不得把旧证据编号和检验结果当作本轮证据。")
         if manager:
             system_text += ('交稿仅返回JSON。提出假设用 {"decision":"propose","hypothesis":"可计算假设",'
                             '"control":"可执行对照","falsifier":"证伪条件","evidence_ids":["实际的E-编号"]}，'

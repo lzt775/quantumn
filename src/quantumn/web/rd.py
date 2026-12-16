@@ -341,7 +341,7 @@ def rd_router(outputs, jobs, base_config, handlers=None):
             if (not saved_query_batches(read(source / "run.json", {})) or checkpoint(source)
                     or external_runner("fin_quant", source) or ("fin_quant",req.research_from) in jobs.active_rd_jobs()):
                 raise HTTPException(409, "来源实验仍在运行或没有可恢复的查数批次")
-        if req.opening_gap and (req.mode != "fin_quant" or req.ticker != "588170" or req.use_history
+        if req.opening_gap and (req.mode != "fin_quant" or req.ticker != "588170"
                                 or req.market or req.symbols or req.training.direction != "factor"
                                 or req.training.model_dump(exclude_defaults=True).keys() - {"direction", "trainer", "tuning"}):
             raise HTTPException(422, "竞价专项需要 588170 官方因子研究和固定评估区间")

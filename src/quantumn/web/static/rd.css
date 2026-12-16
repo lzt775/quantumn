@@ -113,6 +113,12 @@
 .rd-sections button[aria-pressed=true] { color:#96edd5; border-color:#74dabd; background:#16332f; }
 .rd-section-hint { color:#a6bac6; font-size:14px; margin:-8px 0 16px; }
 .rd-pane { min-width:0; }
+.memory-entry {margin:12px 0;padding:16px 18px;border:1px solid #304452;border-radius:10px;background:#101f2b;overflow-wrap:anywhere}
+.memory-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.memory-heading span {color:#98e3d4;background:#173b39;padding:4px 10px;border-radius:6px;font-size:13px}
+.memory-entry small {display:block;color:#a6bac6;margin:8px 0}
+.memory-entry>strong {display:block;color:#a3d6e2;margin-top:12px}
+.memory-entry details {margin-top:12px;padding-top:10px;border-top:1px solid #304452}
 .rd-pane[hidden] { display:none; }
 .rd-pane>h3,.rd-pane>h4 { margin:18px 0 12px; }
 .rd-pane>details,.role-document>details,details[id^="query-"] { margin:8px 0; border:1px solid #304452; border-radius:7px; padding:10px 13px; }

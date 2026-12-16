@@ -36,7 +36,8 @@ def delegate(query, brief, record, run_team, lookup, digest, save):
     cache = {request_key(row["request"]): row for row in receipts.values()}
     registered = {row.get("evidence_id") for row in record["trading_queries"]}
     tools = {name: spec for name, spec in brief["tools"].items() if name != "ask_analyst"}
-    request = {key:brief[key] for key in ("ticker","market","train","cutoff","funds","round") if key in brief}
+    request = {key:brief[key] for key in ("ticker","market","train","cutoff","funds","round",
+               "memory_rule","prior_research","previous_hypothesis","previous_feedback","previous_handoffs") if key in brief}
     request.update(tools=tools, assigned_analyst=role,
                    question=f"RD 定向补查：{question.strip()}\n原课题：{brief['question']}\n"
                             "只回答补查问题，核对可见时间、原始数据与反例。缺失时说明实际查询范围。")

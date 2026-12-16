@@ -294,7 +294,7 @@ class WebDashboardTest(unittest.TestCase):
                               ({"mode": "fin_quant"}, "joint"),
                               ({"mode": "fin_quant", "symbols":["SH600000"]}, "joint"),
                               ({"mode": "fin_quant", "ticker":"588170"}, "joint"),
-                              ({"mode": "fin_quant", "ticker":"588170", "opening_gap": True,
+                              ({"mode": "fin_quant", "ticker":"588170", "opening_gap": True, "use_history":True,
                                 "training": {"direction": "factor", "trainer": "ridge"}}, "joint")):
             with self.subTest(mode=mode), patch("quantumn.web.rd.research_window", return_value=window), \
                     patch("quantumn.web.rd.interpreter", return_value=sys.executable) as lookup, \
@@ -307,6 +307,7 @@ class WebDashboardTest(unittest.TestCase):
                 self.assertEqual(job["status"], "completed")
                 cmd = run.call_args.args[1]
                 self.assertEqual("--opening-gap" in cmd, payload.get("opening_gap", False))
+                self.assertEqual("--use-history" in cmd, payload.get("use_history", False))
                 if payload.get("symbols"):
                     self.assertEqual(cmd[cmd.index("--symbols")+1], "SH600000")
                 self.assertEqual(cmd[cmd.index("--strategy-mode") + 1], mode)
