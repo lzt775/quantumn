@@ -13,6 +13,7 @@ from quantumn.web.service import ArtifactStore, ExperimentInput, JobManager
 from quantumn.web.etf import ETFRequest, etf_router
 from quantumn.web.rd import ResearchRequest, rd_router
 from quantumn.orchestration.router import Request, plan
+from quantumn.web.investigations import Investigations
 from quantumn.runtime import components
 from quantumn.tools.market import catalog, query
 
@@ -26,6 +27,11 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
     app = FastAPI(title="Quantumn Research Lab", version="0.1.0")
     app.state.store = store
     app.state.jobs = jobs
+    investigations = Investigations(store,jobs)
+    app.get("/api/investigations/{rid}")(investigations.detail)
+    app.get("/api/investigations/{rid}/receipts/{key}")(investigations.evidence)
+    app.post("/api/investigations/{rid}/pause")(investigations.pause)
+    app.post("/api/investigations/{rid}/resume",status_code=202)(investigations.resume)
     handlers = {}
     app.include_router(etf_router(store.output_root.resolve(), jobs, handlers))
     app.include_router(rd_router(store.output_root.resolve(), jobs, base_config.resolve(), handlers))
@@ -41,6 +47,8 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
     def research_job(req: Request) -> dict:
         from quantumn.orchestration.graph import execute
         route = preview(req)
+        if route["engine"] == "deepagents":
+            return investigations.start(req)
 
         def dispatch(item):
             if item["engine"] == "rd":

@@ -13,7 +13,7 @@ from quantumn.tools.market import TOOLS, normalize
 class Request(BaseModel):
     question: str = Field(min_length=1, max_length=1200)
     symbol: str = ""
-    mode: Literal["auto", "data", "analysis", "experiment"] = "auto"
+    mode: Literal["auto", "data", "analysis", "experiment", "deep_research"] = "auto"
     start: date
     end: date
     rounds: int = Field(default=1, ge=1)
@@ -51,6 +51,12 @@ def plan(req):
         else:
             mode = "data"
     base = dict(symbol=symbol, mode=mode, question=q)
+    if mode == "deep_research":
+        if set(req.tools) - TOOLS.keys():
+            raise ValueError("工具不在目录内")
+        return dict(**base, engine="deepagents", tools=list(dict.fromkeys(req.tools or TOOLS)),
+                    steps=["制定调查计划", "分派专业调查", "核对原始回执", "综合研究报告"],
+                    note="调用模型。限定查询日期和工具，可下钻持仓和成分股，不启动训练或回测。")
     if mode == "experiment":
         if fund and not account:
             raise ValueError("该基金尚无已接入的模拟账户，请改用数据查询或分析")

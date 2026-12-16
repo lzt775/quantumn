@@ -11,6 +11,10 @@ timeout = 180
 timeout = 150
 retries = 0
 
+[deepagents]
+timeout = 180
+retries = 0
+
 # [trading.roles.news_analyst_v2]
 # model = "服务商模型名"
 # temperature = 0.2
