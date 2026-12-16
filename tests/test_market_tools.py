@@ -40,10 +40,13 @@ class MarketToolsTest(TestCase):
     @patch("quantumn.tools.market.fetch")
     def test_fill_only_missing_days(self, fetch):
         fetch.side_effect = [[dict(date="2026-03-02",close=1)],
-                             [dict(date="2026-03-02",close=3),dict(date="2026-03-03",close=2)]]
+                             [dict(date="2026-03-02",close=3),dict(date="2026-03-03",close=2)],
+                             [dict(date="2026-03-03",close=2)]]
         r = query(self.root,"daily","SZ000001","2026-03-02","2026-03-03")
         self.assertEqual([x["close"] for x in r["rows"]], [1,2])
-        self.assertEqual(r["status"],"success")
+        self.assertEqual(r["status"],"partial")
+        self.assertEqual(r["price_conflicts"][0]["differences"]["close"], [1,3])
+        self.assertEqual(r["compared_dates"],2)
         self.assertEqual(r["attempts"][1]["count"],1)
 
     @patch("quantumn.tools.market.fetch")

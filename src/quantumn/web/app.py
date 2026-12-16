@@ -81,6 +81,14 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
     def tools_catalog() -> dict:
         return dict(tools=catalog(), components=list(components()))
 
+    @app.get("/api/documents/{document_id}")
+    def original(document_id: str, page: int = Query(1, ge=1)) -> dict:
+        from quantumn.data.source_documents import read_document
+        try:
+            return read_document(store.config.data_dir, document_id, page)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
     @app.get("/api/tools/{tool}")
     def run_tool(tool: str, symbol: str, start: str, end: str, source: str = "auto", refresh: bool = False) -> dict:
         try:

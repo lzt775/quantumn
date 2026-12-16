@@ -33,7 +33,9 @@
       <div class="line"><h2 id="title">查询结果</h2><b id="status" role="status"></b></div>
       <p id="info">选择工具和证券后运行查询。</p>
       <div id="results" hidden>
+        <div id="audit"></div>
         <div id="alerts"></div>
+        <div id="followups"></div>
         <div id="visual"><div class="line"><strong id="metric"></strong><span id="point"></span></div>
         <svg viewBox="0 0 800 190" aria-label="时间序列"></svg>
         <div class="line" id="range"></div></div>
@@ -46,4 +48,9 @@
     </section>
   </div>
 </main>
+<dialog id="reader" aria-labelledby="doc-title">
+  <div class="line"><h2 id="doc-title">来源原文</h2><button id="close-doc">关闭</button></div>
+  <p id="doc-meta"></p><article id="doc-text"></article>
+  <div class="line"><button id="doc-prev">前一页</button><a target="_blank" rel="noopener noreferrer" id="doc-link">来源原件 ↗</a><button id="doc-next">后一页</button></div>
+</dialog>
 </body></html>

@@ -195,28 +195,25 @@ def dispatch(scope, fork):
             if parsed.tzinfo is None:
                 parsed = parsed.replace(tzinfo=cutoff.tzinfo)
             return start <= parsed.date().isoformat() <= end and parsed <= cutoff
-        if name == "stock_disclosures" and code in funds:
-            from quantumn.data.research_sources import fund_announcements
-            items = [r for r in fund_announcements(code, start, end) if visible(r["published_date"])]
-            return dict(symbol=code, source="天天基金 · 基金公告", window=[start,end], matched=len(items),
-                        event_day=event_day, cutoff=cutoff.isoformat(),
-                        status="found" if items else "no_match",
-                        items=items, obtained_at=datetime.now().astimezone().isoformat(),
-                        access="按公告日期回溯，未提供盘中公开时刻；当日竞价不可使用仅标当日的公告",
-                        gap=None if items else "基金公告索引在窗口内无匹配")
-        if name=="stock_news" and code.startswith(("60","68","00","30")):
+        if (name=="stock_disclosures" and code in funds) or code.startswith(("60","68","00","30")):
             from quantumn.tools.market import query as market_query
             from quantumn.data.etf_sessions import CALENDAR
-            listed = ("SH" if code.startswith(("60","68")) else "SZ")+code
-            packet = market_query(CALENDAR.parents[1],"news",listed,start,end)
-            items = [row for row in packet["rows"] if visible(
-                row["date"] if row["发布时间"][11:16]=="00:00" else row["发布时间"])]
+            listed = ("SH" if code.startswith(("5","60","68")) else "SZ")+code
+            tool = "news" if name=="stock_news" else "fund_announcements" if code in funds else "disclosures"
+            packet = market_query(CALENDAR.parents[1],tool,listed,start,end)
+            items = []
+            for row in packet["rows"]:
+                stamp = row.get("发布时间",row["date"])
+                if visible(row["date"] if stamp[11:16]=="00:00" else stamp):
+                    items.append(row)
             status = packet["status"]
             if not items and status in ("success","partial"):
                 status = "no_match"
             return dict(symbol=code,window=[start,end],matched=len(items),event_day=event_day,
                         cutoff=cutoff.isoformat(),holdings_published=holding_published,
-                        source="东方财富与新浪个股资讯",obtained_at=packet["obtained_at"],
+                        source={"news":"东方财富与新浪个股资讯","disclosures":"巨潮与东方财富公司公告",
+                                "fund_announcements":"天天基金 · 基金公告"}[tool],obtained_at=packet["obtained_at"],
+                        followups=packet["followups"],
                         access="按公开日期回建，时刻不明时按日终处理",items=items,status=status,
                         channels={a["source"]:a["status"] for a in packet["attempts"]},
                         gap=None if items else "指定时点无可核对的记录，不能据此断言没有事件")

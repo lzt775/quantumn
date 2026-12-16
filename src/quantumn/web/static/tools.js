@@ -3,7 +3,7 @@ const form = document.querySelector('form');
 const names = {archive:'本地事件档案',fed:'美联储',treasury:'美国财政部',sse:'上交所',qlib:'本地 Qlib', tencent:'腾讯财经', eastmoney:'东方财富', sina:'新浪财经', cninfo:'巨潮资讯'};
 const statuses = {success:'查询成功',partial:'覆盖不完整',outside_coverage:'超出覆盖',no_match:'无匹配记录',
   unavailable:'渠道异常',permission_denied:'无权限',rate_limited:'渠道限流'};
-Object.assign(names,{csindex:'中证指数',weight_archive:'权重归档',ths:'同花顺',szse:'深交所',wscn:'华尔街见闻',paired:'收盘与净值配对'});
+Object.assign(names,{tushare:'Tushare 月度权重',csindex:'中证指数',weight_archive:'权重归档',ths:'同花顺',szse:'深交所',wscn:'华尔街见闻',paired:'收盘与净值配对'});
 const fields = {index_code:'指数代码',weight_pct:'权重（%）',name:'成分名称',relation:'关系',reported_name:'来源名称',
   identity:'名称识别',amount_text:'销售或采购额（元）',ratio_pct:'占比（%）',symbol:'证券代码',date:'日期',time:'时间',open:'开盘',high:'最高',low:'最低',close:'收盘',
   premium_pct:'折溢价率（%）',nav_source:'净值来源',
@@ -13,7 +13,7 @@ const fields = {index_code:'指数代码',weight_pct:'权重（%）',name:'成�
   subscriptions:'申购（份）',redemptions:'赎回（份）',net_subscriptions:'净申购（份）',closing_shares:'期末总份额（份）',
   assets_cny:'净资产（元）',raw_10k:'来源原值（万份）',adjustment:'复权口径',obtained_at:'快照取得时间',
   us2y_pct:'美债 2 年（%）',us10y_pct:'美债 10 年（%）',spread_bp:'10 年减 2 年（基点）',
-  published:'北京时间',session:'A 股观察日',category:'类别',detail:'内容',time_precision:'时间精度',
+  published:'北京时间',session:'A 股观察日',category:'类别',detail:'内容',time_precision:'时间精度',yoy_source:'同比来源',
   basis_warning:'价格跳变',title:'标题',published_date:'公告日',url:'原文'};
 let tools, result, page;
 const size = 30;
@@ -28,10 +28,77 @@ function setup() {
   $('refresh').checked = false;
   $('hint').textContent = t.note+(t.id==='shares'?' 首次按日下载，长区间可能需要数分钟。':'');
 }
+let reading=0;
+async function openDocument(row,page=1){
+  const seq=++reading;
+  const dialog=$('reader');
+  if(!dialog.open)dialog.showModal();
+  $('doc-title').textContent=row['新闻标题']||row['公告标题']||row.title;
+  $('doc-meta').textContent=row.date;
+  $('doc-text').textContent='正在读取来源原件…';
+  $('doc-link').hidden=true;
+  $('doc-prev').disabled=$('doc-next').disabled=true;
+  try {
+    const response=await fetch('/api/documents/'+row.document_id+'?page='+page);
+    const doc=await response.json();
+    if(seq!==reading)return;
+    if(!response.ok)throw new Error(doc.detail);
+    $('doc-meta').textContent=doc.date+' · 第 '+page+' / '+doc.pages+' 页 · 取得于 '+doc.obtained_at;
+    $('doc-text').textContent=doc.text||'本页无可提取文字，请打开原件核对。';
+    $('doc-text').scrollTop=0;
+    $('doc-link').href=doc.url;
+    $('doc-link').hidden=false;
+    $('doc-prev').disabled=page<=1;
+    $('doc-next').disabled=!doc.next_page;
+    $('doc-prev').onclick=()=>openDocument(row,page-1);
+    $('doc-next').onclick=()=>openDocument(row,doc.next_page);
+  } catch(e){if(seq===reading)$('doc-text').textContent=e.message}
+}
+$('close-doc').onclick=()=>$('reader').close();
+function audit(r){
+  const q=r.data_quality,box=$('audit');
+  box.replaceChildren();
+  function metric(label,value){
+    const card=box.appendChild(document.createElement('span'));
+    card.textContent=label;
+    card.appendChild(document.createElement('b')).textContent=value;
+  }
+  metric('有记录的日期',q.observed_dates+' 天');
+  if(q.coverage_pct!=null)metric('交易日覆盖',q.coverage_pct+'%');
+  if(q.document_refs!=null){
+    metric('可请求原文',q.document_refs+' 条');
+    metric('合并同标题或链接',q.corroborated_titles+' 条');
+  }
+  if(r.compared_dates!=null){
+    metric('交叉核对',r.compared_dates+' 天');
+    metric('仅一个来源',r.unchecked_dates.length+' 天');
+    metric('价格差异',q.conflicts+' 组');
+  }
+  metric('异常渠道',q.failed_sources.map(k=>names[k]||k).join('、')||'无');
+  if(r.missing_months?.length)$('alerts').appendChild(document.createElement('p')).textContent='缺少快照 '+r.missing_months.join('、');
+  if(r.price_conflicts?.length){
+    const detail=$('alerts').appendChild(document.createElement('details'));
+    detail.appendChild(document.createElement('summary')).textContent='查看逐日价格差异';
+    for(const c of r.price_conflicts)detail.appendChild(document.createElement('p')).textContent=
+      c.date+' · '+c.sources.map(k=>names[k]).join(' / ')+' · '+Object.entries(c.differences).map(([k,v])=>fields[k]+' '+v.join(' / ')).join('，');
+  }
+  $('followups').replaceChildren();
+  for(const hint of r.followups){
+    const btn=$('followups').appendChild(document.createElement('button'));
+    btn.textContent='继续查 '+hint.symbol+' · '+tools.find(t=>t.id===hint.tool).title+' ↗';
+    btn.title=hint.reason;
+    btn.onclick=()=>{
+      $('tool').value=hint.tool;setup();$('symbol').value=hint.symbol;
+      $('start').value=r.window[0];$('end').value=r.window[1];form.requestSubmit();
+    };
+  }
+}
 function table() {
   const target = document.querySelector('table');
   target.replaceChildren();
   const cols = [...new Set(result.rows.flatMap(Object.keys))];
+  if(cols.includes('document_id'))cols.unshift(...cols.splice(cols.indexOf('document_id'),1));
+  Object.assign(fields,{document_id:'原文',alternates:'其他来源','新闻内容':'检索摘要'});
   const head = target.createTHead().insertRow();
   for(const k of cols) head.appendChild(document.createElement('th')).textContent = fields[k] || k;
   const body = target.createTBody();
@@ -39,7 +106,15 @@ function table() {
     const tr = body.insertRow();
     for(const k of cols) {
       const td = tr.insertCell(), v = row[k];
-      if(typeof v==='string' && /^https?:\/\//.test(v)) {
+      if(k==='document_id' && v){
+        const button=td.appendChild(document.createElement('button'));
+        button.textContent='阅读原文';button.onclick=()=>openDocument(row);
+      } else if(k==='alternates' && v){
+        for(const item of v)if(/^https?:\/\//.test(item.url)){
+          const link=td.appendChild(document.createElement('a'));
+          link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';link.textContent=(names[item.provider]||'来源')+' ↗ ';
+        }
+      } else if(typeof v==='string' && /^https?:\/\//.test(v)) {
         const link = td.appendChild(document.createElement('a'));
         link.href=v; link.target='_blank'; link.rel='noopener noreferrer'; link.textContent='打开来源 ↗';
       } else if(k==='adjustment') td.textContent=({raw:'不复权',qfq:'前复权',hfq:'后复权'})[v];
@@ -115,6 +190,7 @@ form.onsubmit=async e=>{
     $('status').textContent=statuses[result.status]||result.status;
     $('info').textContent=result.count+' 条记录  ·  '+result.window.join(' 至 ')+'  ·  获取于 '+result.obtained_at+'\n'+result.note;
     $('alerts').textContent=result.warnings.join('\n');
+    audit(result);
     if(result.quality) $('info').textContent += result.quality.map(q=>'\n'+q.date+' · '+q.count+' 只成分 · 权重合计 '+q.total_pct+'%').join('');
     if(result.identity_counts) $('info').textContent += '\n'+Object.entries(result.identity_counts).map(([k,n])=>k+' '+n+' 条').join(' · ');
     const mismatches = Object.entries(result.close_discrepancies||{});
@@ -126,7 +202,7 @@ form.onsubmit=async e=>{
       $('alerts').appendChild(details);
     }
     $('attempts').textContent=result.attempts.map(a=>[a.series==='nav'?'净值':a.series==='daily'?'收盘':'',names[a.source],a.window.join(' 至 '),statuses[a.status],
-      a.error??a.count+' 条',a.returned_range?'渠道返回 '+a.returned_range.join(' 至 '):'',
+      a.source_type,a.error??(a.returned_count??a.count)+' 条',a.returned_range?'渠道返回 '+a.returned_range.join(' 至 '):'',
       a.cache?({hit:'缓存命中',live:'实时获取',stale:'更新失败，使用旧快照'})[a.cache]+' '+a.obtained_at:''].join('  ')).join('\n');
     page=0;raw(false);table();chart();
     $('results').hidden=false;

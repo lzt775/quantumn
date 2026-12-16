@@ -1,6 +1,8 @@
 """Reported company relationships and dated CSI snapshots for retrospective research."""
 from contextlib import closing
+from calendar import monthrange
 from datetime import date, datetime
+import json
 import math
 from pathlib import Path
 import re
@@ -100,6 +102,42 @@ def validate_weights(rows):
         raise ValueError("权重缺失或合计异常")
 
 
+def months(start, end):
+    current = date.fromisoformat(start).replace(day=1)
+    while current.isoformat() <= end:
+        last = current.replace(day=monthrange(current.year, current.month)[1])
+        yield max(current.isoformat(), start), min(last.isoformat(), end)
+        if last.isoformat() >= end:
+            break
+        current = date.fromordinal(last.toordinal()+1)
+
+
+def tushare_month(code, left, right, token):
+    ticker = code + (".SH" if code.startswith("000") else ".CSI")
+    response = requests.post("https://api.tushare.pro", json=dict(
+        api_name="index_weight", token=token, fields="index_code,con_code,trade_date,weight",
+        params=dict(index_code=ticker, start_date=left.replace("-", ""), end_date=right.replace("-", ""))),
+        timeout=(5, 20), allow_redirects=False)
+    response.raise_for_status()
+    payload = response.json()
+    if payload["code"] != 0:
+        raise ValueError("Tushare 未返回权重，请核对指数代码、接口权限与调用额度")
+    data = payload["data"]
+    rows = []
+    for item in data["items"]:
+        r = dict(zip(data["fields"], item, strict=True))
+        day = date.fromisoformat(r["trade_date"]).isoformat()
+        stock, market = r["con_code"].split(".")
+        if (r["index_code"] != ticker or not left <= day <= right or not re.fullmatch("[0-9]{6}", stock)
+                or market not in ("SH","SZ","BJ") or day > datetime.now(SHANGHAI).date().isoformat()):
+            raise ValueError("权重返回范围异常")
+        rows.append(dict(date=day, symbol=market+stock, index_code=code, weight_pct=float(r["weight"]),
+                         provider="tushare", source="https://tushare.pro/document/2?doc_id=96"))
+    if rows:
+        validate_weights(rows)
+    return sorted(rows, key=lambda r: -r["weight_pct"])
+
+
 def weight_history(root, symbol, start, end, source, note, refresh):
     code = index_code(symbol)
     url = f"https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/closeweight/{code}closeweight.xls"
@@ -130,13 +168,16 @@ def weight_history(root, symbol, start, end, source, note, refresh):
                 attempt.update(status="unavailable", error=type(exc).__name__)
                 warnings.append("中证权重文件下载或校验失败，请核对指数与市场范围。")
         archive = dict(source="weight_archive", window=[start, end])
-        attempts.append(archive)
+        if source != "tushare":
+            attempts.append(archive)
         bounds = db.execute("SELECT MIN(day), MAX(day) FROM weights WHERE code=?", (code,)).fetchone()
         if bounds[0]:
             archive["returned_range"] = list(bounds)
         for day, fetched, data in db.execute(
                 "SELECT day,fetched,xls FROM weights WHERE code=? AND day BETWEEN ? AND ? ORDER BY day",
                 (code, start, end)):
+            if source == "tushare":
+                break
             try:
                 batch = parse_weights(data, code, url)
                 if day != batch[0]["date"]:
@@ -146,12 +187,64 @@ def weight_history(root, symbol, start, end, source, note, refresh):
                 continue
             rows.extend(dict(r, obtained_at=fetched, provider="csindex") for r in batch)
             quality.append(dict(date=day, count=len(batch), total_pct=round(sum(r["weight_pct"] for r in batch), 5)))
-    archive.update(count=len(rows), status="success" if rows else "no_match")
+        archive.update(count=len(rows), status="success" if rows else "no_match")
+        db.execute("CREATE TABLE IF NOT EXISTS historical (code TEXT, day TEXT, fetched TEXT, payload TEXT, PRIMARY KEY(code,day))")
+        if source != "csindex":
+            from quantumn.runtime import model_settings
+            token = model_settings().get("TUSHARE_TOKEN") if source == "tushare" else None
+            present = {r["date"][:7] for r in quality}
+            for left, right in months(start, end):
+                if left[:7] in present or left > now.date().isoformat():
+                    continue
+                saved = db.execute("SELECT fetched,payload FROM historical WHERE code=? AND day BETWEEN ? AND ?",
+                                   (code,left,right)).fetchone()
+                if not saved and source != "tushare":
+                    continue
+                attempt = dict(source="tushare", window=[left,right])
+                attempts.append(attempt)
+                try:
+                    if saved and (not refresh or source != "tushare"):
+                        stamp, payload = saved
+                        batch = json.loads(payload)
+                        validate_weights(batch)
+                        if any(r["index_code"] != code or not left <= r["date"] <= right for r in batch):
+                            raise ValueError("历史归档与请求不一致")
+                        attempt.update(cache="hit", obtained_at=stamp)
+                    elif source == "tushare" and token:
+                        batch = tushare_month(code,left,right,token)
+                        stamp = datetime.now(SHANGHAI).isoformat(timespec="seconds")
+                        if batch:
+                            with db:
+                                db.execute("INSERT OR REPLACE INTO historical VALUES (?,?,?,?)",
+                                           (code,batch[0]["date"],stamp,json.dumps(batch)))
+                        attempt.update(cache="live", obtained_at=stamp)
+                    else:
+                        attempt.update(status="permission_denied", error="未配置 TUSHARE_TOKEN")
+                        warnings.append("历史权重补查需要 TUSHARE_TOKEN 及相应接口权限。")
+                        break
+                except (OSError, ValueError, TypeError, KeyError, IndexError) as exc:
+                    attempt.update(status="unavailable", error=type(exc).__name__)
+                    warnings.append("历史权重补查或核验失败，已停止后续月份请求。")
+                    break
+                attempt.update(count=len(batch), status="success" if batch else "no_match")
+                if batch:
+                    rows.extend(dict(r, obtained_at=stamp) for r in batch)
+                    quality.append(dict(date=batch[0]["date"], count=len(batch),
+                                        total_pct=round(sum(r["weight_pct"] for r in batch),5)))
+    quality.sort(key=lambda r:r["date"])
+    rows.sort(key=lambda r:(r["date"], -r["weight_pct"]))
+    present = {r["date"][:7] for r in quality}
+    gaps = [left[:7] for left,right in months(start,end) if left.endswith("-01")
+            and right < now.date().isoformat() and int(right[8:]) == monthrange(int(right[:4]),int(right[5:7]))[1]
+            and left[:7] not in present]
+    if gaps:
+        warnings.append(f"{len(gaps)} 个完整月份没有快照，详见 missing_months。")
     if rows:
         status = "partial" if warnings else "success"
     else:
-        status = "unavailable" if warnings else "outside_coverage" if bounds[0] else "no_match"
+        status = next((a["status"] for a in attempts if a.get("error")),
+                      "outside_coverage" if bounds[0] else "no_match")
         warnings.append("区间内无可用权重快照。不会用其他日期或等权替代。")
     return dict(tool="weights", symbol=symbol, window=[start, end], status=status, attempts=attempts,
                 obtained_at=datetime.now(SHANGHAI).isoformat(timespec="seconds"), note=note,
-                warnings=warnings, missing_dates=[], count=len(rows), rows=rows, quality=quality)
+                warnings=warnings, missing_dates=[], missing_months=gaps, count=len(rows), rows=rows, quality=quality)

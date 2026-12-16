@@ -46,6 +46,19 @@ def constituents(root, symbol, end):
 
 
 def online_bars(symbol, start, end, source, adjustment=""):
+    if source == "sina":
+        response = requests.get("https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData",
+                                params=dict(symbol=symbol.lower(), scale=240, ma="no", datalen=1023),
+                                timeout=(5, 15))
+        response.raise_for_status()
+        for record in response.json() or []:
+            day = date.fromisoformat(record["day"]).isoformat()
+            if start <= day <= end:
+                op, hi, lo, cl = (float(record[k]) for k in ("open","high","low","close"))
+                if not 0 < lo <= min(op,cl) <= max(op,cl) <= hi or not math.isfinite(hi):
+                    raise ValueError("新浪日线价格异常")
+                yield dict(date=day, open=op, high=hi, low=lo, close=cl, source=response.url)
+        return
     # Keep each request within Tencent's 640-bar response size.
     first, last = date.fromisoformat(start), date.fromisoformat(end)
     while first <= last:
@@ -145,13 +158,19 @@ def fetch(root, tool, symbol, start, end, source):
     if tool.startswith("cn_"):
         from .macro import china_series
         return list(china_series(tool))
-    if tool == "news" and source == "sina":
-        from .news_history import history
-        return history(symbol,start,end)
+    if tool == "news":
+        from .news_history import history, eastmoney_page
+        return history(symbol, start, end, eastmoney_page if source == "eastmoney" else None)
+    if tool == "disclosures" and source == "eastmoney":
+        from .news_history import announcements
+        return announcements(symbol, start, end)
     if tool == "treasury":
         from .macro import yields
         return list(yields(int(start[:4])))
     if tool == "macro":
+        if source == "eastmoney":
+            from .macro import usa_cpi
+            return list(usa_cpi())
         from .macro import archive
         return archive()
     if tool == "fund_announcements":

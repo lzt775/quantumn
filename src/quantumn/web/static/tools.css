@@ -24,4 +24,13 @@ td,th {text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);whi
 th {position:sticky;top:0;background:#193042;color:#bdd7e4}
 tr:hover {background:#172c39}
 td a {color:var(--mint)}
+#audit,#followups {display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+#audit span {flex:1 1 140px;padding:12px;background:#112632;border-radius:9px;color:#a3bbcb;font-size:13px}
+#audit b {display:block;color:#e5f1fa;font-size:17px;margin-top:6px}
+#followups button {font-size:13px;text-align:left;white-space:normal}
+#reader {width:min(760px,92vw);background:#101e29;color:#e4eef5;border:1px solid #355662;border-radius:14px;padding:24px}
+#reader::backdrop {background:#020910ad}
+#reader a {color:var(--mint)}
+#doc-text {white-space:pre-wrap;line-height:1.9;max-height:54vh;overflow:auto;overflow-wrap:anywhere;padding:18px;background:#0a141e;border-radius:8px;margin:14px 0}
+#doc-meta {color:#9db4c6;overflow-wrap:anywhere}
 @media(max-width:820px){.bench{grid-template-columns:1fr}form,section{padding:16px}main{padding:22px 12px}}

@@ -28,7 +28,7 @@ class IntradayTest(TestCase):
 
     @patch("quantumn.tools.market.fetch")
     def test_premium_no_forward_fill(self,fetch):
-        fetch.side_effect=[[dict(date=d,close=1.01) for d in self.days],[dict(date=self.days[0],unit_nav=1)]]
+        fetch.side_effect=[[dict(date=d,close=1.01) for d in self.days]]*2+[[dict(date=self.days[0],unit_nav=1)]]
         r = query(self.root,"premium","SZ159915",*self.days)
         self.assertEqual(r["missing_nav"],self.days[1:])
         self.assertEqual(r["status"],"partial")
@@ -40,6 +40,7 @@ class IntradayTest(TestCase):
             return [dict(date=day,time=t,open=price,high=price,low=price,close=price,volume=1) for t in sorted(TIMES)]
         d,e = self.days
         fetch.side_effect=[bars(d,3)+bars(e,1)[:2],bars(d,2)+bars(e,2)[:-1],
+                           [dict(date=d,close=3.001),dict(date=e,close=2)],
                            [dict(date=d,close=3.001),dict(date=e,close=2)]]
         r=query(self.root,"minutes","SH510300",d,e)
         self.assertEqual(r["count"],95)

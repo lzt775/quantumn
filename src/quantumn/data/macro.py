@@ -37,6 +37,31 @@ def china_series(tool):
                    reference_month=d.isoformat()[:7],published=None,source=f"https://data.eastmoney.com/cjsj/{name}.html")
 
 
+def usa_cpi():
+    response = requests.get("https://datacenter-web.eastmoney.com/api/data/v1/get", params={
+        "reportName":"RPT_ECONOMICVALUE_USA","columns":"ALL","filter":'(INDICATOR_ID="EMG00000733")',
+        "sortColumns":"REPORT_DATE","sortTypes":"-1","source":"WEB","client":"WEB","pageSize":2000},
+        timeout=(5,15))
+    response.raise_for_status()
+    result = response.json()["result"]
+    if int(result["pages"]) != 1:
+        raise ValueError("美国 CPI 分页未完整读取")
+    for r in result["data"]:
+        if not r["PUBLISH_DATE"]:
+            continue
+        published = date.fromisoformat(r["PUBLISH_DATE"][:10])
+        if published > datetime.now(SHANGHAI).date():
+            continue
+        month = date.fromisoformat(r["REPORT_DATE"][:10]).isoformat()[:7]
+        value = None if r["VALUE"] is None else float(r["VALUE"])
+        if r["INDICATOR_ID"] != "EMG00000733" or (value is not None and not math.isfinite(value)):
+            raise ValueError("CPI 数据口径异常")
+        yield dict(date=published.isoformat(), reference_month=month, time_precision="date",
+                   category="美国通胀",title=f"美国 {month} CPI", cpi_yoy_pct=value,
+                   detail="非季调同比缺失" if value is None else f"非季调同比 {value:g}%",
+                   source="https://data.eastmoney.com/cjsj/foreign_0_12.html")
+
+
 def yields(year):
     url = f"https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{year}/all"
     response = requests.get(url,params={"type":"daily_treasury_yield_curve","field_tdr_date_value":year,
