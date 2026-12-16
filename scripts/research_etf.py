@@ -9,7 +9,6 @@ import sqlite3
 import subprocess
 import sys
 from uuid import uuid4
-from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -23,11 +22,7 @@ from quantumn.reporting.etf_review import freeze_views, review_due, review_windo
 from quantumn.reporting.etf_research import MODES, export_run
 from quantumn.reporting.etf_event_log import event_log
 
-ETF_SETTINGS = (
-    "ETF_LLM_BASE_URL", "ETF_LLM_MODEL", "ETF_LLM_API_KEY",
-    "ETF_LLM_MAX_TOKENS", "ETF_LLM_THINKING",
-    "TUSHARE_TOKEN", "FINNHUB_API_KEY", "ALPHA_VANTAGE_API_KEY",
-)
+from quantumn.runtime import model_settings
 
 
 def save(path, bundle, mode, model, reports):
@@ -213,11 +208,12 @@ def main():
     if set(args.feed) & {"finnhub", "alpha-vantage"} and not args.overseas:
         p.error("海外新闻渠道需要 --overseas 指定产业链公司")
     runner = args.fork / "cli/local_etf_research.py"
+    from quantumn.model_gateway import begin_trace
+    trace_id = begin_trace(args.outputs)
     env_path = (ROOT if args.fork.resolve() == ROOT / "engines/trading" else args.fork) / ".env"
-    settings = dotenv_values(env_path, encoding="utf-8-sig", interpolate=False)
-    for name in ETF_SETTINGS:
-        if settings.get(name):
-            os.environ.setdefault(name, settings[name])
+    for name, value in model_settings(env_path).items():
+        if value:
+            os.environ.setdefault(name, value)
     model = ""
     if args.mode in ("daily", "deep") or (args.mode == "review" and os.getenv("ETF_LLM_MODEL") and os.getenv("ETF_LLM_BASE_URL")):
         if not runner.is_file():
@@ -255,6 +251,7 @@ def main():
             print(gap)
         return
     bundle = evidence(args.outputs, args.ticker, start.isoformat(), cutoff)
+    bundle["trace_id"] = trace_id
     if args.question:
         bundle["user_question"] = args.question
     bundle["market_context"] = archived_market_context(args.outputs, ROOT / "configs/research.toml", start.isoformat(), args.date.isoformat())

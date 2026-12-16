@@ -157,6 +157,11 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
         except KeyError:
             raise HTTPException(404, "job not found") from None
 
+    @app.get("/api/usage/{run_id}")
+    def usage(run_id: str) -> dict:
+        from quantumn.model_gateway import usage_report
+        return usage_report(store.output_root / "telemetry/calls.sqlite3",run_id)
+
     @app.get("/", include_in_schema=False)
     def home() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html")

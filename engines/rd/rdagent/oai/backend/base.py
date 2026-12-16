@@ -532,6 +532,10 @@ class APIBackend(ABC):
         """This function to share operation between embedding and chat completion"""
         assert not (chat_completion and embedding), "chat_completion and embedding cannot be True at the same time"
         max_retry = LLM_SETTINGS.max_retry if LLM_SETTINGS.max_retry is not None else max_retry
+        if chat_completion and hasattr(self, "chat_policy"):
+            retries = self.chat_policy().get("retries")
+            if retries is not None:
+                max_retry = retries + 1
         timeout_count = 0
         violation_count = 0
         embedding_truncated = False  # Track if we've already tried truncation
@@ -662,6 +666,8 @@ class APIBackend(ABC):
         if seed is None and LLM_SETTINGS.use_auto_chat_cache_seed_gen:
             seed = LLM_CACHE_SEED_GEN.get_next_seed()
         input_content_json = json.dumps(messages)
+        if (self.use_chat_cache or self.dump_chat_cache) and hasattr(self, "get_complete_kwargs"):
+            chat_cache_prefix += json.dumps(self.get_complete_kwargs(), sort_keys=True)
         input_content_json = (
             chat_cache_prefix + input_content_json + f"<seed={seed}/>"
         )  # FIXME this is a hack to make sure the cache represents the round index

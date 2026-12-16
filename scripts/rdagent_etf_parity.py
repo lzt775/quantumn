@@ -15,7 +15,6 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import requests
-from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -65,7 +64,8 @@ class Gateway:
             body["thinking"] = {"type": settings["ETF_LLM_THINKING"]}
         self.calls.append({"status": "submitted"})
         started = perf_counter()
-        response = requests.post(settings["ETF_LLM_BASE_URL"].rstrip("/") + "/chat/completions",
+        from quantumn.model_gateway import chat_post
+        response = chat_post("parity", type(self).__name__, settings["ETF_LLM_BASE_URL"].rstrip("/") + "/chat/completions",
                                  headers={"Authorization": "Bearer " + settings["ETF_LLM_API_KEY"]},
                                  json=body, timeout=(10, 150), allow_redirects=False)
         call = self.calls[-1]
@@ -89,11 +89,9 @@ def generate(upstream, credentials, previous):
     from rdagent.components.coder.factor_coder.factor import FactorTask
     from rdagent.oai.llm_conf import LLM_SETTINGS
 
-    values = dotenv_values(credentials, encoding="utf-8-sig", interpolate=False)
-    for key in ("ETF_LLM_MODEL", "ETF_LLM_BASE_URL", "ETF_LLM_API_KEY", "ETF_LLM_THINKING"):
-        Gateway.settings[key] = os.environ.get(key) or values.get(key)
-        if key != "ETF_LLM_THINKING" and not Gateway.settings[key]:
-            raise ValueError(f"缺少 {key}")
+    from quantumn.runtime import model_settings
+    values = model_settings(credentials, require_key=True)
+    Gateway.settings.update({k:v for k,v in values.items() if k.startswith("ETF_LLM_")})
     LLM_SETTINGS.backend = "__main__.Gateway"
     task = FactorTask("weighted_close_location_5", DESCRIPTION, "Turnover-weighted mean of daily closing location")
     key = task.get_task_information()
@@ -222,12 +220,14 @@ def main():
     as_of = str(args.as_of or original.get("as_of") or datetime.now().date())
     dest = (args.output_dir or ROOT / "outputs/rdagent_etf" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")).resolve()
     dest.mkdir(parents=True)
+    from quantumn.model_gateway import begin_trace
+    trace_id = begin_trace(ROOT / "outputs", dest.name)
     if __name__ == "__main__":
         from quantumn.rd_runner import register_runner
         register_runner(dest)
     os.chdir(dest)
     start = perf_counter()
-    meta = {"mode": "replay" if saved else "upstream_factor_coder", "status": "incomplete", "calls": Gateway.calls,
+    meta = {"trace_id": trace_id, "mode": "replay" if saved else "upstream_factor_coder", "status": "incomplete", "calls": Gateway.calls,
             "as_of": as_of, "python": sys.version.split()[0], "pandas": pd.__version__}
     try:
         if saved:

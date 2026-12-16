@@ -188,8 +188,10 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
         return {"id": key, "result": record["result"]}
 
     def review(role, state, parents=(), discussion=None, late_evidence=None):
+        from quantumn.model_gateway import acting_as
         try:
-            return review_turn(role, state, parents, discussion, late_evidence)
+            with acting_as(role):
+                return review_turn(role, state, parents, discussion, late_evidence)
         except ManagerAbstained as exc:
             item = delivery(role)
             item.update(sections=[], pending=[str(exc)])
@@ -764,8 +766,11 @@ def main():
 
     def complete(system, user, specs=(), history=(), unavailable=None, json_output=False, recovery=None):
         from cli.quant_completion import final_content, quant_turn
+        from quantumn.model_gateway import ROLE, chat_post
+        role_name = ROLE.get() or (recovery or {}).get("role") or request.get("action") or "analysis"
+        post = partial(chat_post, "trading", role_name)
         if quant_team:
-            return quant_turn(endpoint, headers, model, options, system, recovery or dict(role='分析师', question=user), specs, unavailable)
+            return quant_turn(endpoint, headers, model, options, system, recovery or dict(role='分析师', question=user), specs, unavailable, post=post)
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}, *history]
         payload = {"model": model, "messages": messages, **options}
         if json_output:
@@ -774,7 +779,7 @@ def main():
             payload["tools"] = specs
         retried_text = False
         while True:
-            response = requests.post(endpoint, headers=headers, json=payload, timeout=(10, 180), allow_redirects=False)
+            response = post(endpoint, headers=headers, json=payload, timeout=(10, 180), allow_redirects=False)
             if response.status_code in (400, 422) and "tools" in payload:
                 reason = response.text.lower()
                 if "tool" in reason and any(term in reason for term in ("unsupported", "not support", "not allowed", "不支持")):

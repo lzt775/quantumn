@@ -1,4 +1,5 @@
 import copyreg
+from quantumn.model_gateway import ROLE, apply_options, measure, policy
 from typing import Any, Literal, Optional, Type, TypedDict, Union, cast
 
 import numpy as np
@@ -64,7 +65,7 @@ class LiteLLMAPIBackend(APIBackend):
         Calculate the token count from messages
         """
         num_tokens = token_counter(
-            model=LITELLM_SETTINGS.chat_model,
+            model=self.get_complete_kwargs()["model"],
             messages=messages,
         )
         logger.info(f"{LogColors.CYAN}Token count: {LogColors.END} {num_tokens}", tag="debug_litellm_token")
@@ -124,12 +125,17 @@ class LiteLLMAPIBackend(APIBackend):
                         else:
                             reasoning_effort = None
                     break
-        return self.CompleteKwargs(
+        base = self.CompleteKwargs(
             model=model,
             temperature=temperature,
             max_tokens=max_tokens,
             reasoning_effort=reasoning_effort,
         )
+
+        return self.CompleteKwargs(**apply_options(base, self.chat_policy()))
+
+    def chat_policy(self):
+        return policy("rd", ROLE.get() or logger._tag or "default")
 
     def _create_chat_completion_inner_function(  # type: ignore[no-untyped-def] # noqa: C901, PLR0912, PLR0915
         self,
@@ -142,10 +148,12 @@ class LiteLLMAPIBackend(APIBackend):
         Call the chat completion function
         """
 
-        if response_format and not supports_response_schema(model=LITELLM_SETTINGS.chat_model):
+        complete_kwargs = self.get_complete_kwargs()
+        model = complete_kwargs["model"]
+        if response_format and not supports_response_schema(model=model):
             # Deepseek will enter this branch
             logger.warning(
-                f"{LogColors.YELLOW}Model {LITELLM_SETTINGS.chat_model} does not support response schema, ignoring response_format argument.{LogColors.END}",
+                f"{LogColors.YELLOW}Model {model} does not support response schema, ignoring response_format argument.{LogColors.END}",
                 tag="llm_messages",
             )
             response_format = None
@@ -156,53 +164,55 @@ class LiteLLMAPIBackend(APIBackend):
         if LITELLM_SETTINGS.log_llm_chat_content:
             logger.info(self._build_log_messages(messages), tag="llm_messages")
 
-        complete_kwargs = self.get_complete_kwargs()
-        model = complete_kwargs["model"]
-
-        response = completion(
-            messages=messages,
-            stream=LITELLM_SETTINGS.chat_stream,
-            max_retries=0,
-            **complete_kwargs,
-            **kwargs,
-        )
-        if LITELLM_SETTINGS.log_llm_chat_content:
-            logger.info(f"{LogColors.GREEN}Using chat model{LogColors.END} {model}", tag="llm_messages")
-
-        usage = None
-        if LITELLM_SETTINGS.chat_stream:
-            if LITELLM_SETTINGS.log_llm_chat_content:
-                logger.info(f"{LogColors.BLUE}assistant:{LogColors.END}", tag="llm_messages")
-            content = ""
-            finish_reason = None
-            for message in response:
-                usage = getattr(message, "usage", None) or usage
-                if not message["choices"]:
-                    continue
-                if message["choices"][0]["finish_reason"]:
-                    finish_reason = message["choices"][0]["finish_reason"]
-                if "content" in message["choices"][0]["delta"]:
-                    chunk = (
-                        message["choices"][0]["delta"]["content"] or ""
-                    )  # when finish_reason is "stop", content is None
-                    content += chunk
-                    if LITELLM_SETTINGS.log_llm_chat_content:
-                        logger.info(LogColors.CYAN + chunk + LogColors.END, raw=True, tag="llm_messages")
-            if LITELLM_SETTINGS.log_llm_chat_content:
-                logger.info("\n", raw=True, tag="llm_messages")
-        else:
-            usage = getattr(response, "usage", None)
-            content = str(response.choices[0].message.content or "")
-            finish_reason = response.choices[0].finish_reason
-            finish_reason_str = (
-                f"({LogColors.RED}Finish reason: {finish_reason}{LogColors.END})"
-                if finish_reason and finish_reason != "stop"
-                else ""
+        role = ROLE.get() or logger._tag or "default"
+        if timeout := self.chat_policy().get("timeout"):
+            kwargs.setdefault("timeout",timeout)
+        with measure("rd",role,model) as event:
+            response = completion(
+                messages=messages,
+                stream=LITELLM_SETTINGS.chat_stream,
+                max_retries=0,
+                **complete_kwargs,
+                **kwargs,
             )
             if LITELLM_SETTINGS.log_llm_chat_content:
-                logger.info(
-                    f"{LogColors.BLUE}assistant:{LogColors.END} {finish_reason_str}\n{content}", tag="llm_messages"
+                logger.info(f"{LogColors.GREEN}Using chat model{LogColors.END} {model}", tag="llm_messages")
+
+            usage = None
+            if LITELLM_SETTINGS.chat_stream:
+                if LITELLM_SETTINGS.log_llm_chat_content:
+                    logger.info(f"{LogColors.BLUE}assistant:{LogColors.END}", tag="llm_messages")
+                content = ""
+                finish_reason = None
+                for message in response:
+                    usage = getattr(message, "usage", None) or usage
+                    if not message["choices"]:
+                        continue
+                    if message["choices"][0]["finish_reason"]:
+                        finish_reason = message["choices"][0]["finish_reason"]
+                    if "content" in message["choices"][0]["delta"]:
+                        chunk = (
+                            message["choices"][0]["delta"]["content"] or ""
+                        )  # when finish_reason is "stop", content is None
+                        content += chunk
+                        if LITELLM_SETTINGS.log_llm_chat_content:
+                            logger.info(LogColors.CYAN + chunk + LogColors.END, raw=True, tag="llm_messages")
+                if LITELLM_SETTINGS.log_llm_chat_content:
+                    logger.info("\n", raw=True, tag="llm_messages")
+            else:
+                usage = getattr(response, "usage", None)
+                content = str(response.choices[0].message.content or "")
+                finish_reason = response.choices[0].finish_reason
+                finish_reason_str = (
+                    f"({LogColors.RED}Finish reason: {finish_reason}{LogColors.END})"
+                    if finish_reason and finish_reason != "stop"
+                    else ""
                 )
+                if LITELLM_SETTINGS.log_llm_chat_content:
+                    logger.info(
+                        f"{LogColors.BLUE}assistant:{LogColors.END} {finish_reason_str}\n{content}", tag="llm_messages"
+                    )
+            event.update(usage=usage, finish_reason=finish_reason)
 
         global ACC_COST
         try:
@@ -242,7 +252,7 @@ class LiteLLMAPIBackend(APIBackend):
         """
         Check if the backend supports function calling
         """
-        return supports_response_schema(model=LITELLM_SETTINGS.chat_model) and LITELLM_SETTINGS.enable_response_schema
+        return supports_response_schema(model=self.get_complete_kwargs()["model"]) and LITELLM_SETTINGS.enable_response_schema
 
     @property
     def chat_token_limit(self) -> int:

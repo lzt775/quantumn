@@ -16,6 +16,7 @@ from uuid import uuid4
 
 import numpy as np
 import pandas as pd
+from quantumn.model_gateway import log_stage
 from pydantic import BaseModel, Field
 
 from quantumn.config import load_config
@@ -225,6 +226,7 @@ class ArtifactStore:
 class JobManager:
     def __init__(self, store: ArtifactStore, runner: Callable = run_variants):
         self.store = store
+        self.trace_db = store.output_root.resolve() / "telemetry/calls.sqlite3"
         self.runner = runner
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="quantumn-research")
         self.lock = Lock()
@@ -277,6 +279,7 @@ class JobManager:
 
     def _queue(self, task, on_cancel=None, **fields):
         job_id = uuid4().hex[:12]
+        log_stage(self.trace_db, job_id, "queued")
         job = dict(id=job_id, status="queued", created_at=datetime.now(timezone.utc).isoformat(), **fields)
         with self.lock:
             self.jobs[job_id] = job.copy()
@@ -288,6 +291,7 @@ class JobManager:
                 if self.jobs[job_id]["status"] == "cancelled":
                     return
                 self.jobs[job_id].update(status="running", started_at=datetime.now(timezone.utc).isoformat())
+            log_stage(self.trace_db, job_id, "running")
             try:
                 result = dict(status="completed", **task(job_id))
             except Exception as exc:
@@ -298,11 +302,14 @@ class JobManager:
                 self.jobs[job_id].update(**result, finished_at=datetime.now(timezone.utc).isoformat())
                 self.on_cancel.pop(job_id, None)
                 self.processes.pop(job_id, None)
+            log_stage(self.trace_db, job_id, result["status"])
 
         self.executor.submit(execute)
         return job
 
     def run_process(self, job_id, cmd, **options):
+        options["env"] = dict(options.get("env") or os.environ, QUANTUMN_RUN_ID=job_id,
+                              QUANTUMN_TRACE_DB=str(self.trace_db))
         with self.lock:
             if self.jobs[job_id]["status"] == "stopping":
                 raise InterruptedError("任务已停止")
@@ -325,6 +332,7 @@ class JobManager:
             job = self.jobs[job_id]
             if job["status"] == "queued":
                 job.update(**self._cancelled(job_id), finished_at=datetime.now(timezone.utc).isoformat())
+                log_stage(self.trace_db, job_id, "cancelled")
             elif job["status"] == "running":
                 process = self.processes.get(job_id)
                 if process is not None:

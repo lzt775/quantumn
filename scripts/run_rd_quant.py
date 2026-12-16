@@ -12,7 +12,7 @@ import re
 import shutil
 import tomllib
 
-from dotenv import dotenv_values, load_dotenv
+from dotenv import load_dotenv
 
 
 class ResumeError(ValueError):
@@ -171,12 +171,14 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
     default_partner = Path(sys.executable)
     trading_python = Path(trading_python or os.getenv("ETF_RESEARCH_PYTHON") or default_partner).resolve()
     destination = destination.resolve()
+    from quantumn.model_gateway import begin_trace, acting_as, log_stage
+    trace_id = begin_trace(reports_db.parent.parent, destination.name)
     destination.mkdir(parents=True, exist_ok=False)
     if __name__ == "__main__":
         from quantumn.rd_runner import register_runner
         register_runner(destination)
     upstream = Path(os.environ.get("RD_AGENT_ROOT", Path(__file__).resolve().parents[1] / "engines/rd")).resolve()
-    meta = {"status": "running", "rounds": rounds, "question": question, "strategy_mode": strategy_mode, "experiments": [],
+    meta = {"status": "running", "trace_id": trace_id, "rounds": rounds, "question": question, "strategy_mode": strategy_mode, "experiments": [],
             "ticker": ticker, "market": ticker or (", ".join(symbols) if symbols else market),
             "training_requested": options.model_dump()}
 
@@ -201,7 +203,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             raise FileNotFoundError("RD_AGENT_ROOT 未指向包含 fin_quant 的仓库")
         os.chdir(upstream)
         sys.path.insert(0, str(upstream))
-        load_dotenv(Path(__file__).resolve().parents[1] / ".env", encoding="utf-8-sig")
+        load_dotenv(Path(__file__).resolve().parents[1] / ".env", encoding="utf-8-sig", interpolate=False)
         os.environ["QLIB_QUANT_ACTION_SELECTION"] = options.direction
         training_question = question
         if opening_gap:
@@ -217,7 +219,8 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         }
         if strategy_mode == "joint":
             meta["source_versions"]["TradingAgents-CN"] = source_version(fork, ["cli", "core", "tradingagents"])
-        partner = dotenv_values(Path(__file__).resolve().parents[1] / ".env", encoding="utf-8-sig", interpolate=False)
+        from quantumn.runtime import model_settings
+        partner = model_settings()
         # Use a complete endpoint/key pair from one provider; never mix credentials.
         if not any(os.environ.get(k) for k in ("OPENAI_API_BASE", "OPENAI_API_KEY", "CHAT_MODEL")):
             model, base, key = (os.getenv(k) or partner.get(k) for k in
@@ -482,7 +485,8 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                         prompt_chars=chars, status=status, reason=reason))
                     meta["stage"] = f"RD 第 {batch} 批查数规划 · 第 {attempt} 次 · {status}"
                     save()
-                return choose_rd_queries(context, APIBackend(), observe_plan)
+                with acting_as("rd_research"):
+                    return choose_rd_queries(context, APIBackend(), observe_plan)
             record["rd_search"] = {"batches": prior["rd_search"]["batches"]} if prior else {}
             record["rd_queries"] = list(prior["rd_queries"]) if prior else []
             def save_batch(batch, entries):
@@ -558,6 +562,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             save()
 
         def observe_node(number, node, feedback=None):
+            log_stage(os.environ["QUANTUMN_TRACE_DB"], trace_id, f"round.{number}.{node}")
             event = dict(round=number, node=node)
             if feedback is not None:
                 event["feedback"] = feedback

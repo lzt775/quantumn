@@ -2,8 +2,21 @@
 import os
 from pathlib import Path
 import sys
+from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def model_settings(path=None, *, require_key=False):
+    values = dotenv_values(path or ROOT / ".env", encoding="utf-8-sig", interpolate=False)
+    keys = ("ETF_LLM_MODEL", "ETF_LLM_BASE_URL", "ETF_LLM_API_KEY", "ETF_LLM_THINKING",
+            "ETF_LLM_MAX_TOKENS", "TUSHARE_TOKEN", "FINNHUB_API_KEY", "ALPHA_VANTAGE_API_KEY")
+    settings = {key: os.environ.get(key, values.get(key)) for key in keys}
+    if require_key:
+        for key in keys[:3]:
+            if not settings[key]:
+                raise ValueError(f"缺少 {key}")
+    return settings
 
 
 def interpreter(name, variable):

@@ -381,6 +381,11 @@ class LocalETFResearch(unittest.TestCase):
                 self.assertIn("fixture report", server.calls[-1][1]["content"])
                 with closing(sqlite3.connect(self.outputs / "etf_research/reports.sqlite3")) as db:
                     reports = json.loads(db.execute("SELECT reports FROM etf_research WHERE mode=?", (mode,)).fetchone()[0])
+                    evidence = json.loads(db.execute("SELECT evidence FROM etf_research WHERE mode=?", (mode,)).fetchone()[0])
+                from quantumn.model_gateway import usage_report
+                calls = usage_report(self.outputs / "telemetry/calls.sqlite3", evidence["trace_id"])["calls"]
+                self.assertEqual(len(calls), count)
+                self.assertEqual({c["role"] for c in calls}, set(reports))
                 self.assertEqual("bear" in reports, mode == "deep")
                 self.assertEqual(len(reports), count)
                 exported, = self.outputs.glob(f"etf_research/reports/*_{mode}_*/完整记录.json")

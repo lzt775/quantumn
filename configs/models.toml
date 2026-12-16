@@ -1,0 +1,24 @@
+# 只配置策略，密钥和地址放在根目录 .env。未指定的参数沿用原引擎设置。
+[trading]
+timeout = 180
+retries = 0
+
+[rd]
+timeout = 180
+# RD 重试由原生循环负责。可设置 retries = 1 表示失败后再试一次。
+
+[parity]
+timeout = 150
+retries = 0
+
+# [trading.roles.news_analyst_v2]
+# model = "服务商模型名"
+# temperature = 0.2
+# [rd.roles.coding]
+# model = "openai/服务商模型名"
+# [rd.roles.feedback]
+# timeout = 240
+# [prices."服务商模型名"]
+# 输入、输出每百万 token 的美元单价
+# input = 1.0
+# output = 2.0

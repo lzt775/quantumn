@@ -9,7 +9,6 @@ import sys
 from time import perf_counter
 from uuid import uuid4
 
-from dotenv import dotenv_values
 from rdagent_etf_parity import Gateway, ROOT
 from rd_trading_evidence import DEFAULT_DB, SHANGHAI, TICKERS, end_of_day, refresh_snapshot, snapshot
 from rd_proposal_tools import collect_evidence
@@ -65,11 +64,9 @@ def run(args):
         raise ValueError(f"找不到回测解释器 {python}，可用 --simulator-python 指定")
     if not (upstream / "rdagent/app/qlib_rd_loop/etf_explore.py").is_file():
         raise ValueError("请指定带 ETF 探索模块的 RD-Agent fork 工作目录")
-    values = dotenv_values(args.credentials.resolve(), encoding="utf-8-sig", interpolate=False)
-    for key in ("ETF_LLM_API_KEY", "ETF_LLM_MODEL", "ETF_LLM_BASE_URL", "ETF_LLM_THINKING"):
-        ExplorationGateway.settings[key] = os.environ.get(key) or values.get(key)
-        if not ExplorationGateway.settings[key] and key != "ETF_LLM_THINKING":
-            raise ValueError(f"缺少 {key}")
+    from quantumn.runtime import model_settings
+    values = model_settings(args.credentials.resolve(), require_key=True)
+    ExplorationGateway.settings.update({k:v for k,v in values.items() if k.startswith("ETF_LLM_")})
     registered = None
     if args.registered:
         args.registered = args.registered.resolve()
@@ -86,6 +83,8 @@ def run(args):
     trading_python = args.trading_python.resolve()
     trading_fork = args.trading_fork.resolve()
     dest.mkdir(parents=True)
+    from quantumn.model_gateway import begin_trace
+    trace_id = begin_trace(ROOT / "outputs", dest.name)
     if __name__ == "__main__":
         from quantumn.rd_runner import register_runner
         register_runner(dest)
@@ -133,7 +132,7 @@ def run(args):
             try:
                 protocol["trading_evidence"] = refresh_snapshot(database, tickers, trading_python, trading_fork)
             except (ValueError, OSError) as exc:
-                write_json(dest / "run.json", {"status": "failed", "last_stage": str(exc)})
+                write_json(dest / "run.json", {"trace_id": trace_id, "status": "failed", "last_stage": str(exc)})
                 raise
         else:
             protocol["trading_evidence"] = snapshot(database, cutoff, tickers=tickers)
@@ -324,7 +323,7 @@ def run(args):
                 report.write("\n## TradingAgents-CN 独立风险复核\n\n" + opinion["assessment"] + "\n")
         print(dest / "报告.md")
     finally:
-        write_json(dest / "run.json", {"status": status, "last_stage": stage, "seconds": round(perf_counter()-start, 2),
+        write_json(dest / "run.json", {"trace_id": trace_id, "status": status, "last_stage": stage, "seconds": round(perf_counter()-start, 2),
                                        "calls": ExplorationGateway.calls})
     if status != "completed":
         raise SystemExit("全部候选均未能计算，请查看报告与登记计划。")
