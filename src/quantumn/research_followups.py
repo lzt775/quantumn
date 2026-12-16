@@ -34,6 +34,11 @@ def _news_scope(request, fund=None):
 def evidence_link(entries, request):
     """Link matching returned identifiers without attributing a motive to the model."""
     args = request.get("arguments", request)
+    if request["tool"] in ("market_page","market_original") and args.get("receipt"):
+        for entry in reversed(entries):
+            packet = entry.get("result")
+            if isinstance(packet,dict) and entry["request"]["tool"] in ("stock_news","stock_disclosures","market_query") and packet.get("receipt")==args["receipt"]:
+                return dict(parent=entry["request"],reason="沿用同一公共数据回执核对明细或原文")
     if request["tool"] == "get_stock_news_details_unified":
         ids = {v.strip() for v in str(args.get("news_ids", "")).split(",") if v.strip()}
         for entry in reversed(entries):
@@ -73,6 +78,8 @@ def dated_series(result):
     rows = data.get("rows")
     if isinstance(rows, dict):
         tables["rows"] = [dict(row, date=day) for day, row in rows.items() if isinstance(row, dict)]
+    elif isinstance(rows,list) and data.get("kind")=="market_query":
+        tables["rows"] = rows
     elif isinstance(data.get("daily"), list):
         tables["rows"] = data["daily"]
     if data.get("feed") in ("funddata", "tencent") and isinstance(data.get("data"), dict):
@@ -101,7 +108,7 @@ def evidence_brief(result):
     if not isinstance(result, dict):
         return {"excerpt": str(result)[:180]}
     data = result.get("result", result)
-    brief = {k:result[k] for k in ("status","source","window","source_window","event_day","cutoff","access","gap","error","detail")
+    brief = {k:result[k] for k in ("status","source","window","source_window","event_day","cutoff","access","gap","error","detail","receipt","dataset_title","derived_from")
              if k in result}
     if isinstance(data, dict):
         for key in ("gap","error","source","matched","available_sessions","returned_sessions","truncated",
@@ -447,6 +454,11 @@ def next_lead(entries, available, fund, role):
         day = args.get("event_day")
         data = result.get("result", result)
         candidates = []
+        if name == "market_query" and not day:
+            for hint in result.get("followups", []):
+                params = dict(dataset=hint["tool"], symbol=hint["symbol"])
+                params.update({k:args[k] for k in ("start","end") if args.get(k)})
+                candidates.append(("market_query", params, hint["reason"]))
         if fund and name == "archived_reports" and not result.get("reports"):
             candidates.extend([("auction_segments", {}, "没有同期日报，直接核对训练样本与反例"),
                                ("lookup_filing", {"fund":fund, "query":""}, "从已披露的基金持仓重建证据")])

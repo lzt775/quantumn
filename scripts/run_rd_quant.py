@@ -460,6 +460,8 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             from quantumn.orchestration.delegation import analyst_spec, delegate
             record = meta["research_rounds"][-1]
             prior = batch_source["research_rounds"][0] if batch_source and brief["round"] == 1 else None
+            if prior:
+                shared.restore([*record["trading_queries"],*prior.get("rd_queries",[])])
             brief["tools"] = dict(catalog, ask_analyst=analyst_spec(brief.get("funds")))
             if prior and prior.get("delegations"):
                 record["delegations"] = list(prior["delegations"])

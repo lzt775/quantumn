@@ -5,6 +5,7 @@ from datetime import date
 from hashlib import sha256
 
 from cli.etf_graph_tools import ResearchTools, ROLE_TOOLS
+from quantumn.tools.session import PUBLIC, preview
 
 
 class QuantResearchTools:
@@ -37,7 +38,7 @@ class QuantResearchTools:
         common = ["research_universe", "archived_reports", "training_bars", "development_market", "auction_segments", "read_evidence"]
         if role in ("research_manager_v2", "trader_v2", "risk_manager_v2", "bull", "bear", "safe_analyst_v2", "risky", "neutral"):
             return list(self.schemas)
-        names = [*ROLE_TOOLS.get(role, ()), *common]
+        names = [*ROLE_TOOLS.get(role, ()), *common, *PUBLIC]
         if role in ("news_analyst_v2", "market_analyst_v2", "index", "sector", "sentiment"):
             names.append("macro_events")
         if role in ("news_analyst_v2", "sector", "market_analyst_v2") and self.funds:
@@ -81,6 +82,8 @@ class QuantResearchTools:
 
     @staticmethod
     def excerpt(value):
+        if isinstance(value,dict) and value.get("kind") in PUBLIC:
+            return preview(value) if value["kind"]=="market_query" else value
         if isinstance(value, dict) and ("row_page" in value or "receipt_page" in value):
             return value
         if isinstance(value, dict) and "summary" in value and "rows" in value:

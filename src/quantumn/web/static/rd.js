@@ -23,7 +23,7 @@ const roleGroups = {
 };
 const roleNames = Object.assign({}, ...Object.values(roleGroups));
 const toolNames = {auction_segments:"分段收益核验", auction_outcomes:"成交与收盘参考价", training_bars:"训练期行情",
-  read_evidence:"读取证据原文",
+  read_evidence:"读取证据原文",market_query:"公共数据",market_page:"回执翻页",market_original:"核对来源原文",
   lookup_news:"归档事件", lookup_filing:"持仓与财报", stock_disclosures:"证券公告", stock_news:"个股资讯",
   get_etf_fundamentals:"ETF 产品资料", lookup_market:"市场资料", get_research_feed:"行情来源",
   get_technical_indicators:"技术指标", get_stock_news_headlines_unified:"新闻标题", get_index_data:"指数行情",
@@ -483,14 +483,15 @@ function showQueryEvidence(parent, entry, key, expanded) {
   const result = entry.result;
   const args = request.arguments || request;
   const name = [roleNames[entry.role] || entry.role, toolNames[request.tool] || request.tool,
+    result?.dataset_title || args.dataset,
     args.event_day, args.symbol || (request.tool === "lookup_filing" ? args.query : null)].filter(Boolean).join(" · ");
   const item = fold(parent, name || "工具查询");
   item.id = "query-" + key;
   item.dataset.key = key;
   item.open = expanded.has(key);
-  const coverage = {found:"已取得记录",no_match:"窗口内无匹配",outside_coverage:"来源未覆盖查询期",failed:"查询失败",invalid_parameters:"查询参数无效"}[result?.status];
+  const coverage = {success:"已取得记录",partial:"部分覆盖",unavailable:"渠道不可用",permission_denied:"缺少权限",found:"已取得记录",no_match:"窗口内无匹配",outside_coverage:"来源未覆盖查询期",failed:"查询失败",invalid_parameters:"查询参数无效"}[result?.status];
   if (coverage) {
-    const n = result.matched ?? result.result?.holdings?.length;
+    const n = result.matched ?? result.count ?? result.result?.holdings?.length;
     item.append(node("small", coverage + (n != null ? " · " + n + " 条" : "")));
   }
   if (entry.followup?.reason) {
@@ -500,6 +501,18 @@ function showQueryEvidence(parent, entry, key, expanded) {
     item.append(node("p", context.join(" · ") + " → " + entry.followup.reason));
   }
   const summary = result?.summary;
+  if(result?.receipt) {
+    item.append(node("p", ["数据回执 "+result.receipt,result.access].filter(Boolean).join(" · ")));
+    if(result.derived_from) {
+      const origin = result.derived_from;
+      item.append(node("p", "标的来自 "+origin.symbol+" · "+origin.date+" · "+origin.receipt));
+    }
+    if(result.warnings?.length)item.append(node("p",result.warnings.join("。")));
+    if(result.kind==="market_original") {
+      item.append(node("strong",result.title+" · 第 "+result.page+" / "+result.pages+" 页"));
+      item.append(node("pre",result.text));
+    }
+  }
   showReceiptCoverage(item, entry);
   if (summary && request.tool === "auction_segments") {
     item.classList.add("segment-card");
@@ -801,7 +814,7 @@ function renderProgress(run, live) {
           const listed = entry.role === role || audit?.roles?.includes(role) ||
             Boolean(entry.evidence_id && (sectionSources.has(entry.evidence_id) || report.includes(entry.evidence_id)));
           const args = entry.request.arguments || {};
-          const context = [args.event_day || args.day || (entry.request.tool === "auction_segments" ? "全训练期" : ""),
+          const context = [entry.result?.dataset_title || args.dataset,args.event_day || args.day || (entry.request.tool === "auction_segments" ? "全训练期" : ""),
             args.symbol || (entry.request.tool === "lookup_filing" ? args.query : "")].filter(Boolean).join(" · ");
           const row = node("div", undefined, "role-receipt");
           const link = node("button", (toolNames[entry.request.tool] || entry.request.tool) + (context ? " · " + context : "") + " ↗", "receipt-citation");

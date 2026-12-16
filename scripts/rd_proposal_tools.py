@@ -75,7 +75,7 @@ def citation(row):
     # publication dates and exact URLs together with the facts they identify.
     aliases = {"代码": "code", "公告标题": "title", "公告时间": "published", "公告链接": "url",
                "新闻标题": "title", "发布时间": "published", "文章来源": "source", "新闻链接": "url"}
-    fields = {"id", "news_id", "code", "symbol", "ticker", "name", "title", "published", "published_date",
+    fields = {"id", "news_id", "document_id", "code", "symbol", "ticker", "name", "title", "published", "published_date",
               "date", "session", "category", "family", "detail", "source", "url", "report_url",
               "period_end", "weight_pct", "opening_gap_pct", "pdf_page", "kind", "text", "mode",
               "as_of", "completed_at", "obtained_by"}
@@ -92,6 +92,11 @@ def citation(row):
 
 def compact_result(result):
     """One representation for the Trading handoff, RD planner and hypothesis author."""
+    if result.get("kind")=="market_query":
+        from quantumn.tools.session import preview
+        return preview(result)
+    if result.get("kind") in ("market_page","market_original"):
+        return result
     if result.get("kind") == "analyst_opinion":
         return result
     if result.get("summarized") or "receipt_page" in result or "row_page" in result:
@@ -143,6 +148,23 @@ def planner_prompt(context, limit):
     data["available_entries"] = counts
     for key in histories:
         data[key] = []
+    # Reserve the lookup keys first. A wide financial statement can consume the
+    # remaining context, but must not hide the existence of the other datasets.
+    directory = {}
+    for group in histories:
+        for entry in context.get(group, ()):
+            packet = entry.get("result", {})
+            if not packet.get("receipt") or entry["request"]["tool"] not in ("market_query","stock_news","stock_disclosures"):
+                continue
+            directory[packet["receipt"]] = [
+                entry.get("evidence_id"), packet.get("tool",entry["request"]["tool"]),
+                packet.get("symbol"),packet.get("window"),packet.get("count",packet.get("matched"))]
+    if directory:
+        data["market_receipts"] = directory
+        if len(compact_json(data))>limit-200:
+            data["market_receipts"] = {k:v[:3] for k,v in directory.items()}
+        if len(compact_json(data))>limit-200:
+            data.pop("market_receipts")
     deliveries = context.get("trading_team", {}).get("role_deliveries", {})
     if deliveries:
         # The original sections are in the run. Keep their provenance and status
@@ -192,7 +214,7 @@ def planner_prompt(context, limit):
     entries = []
     best = {}
     seen = {}
-    row_fields = ("events", "items", "holdings", "records", "candidates", "candidate_news")
+    row_fields = ("events", "items", "holdings", "records", "candidates", "candidate_news","rows")
     for key in histories:
         for entry in reversed(context.get(key, [])):
             item = {k: entry[k] for k in ("request", "evidence_id", "role", "followup") if k in entry}
@@ -209,7 +231,9 @@ def planner_prompt(context, limit):
                 continue
             seen[signature] = len(entries)
             tool = item["request"]["tool"]
-            rank = 4 if "receipt_page" in result else 3 if result.get("matched_examples") else 2 if any(result.get(k) for k in row_fields) else 1
+            if tool == "market_query":
+                tool += "." + str(result.get("tool",""))
+            rank = 4 if "receipt_page" in result or result.get("kind")=="market_original" else 3 if result.get("matched_examples") else 2 if any(result.get(k) for k in row_fields) else 1
             if tool not in best or best[tool][0] < rank:
                 best[tool] = (rank, len(entries))
             entries.append((key, item))
@@ -221,6 +245,8 @@ def planner_prompt(context, limit):
             result = item["result"].copy()
             for field in row_fields:
                 if isinstance(result.get(field), list):
+                    if field=="rows" and len(result[field])>1 and result.get("receipt"):
+                        result["next_offset"] = result.get("offset",0)+1
                     result[field] = result[field][:1]
             item = dict(item, result=result)
         size = len(compact_json(item)) + bool(data[key])
@@ -270,6 +296,9 @@ def choose_rd_queries(context, backend, observe):
         '证据充分时返回 {"queries":[],"evidence_ids":["所用编号"],"reason":"哪些事实支持进入实验"}，'
         "无可跟进线索也可以返回空数组。证据列表仅列出部分查询记录。")
     available = context.get("tools", {})
+    if "market_query" in available:
+        from quantumn.tools.session import GUIDE
+        instruction += GUIDE
     if "ask_analyst" in available:
         instruction += ("已有回执存在矛盾或异常需要专业解释时，可用 ask_analyst 指定 role 与 question，"
                         "用 evidence_ids 传入需要复核的原始回执编号。能直接查数时自行查数。意见不能替代原始回执。")
@@ -322,8 +351,10 @@ def parse_plan(text, *, allow_done=False, reuse=None):
 
 
 def auction_query(query, catalog):
-    if "auction_segments" in catalog and query["tool"] in ("stock_news", "stock_disclosures"):
+    if "auction_segments" in catalog and query["tool"] in ("stock_news", "stock_disclosures","market_query"):
         args = query.get("arguments", query)
+        if query["tool"]=="market_query" and args.get("dataset") not in ("news","disclosures","fund_announcements","daily","minutes","macro"):
+            return query
         if args.get("end") and not args.get("event_day"):
             args = {k: v for k, v in args.items() if k != "tool"}
             return dict(tool=query["tool"], arguments=dict(args, event_day=args["end"]))
@@ -332,7 +363,7 @@ def auction_query(query, catalog):
 
 def usable_receipt(entry):
     """A diagnostic or a page of a receipt cannot substantiate a new market observation."""
-    if entry["request"]["tool"] in ("read_evidence", "ask_analyst"):
+    if entry["request"]["tool"] in ("read_evidence", "ask_analyst","market_page"):
         return False
     result = entry.get("result")
     if not isinstance(result, dict) or not result:
@@ -443,7 +474,7 @@ def prompt_evidence(audit, prefix="RD"):
     for i, entry in enumerate(audit, 1):
         result = entry["result"]
         rows = result.get("rows", {})
-        if "summary" not in result and len(rows) > 8 and not result.get("gap") and not result.get("error"):
+        if isinstance(rows,dict) and "summary" not in result and len(rows) > 8 and not result.get("gap") and not result.get("error"):
             days = sorted(rows)
             stats = {}
             for field in rows[days[0]]:

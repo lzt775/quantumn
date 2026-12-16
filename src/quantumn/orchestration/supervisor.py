@@ -55,6 +55,9 @@ def supervise(brief, record, execute, save, *, prompt, digest, usable, model_fac
         "优先复用 Trading 回执。争议需要分析师解释时调用 ask_analyst。"
         "严守训练窗口，不读取验证期和评估期。只提出可证伪的假设，不编造训练结果。"
         "最终调用 cite 登记依据；无证据则明确写出缺口。")
+    if "market_query" in brief["tools"]:
+        from quantumn.tools.session import GUIDE
+        instructions = instructions.replace("read_original", "market_original") + "\n通过 check 调用。" + GUIDE
     materials = prompt(dict(brief,prior_tool_results=digest(audit)),22000)
     agent = build_planner([check,cite], instructions, model_factory)
     for state in agent.stream({"messages":[{"role":"user","content":materials}]},stream_mode="values"):

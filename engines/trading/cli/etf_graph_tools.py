@@ -11,6 +11,8 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from quantumn.data.etf_market_context import breadth_context, index_context, sector_context
 from quantumn.data.etf_research_feeds import FEEDS, feed_result
 from quantumn.data.etf_research_facts import lookup, price_breaks, price_series
+from quantumn.data.etf_sessions import CALENDAR
+from quantumn.tools.session import PUBLIC, MarketSession, registry
 
 MODULES = {
     "fundamentals/etf_fundamentals": ("get_etf_fundamentals",),
@@ -51,6 +53,16 @@ class ResearchTools:
         self.native = {}
         self.schemas = {}
         self.news_cache = {}
+        self.market = None
+        if bundle.get("ticker") and bundle.get("start"):
+            online = bool(bundle.get("online_enabled"))
+            keys = None if online else ("local","members")
+            stocks = [s for s in self.holdings if re.fullmatch(r"(?:60|68|00|30)\d{4}",str(s))]
+            self.market = MarketSession(CALENDAR.parents[1], [bundle["ticker"], *stocks],
+                                        bundle["start"], self.cutoff, tools=keys, online=online)
+            for name, spec in registry(keys).items():
+                self.schemas[name] = {"type":"function","function":dict(
+                    name=name, description=spec["description"], parameters=spec["arguments"])}
         # The standalone worker loads only its selected registered tools. Loading the
         # platform-wide catalogue also initializes unrelated app and database providers.
         ToolRegistry(discover=False)
@@ -84,7 +96,7 @@ class ResearchTools:
     def names(self, role):
         if role == "joint_research":
             return list(dict.fromkeys(name for names in ROLE_TOOLS.values() for name in names))
-        return list(ROLE_TOOLS.get(role, ()))
+        return list(ROLE_TOOLS.get(role, ())) + (list(PUBLIC) if self.market and role in ROLE_TOOLS else [])
 
     def preflight(self, role):
         return self.default_query(role, self.bundle["ticker"], self.day)
@@ -183,6 +195,8 @@ class ResearchTools:
     def invoke(self, role, name, args):
         if name not in self.names(role) or not isinstance(args, dict):
             raise ValueError("该角色没有申请的工具")
+        if name in PUBLIC:
+            return self.market.invoke(name,args)
         if name == "get_research_feed":
             return feed_result(self.bundle, args)
         if name in DESCRIPTIONS:

@@ -26,6 +26,21 @@ class ETFResearchAccess:
         self.catalog = self.call()
         if "gap" in self.catalog:
             raise RuntimeError("无法读取 Trading 的 ETF 研究工具目录")
+        from quantumn.data.etf_sessions import CALENDAR
+        from quantumn.tools.session import MarketSession, registry
+        self.market = MarketSession(CALENDAR.parents[1], [*tickers,*symbols],
+                                    start or (cutoff.date()-timedelta(days=90)).isoformat(),cutoff)
+        self.catalog.update(registry())
+
+    def restore(self, entries):
+        """A resumed round can read the same full packets without going online again."""
+        for entry in entries:
+            packet = entry.get("result")
+            if isinstance(packet,dict) and packet.get("receipt") and packet.get("items"):
+                self.market.attach_events(entry["request"]["tool"],packet)
+            if isinstance(packet,dict) and packet.get("kind")=="market_query" and packet.get("receipt"):
+                if packet["cutoff"] <= self.market.cutoff.isoformat() and packet["window"][0]>=self.market.start:
+                    self.market.register(packet["receipt"],packet)
 
     def call(self, request=None):
         env = dict(os.environ, PYTHONUTF8="1",
@@ -38,8 +53,14 @@ class ETFResearchAccess:
         return json.loads(proc.stdout)
 
     def lookup(self, query):
+        from quantumn.tools.session import PUBLIC
+        if query["tool"] in PUBLIC:
+            try:
+                return self.market.invoke(query["tool"],query.get("arguments",{}))
+            except (ValueError, TypeError, KeyError) as exc:
+                return dict(status="invalid_parameters",gap=str(exc))
         try:
-            return self.call(query)
+            return self.market.attach_events(query["tool"],self.call(query))
         except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
             return {"status":"failed", "gap": "ETF 工具调用失败", "error": type(exc).__name__}
 

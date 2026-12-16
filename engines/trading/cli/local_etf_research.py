@@ -149,7 +149,7 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
                           else type(exc).__name__}
             tools_used[key] = dict(topic=topic, query=query, roles=[], uses=[], result=result, name=name,
                                    request={"tool":name, "arguments":args},
-                                   origin="qutumn" if local or name in ("research_universe", "training_bars",
+                                   origin="qutumn" if local or name.startswith("market_") or name in ("research_universe", "training_bars",
                                        "auction_outcomes", "development_market", "archived_reports", "read_evidence", "stock_news",
                                        "stock_financials", "stock_disclosures") else "TradingAgents-CN",
                                    data_source=result.get("source") if isinstance(result, dict) else None,
@@ -333,6 +333,9 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
         batch_limit = 6 if quant_tools else 3
         batches = state.get("batches", 0)
         specs = [toolkit.schemas[name] for name in names] if batches < batch_limit else []
+        if "market_query" in names:
+            from quantumn.tools.session import GUIDE
+            system += "\n" + GUIDE
         if names and not quant_tools:
             system += ("\n可按需要使用 TradingAgents-CN 原版工具及 ETF 补查工具；"
                        "先查标题再按 news_id 查明细，每次根据上次的结果决定是否追问。"
@@ -634,6 +637,9 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
                 data = {"gap": "无效查询"}
             if quant_tools and "result" in data:
                 data = dict(data, result=quant_tools.excerpt(data["result"]))
+            elif isinstance(data.get("result"), dict) and data["result"].get("kind")=="market_query":
+                from quantumn.tools.session import preview
+                data = dict(data,result=preview(data["result"]))
             if not followup:
                 history.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(data, ensure_ascii=False)})
         return {"history": history, "pending": {}, "followup": {}, "resume_section": resume_section,
