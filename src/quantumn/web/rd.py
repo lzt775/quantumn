@@ -42,6 +42,7 @@ FILES = {"report": "报告.md", "chart": "validation/comparison.png", "parity": 
 
 
 class ResearchRequest(BaseModel):
+    planner: Literal["native","deepagents"] = "native"
     opening_gap: bool = False
     resume_from: str | None = None
     research_from: str | None = None
@@ -331,6 +332,8 @@ def rd_router(outputs, jobs, base_config, handlers=None):
 
     @router.post("/jobs", status_code=202)
     def submit(req: ResearchRequest):
+        if req.planner != "native" and req.mode != "fin_quant":
+            raise HTTPException(422, "深度规划仅支持 fin_quant")
         if req.research_from:
             if req.mode != "fin_quant" or req.model_fields_set - {"mode","research_from"}:
                 raise HTTPException(422, "恢复查数批次沿用原实验的设置与轮数")
@@ -392,6 +395,8 @@ def rd_router(outputs, jobs, base_config, handlers=None):
             if req.mode == "fin_quant":
                 cmd = [python, str(ROOT/"scripts/run_rd_quant.py"), "--rounds", str(req.rounds),
                        "--config", str(base_config), "--question=" + req.question.strip(), "--strategy-mode", req.strategy_mode]
+                if req.planner == "deepagents":
+                    cmd.extend(["--planner", req.planner])
                 if req.ticker:
                     cmd.extend(["--etf", req.ticker])
                 if req.opening_gap:

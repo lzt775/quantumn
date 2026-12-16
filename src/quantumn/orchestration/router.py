@@ -18,6 +18,7 @@ class Request(BaseModel):
     end: date
     rounds: int = Field(default=1, ge=1)
     tools: list[str] = Field(default_factory=list)
+    planner: Literal["native","deepagents"] = "native"
     depth: int = Field(default=3, ge=0, le=10)
 
 
@@ -50,6 +51,8 @@ def plan(req):
             mode = "analysis"
         else:
             mode = "data"
+    if req.planner == "deepagents" and mode not in ("experiment","deep_research"):
+        raise ValueError("使用 Deep Agents 请指定 deep_research 或 experiment 模式")
     base = dict(symbol=symbol, mode=mode, question=q)
     if mode == "deep_research":
         if set(req.tools) - TOOLS.keys():
@@ -65,8 +68,9 @@ def plan(req):
         gap = symbol == "SH588170" and bool(re.search("高开|竞价", q))
         scope = (dict(ticker=symbol[2:]) if account else
                  dict(market=POOLS[symbol]) if index else dict(symbols=[symbol]))
-        return dict(**base, engine="rd", scope=scope, opening_gap=gap, rounds=req.rounds,
-                    steps=["Trading 团队分析", "RD 补查与假设生成", "编程、训练和回测", "实验反馈"],
+        investigation = "Deep Agents 规划与定向补查" if req.planner=="deepagents" else "RD 自主补查"
+        return dict(**base, engine="rd", scope=scope, opening_gap=gap, rounds=req.rounds,planner=req.planner,
+                    steps=["Trading 团队分析", investigation, "RD 假设生成", "编程、训练和回测", "实验反馈"],
                     note=("研究指数成分池。 " if index else "") +
                     ("588170 竞价专项。 " if gap else "") +
                     "调用模型，使用 RD 自身训练和验证窗口，页面查数日期不参与实验。")

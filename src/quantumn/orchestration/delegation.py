@@ -2,11 +2,11 @@
 import json
 
 from quantumn.research_followups import request_key
+from .registry import analysts
 
 
 def analyst_spec(funds):
-    roles = ["market_analyst_v2", "news_analyst_v2", "index", "sector", "sentiment"]
-    roles.extend(["etf_analyst_v2", "financials"] if funds else ["fundamentals_analyst_v2"])
+    roles = analysts(bool(funds))
     return dict(description="委派一位分析师核对具体争议或解释异常。回答是研究意见，事实引用原始回执。",
                 arguments=dict(type="object", required=["role","question"], properties={
                     "role": dict(type="string", enum=roles), "question": dict(type="string"),

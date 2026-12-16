@@ -13,7 +13,7 @@
   <script defer src="/assets/katex.min.js"></script>
   <script defer src="/assets/rd-report.js?v=report-math-2"></script>
   <script defer src="/assets/rd-charts.js?v=1"></script>
-  <script defer src="/assets/rd.js?v=role-delivery-4"></script>
+  <script defer src="/assets/rd.js?v=joint-planner-1"></script>
 </head>
 <body>
   <header class="workspace-bar">
@@ -32,6 +32,11 @@
           <label id="symbols-field" hidden>本地标的代码<input id="symbols" placeholder="SH600000, SZ000001"></label>
           <label id="native-etf-field">研究 ETF<select id="native-ticker"><option>588170</option><option>588060</option><option>515050</option></select></label>
           <label>研究问题（可选）<textarea id="official-question" rows="3" maxlength="1200" placeholder="例如：成交量能否帮助区分短期反转和持续下跌？"></textarea></label>
+          <label>训练期调查规划<select id="research-planner">
+            <option value="native">RD 自主查数</option>
+            <option value="deepagents">Deep Agents 规划与分工</option>
+          </select></label>
+          <p class="field-help">Trading 先分析，RD 负责假设和实验。深度规划可委派子任务，可能增加模型费用。</p>
           <label><input type="checkbox" id="use-history">新研究引用同标的、同预测期限的历史实验</label>
           <details id="training-options"><summary>研究方向、训练与评估</summary>
             <button type="button" class="ghost-button" id="rd-select-training">让 RD 选择方向、训练器和验证方法</button>

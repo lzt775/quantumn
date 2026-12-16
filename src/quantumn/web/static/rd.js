@@ -864,6 +864,25 @@ function renderProgress(run, live) {
       else d.append(node("p","等待首位角色交付意见。"));
     }
     body = panes.evidence;
+    if (round.rd_search?.planner === "deepagents") {
+      const search = round.rd_search;
+      const actions = search.actions || [];
+      body.append(node("h3", "第 " + round.round + " 轮 · 深度调查"));
+      body.append(node("p", [["query","新查询"],["reuse","复用"],["delegate","定向补查"]]
+        .map(([key,title])=>title+" "+actions.filter(a=>a.action===key).length).join("　")));
+      const list = node("ul");
+      for (const todo of search.todos || []) {
+        const label = {completed:"已完成",in_progress:"进行中",pending:"待处理"}[todo.status] || todo.status;
+        list.append(node("li", label+" · "+todo.content));
+      }
+      body.append(list);
+      if (search.evidence_status === "uncited") body.append(node("p","未登记有效原始回执，仅作为待验证假设。"));
+      if (search.report) body.append(node("p",search.report));
+      for (const task of round.delegations || []) {
+        const detail = fold(body,(roleNames[task.role] || task.role)+" · "+task.question);
+        detail.append(node("p",task.report || task.error || "等待分析师交稿"));
+      }
+    }
     for (const [key, label] of [["trading_queries","Trading 查数"], ["rd_queries","RD 查数"]]) {
       if (!round[key]) continue;
       const d = fold(body, "第 " + round.round + " 轮 · " + label);
@@ -1352,6 +1371,7 @@ el("rd-form").onsubmit = async event => {
     }
     const job = await request("/api/rd/jobs", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({
       ...(["fin_quant","etf_native"].includes(el("mode").value) ? {training, use_history:el("use-history").checked} : {}),
+      ...(["fin_quant","etf_native","opening_gap"].includes(el("mode").value) ? {planner:el("research-planner").value} : {}),
       mode:["etf_native","opening_gap"].includes(el("mode").value) ? "fin_quant" : el("mode").value, strategy_mode:el("strategy-mode").value,
       ...(el("mode").value === "opening_gap" ? {ticker:"588170",opening_gap:true,training:{direction:"factor",trainer:"ridge"}} : {}),
       ...(el("mode").value === "etf_native" ? {ticker:el("native-ticker").value} : {}),

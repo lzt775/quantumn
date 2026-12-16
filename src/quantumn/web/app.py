@@ -53,7 +53,7 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
         def dispatch(item):
             if item["engine"] == "rd":
                 return handlers["rd"](ResearchRequest(
-                    mode="fin_quant", question=req.question, rounds=req.rounds, **item["scope"],
+                    mode="fin_quant", question=req.question, rounds=req.rounds, planner=item["planner"], **item["scope"],
                     opening_gap=item["opening_gap"],
                     training={"direction": "factor"} if item["opening_gap"] else {}))
             return handlers["trading"](ETFRequest(

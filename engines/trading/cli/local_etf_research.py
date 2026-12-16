@@ -636,12 +636,9 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
         return {"history": history, "pending": {}, "followup": {}, "resume_section": resume_section,
                 "batches": state.get("batches", 0) + 1}
 
-    analysts = ["etf_analyst_v2", "market_analyst_v2", "news_analyst_v2"]
+    from quantumn.orchestration.registry import analysts as registered_analysts
     deep = mode == "deep"
-    if deep:
-        analysts += ["index", "sector", "financials", "sentiment"]
-    if general:
-        analysts = ["market_analyst_v2", "fundamentals_analyst_v2", "news_analyst_v2", "index", "sector", "sentiment"]
+    analysts = registered_analysts(not general, deep)
     if rebuild_analysts:
         if not set(rebuild_analysts) <= set(analysts):
             raise ValueError("只能单独补写第一阶段的分析师")

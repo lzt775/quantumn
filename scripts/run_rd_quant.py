@@ -105,7 +105,7 @@ def source_version(repo, paths):
 
 def run(destination, rounds, question, config, strategy_mode="joint", trading_python=None, reports_db=None,
         ticker=None, market="csi300", symbols=None, training_options=None, resume_from=None, use_history=False, checkpoint_round=None,
-        opening_gap=False, research_from=None, recheck_trading_from=None):
+        opening_gap=False, research_from=None, recheck_trading_from=None, planner="native"):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     from quantumn.rd_options import ResearchOptions
     from quantumn.rd_history import RUN_ID, checkpoint, matching_history
@@ -160,6 +160,10 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         raise ValueError("新研究和续跑均由 Trading 先分析，请使用 joint")
     if opening_gap and (ticker != "588170" or use_history):
         raise ValueError("开盘研究使用 588170 联合因子研究入口")
+    if resume_from or research_from or recheck_trading_from:
+        planner = (batch_source or recheck or previous).get("planner","native")
+    if planner not in ("native","deepagents"):
+        raise ValueError("未知研究规划器")
     options = ResearchOptions.model_validate(training_options or {})
     options.check_scope("fin_quant", ticker)
     if opening_gap:
@@ -180,7 +184,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
     upstream = Path(os.environ.get("RD_AGENT_ROOT", Path(__file__).resolve().parents[1] / "engines/rd")).resolve()
     meta = {"status": "running", "trace_id": trace_id, "rounds": rounds, "question": question, "strategy_mode": strategy_mode, "experiments": [],
             "ticker": ticker, "market": ticker or (", ".join(symbols) if symbols else market),
-            "training_requested": options.model_dump()}
+            "training_requested": options.model_dump(), "planner":planner}
 
     def save():
         tmp = destination / "run.tmp"
@@ -488,7 +492,22 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                 with acting_as("rd_research"):
                     return choose_rd_queries(context, APIBackend(), observe_plan)
             record["rd_search"] = {"batches": prior["rd_search"]["batches"]} if prior else {}
+            record["rd_search"]["planner"] = planner
+            if prior and planner == "deepagents":
+                record["rd_search"]["actions"] = list(prior["rd_search"].get("actions",[]))
             record["rd_queries"] = list(prior["rd_queries"]) if prior else []
+            if planner == "deepagents":
+                from quantumn.orchestration.supervisor import supervise
+                if __package__:
+                    from .rd_proposal_tools import planner_prompt, prompt_evidence, usable_receipt
+                else:
+                    from rd_proposal_tools import planner_prompt, prompt_evidence, usable_receipt
+                meta["stage"] = "Deep Agents 训练期调查"
+                save()
+                report = supervise(brief,record,execute_queries,save,prompt=planner_prompt,
+                                   digest=prompt_evidence,usable=usable_receipt)
+                packet = hypothesis_handoff(dict(brief, rd_search=record["rd_search"]),record["rd_queries"])
+                return packet + "\n深度规划意见（仅供质疑与验证，事实以原始回执为准）\n" + report
             def save_batch(batch, entries):
                 record["rd_queries"].extend(entries)
                 record["rd_search"]["batches"] = batch
@@ -649,6 +668,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--rounds", default=1, type=int)
+    parser.add_argument("--planner", choices=["native","deepagents"], default="native")
     parser.add_argument("--question", default="")
     parser.add_argument("--training-options", type=json.loads, default={})
     parser.add_argument("--resume-from")
@@ -669,4 +689,4 @@ if __name__ == "__main__":
         parser.error("--rounds must be positive")
     run(args.output_dir, args.rounds, args.question, args.config, args.strategy_mode, args.trading_python, args.reports_db,
         args.etf, args.market, args.symbols, args.training_options, args.resume_from, args.use_history, args.checkpoint_round,
-        args.opening_gap, args.research_from, args.recheck_trading_from)
+        args.opening_gap, args.research_from, args.recheck_trading_from,args.planner)
