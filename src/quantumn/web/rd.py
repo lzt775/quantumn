@@ -42,6 +42,8 @@ FILES = {"report": "报告.md", "chart": "validation/comparison.png", "parity": 
 
 
 class ResearchRequest(BaseModel):
+    analyst_workers: int = Field(default=3, ge=1, le=7)
+    factor_workers: int = Field(default=2, ge=1, le=8)
     planner: Literal["native","deepagents"] = "native"
     opening_gap: bool = False
     resume_from: str | None = None
@@ -68,6 +70,20 @@ def read(path, default=None):
         return default
 
 
+def persist_stop(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "cancelled").touch()
+    path = folder / "run.json"
+    meta = read(path)
+    if not isinstance(meta, dict) or meta.get("status") == "cancelled":
+        return
+    meta.update(status="cancelled", stopped_at=datetime.now(timezone.utc).isoformat(),
+                last_recorded_stage=meta.get("stage"), stage="已停止")
+    tmp = folder / "stopped.tmp"
+    tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
 def saved_query_batches(meta):
     rounds = meta.get("research_rounds") or []
     if meta.get("protocol_type") == "opening_gap" and len(rounds) == 1:
@@ -82,7 +98,7 @@ def describe(folder, mode, *, detail=False):
     meta = read(folder / "run.json", {})
     protocol = read(folder / "protocol.json", {})
     if (folder / "cancelled").is_file():
-        meta.update(status="cancelled", last_recorded_stage=meta.get("stage"), stage="已停止")
+        meta.update(status="cancelled", last_recorded_stage=meta.get("last_recorded_stage") or meta.get("stage"), stage="已停止")
     item = dict(id=folder.name, mode=mode, status=meta.get("status", "unfinished"), ticker=protocol.get("ticker"),
                 question=protocol.get("question", ""), parity_mode=meta.get("mode"),
                 strategy_mode=protocol.get("strategy_mode", "registered" if protocol.get("source_plan") else "independent"))
@@ -299,7 +315,7 @@ def rd_router(outputs, jobs, base_config, handlers=None):
                 raise HTTPException(409, "仍有进程未退出，请核对任务状态")
         except psutil.Error as exc:
             raise HTTPException(409, "进程状态已变化，请刷新实验") from exc
-        (folder / "cancelled").touch()
+        persist_stop(folder)
         return {"status": "cancelled"}
 
     @router.post("/runs/{mode}/{rid}/{action}")
@@ -437,7 +453,9 @@ def rd_router(outputs, jobs, base_config, handlers=None):
         cmd.extend(["--output-dir", str(folder)])
 
         def run(job_id):
-            process = jobs.run_process(job_id, cmd, cwd=ROOT, env=dict(os.environ, PYTHONUTF8="1"), stdin=subprocess.DEVNULL,
+            environment = dict(os.environ, PYTHONUTF8="1", QUANTUMN_ANALYST_WORKERS=str(req.analyst_workers),
+                               QUANTUMN_FACTOR_WORKERS=str(req.factor_workers))
+            process = jobs.run_process(job_id, cmd, cwd=ROOT, env=environment, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if process.returncode:
                 if req.mode == "fin_quant":
@@ -450,8 +468,7 @@ def rd_router(outputs, jobs, base_config, handlers=None):
             return {"mode": req.mode, "run_id": rid}
 
         def mark_cancelled():
-            folder.mkdir(parents=True, exist_ok=True)
-            (folder / "cancelled").touch()
+            persist_stop(folder)
 
         return jobs.submit_task(run, on_cancel=mark_cancelled, mode=req.mode, run_id=rid, strategy_mode=req.strategy_mode)
 

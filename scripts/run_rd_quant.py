@@ -183,9 +183,13 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         from quantumn.rd_runner import register_runner
         register_runner(destination)
     upstream = Path(os.environ.get("RD_AGENT_ROOT", Path(__file__).resolve().parents[1] / "engines/rd")).resolve()
+    workers = dict(analysts=int(os.getenv("QUANTUMN_ANALYST_WORKERS", "1")),
+                   factors=int(os.getenv("QUANTUMN_FACTOR_WORKERS", "1")))
+    if not (1 <= workers["analysts"] <= 7 and 1 <= workers["factors"] <= 8):
+        raise ValueError("分析师并发范围 1–7，因子并发范围 1–8")
     meta = {"status": "running", "trace_id": trace_id, "rounds": rounds, "question": question, "strategy_mode": strategy_mode, "experiments": [],
             "ticker": ticker, "market": ticker or (", ".join(symbols) if symbols else market),
-            "training_requested": options.model_dump(), "planner":planner}
+            "training_requested": options.model_dump(), "planner":planner, "workers":workers}
 
     def save():
         tmp = destination / "run.tmp"
@@ -447,6 +451,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                                       queries=inherited_queries, **record["trading_team"]))
                     save()
                 team = trading_team(trading_python, fork, partner, team_input, execute_queries, observe)
+                team["role_timing"] = record["trading_team"].get("role_timing", {})
                 for role, delivery in team.get("role_deliveries", {}).items():
                     record_team_event(record, dict(type="delivery", role=role, delivery=delivery))
                 if "role_deliveries" in record["trading_team"]:
@@ -521,6 +526,8 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                 packet = hypothesis_handoff(dict(brief, rd_search=record["rd_search"]),record["rd_queries"])
                 return packet + "\n深度规划意见（仅供质疑与验证，事实以原始回执为准）\n" + report
             def save_batch(batch, entries):
+                for entry in entries:
+                    entry["batch"] = batch
                 record["rd_queries"].extend(entries)
                 record["rd_search"]["batches"] = batch
                 meta["stage"] = f"RD 已完成第 {batch} 批查数，共 {len(record['rd_queries'])} 条"
@@ -600,6 +607,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             save()
 
         async def experiment(number, packet):
+            os.environ["QUANTUMN_FACTOR_EVENTS"] = str(destination / "factor_events" / str(number))
             loop.plan["user_instruction"] = instruction + "\n" + language_instruction
             loop.plan["research_evidence"] = packet
             await loop.run(loop_n=number)

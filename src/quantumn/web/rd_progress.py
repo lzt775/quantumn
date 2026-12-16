@@ -54,6 +54,13 @@ def account_series(workspace):
 
 
 def snapshot(folder):
+    factors = []
+    for path in (folder / "factor_events").glob("*/*.json"):
+        try:
+            entry = json.loads(path.read_bytes())
+            factors.append(dict(entry, round=int(path.parent.name)))
+        except (OSError, ValueError):
+            continue
     events = []
     for path in sorted((folder / "progress").glob("*.json")):
         try:
@@ -90,6 +97,7 @@ def snapshot(folder):
     if (frozen / "auction_daily.csv").is_file():
         accounts[frozen.name] = account_series(frozen)
         phases[frozen.name] = "frozen"
-    return dict(events=sorted(events, key=lambda e: e["at"]), recorders=sorted(recorders, key=lambda r: r["start"]),
+    return dict(events=sorted(events, key=lambda e: e["at"]), factors=sorted(factors,key=lambda e:e["at"]),
+                recorders=sorted(recorders, key=lambda r: r["start"]),
                 account_phases=phases,
                 accounts={k:v for k,v in accounts.items() if v})

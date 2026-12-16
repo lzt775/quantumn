@@ -15,7 +15,7 @@ with pytest.MonkeyPatch.context() as imports:
     from cli.quant_research_tools import QuantResearchTools
     from cli.quant_completion import quant_turn, packet_for_role, RoleReplyError
 
-def graph(fund, invalid=False):
+def graph(fund, invalid=False, on_call=None):
     code="588170" if fund else "SH688012"
     end="2026-08-31"
     scope=dict(ticker=code,as_of=end+"T23:59:59+08:00",news=[],research={"question":"研究量价变化能否预测波动"})
@@ -28,6 +28,8 @@ def graph(fund, invalid=False):
     tools.invoke=invoke
     def complete(system,user,*,recovery,specs=(),**kw):
         role=recovery['role']
+        if on_call:
+            on_call(role)
         key=next(iter(recovery["shared_queries"]))
         text=f"观察：材料中可以确认收盘价。依据 [{key}]"
         if role=="research_manager_v2":
@@ -45,7 +47,9 @@ def graph(fund, invalid=False):
 
 
 @pytest.mark.parametrize("fund,expected", [(True,15),(False,14)])
-def test_graph_roles(fund, expected):
+@pytest.mark.parametrize("workers", [1,3])
+def test_graph_roles(fund, expected, workers, monkeypatch):
+    monkeypatch.setenv("QUANTUMN_ANALYST_WORKERS", str(workers))
     result = graph(fund)
     deliveries = result["role_deliveries"]
     assert len(deliveries)==expected
@@ -53,6 +57,26 @@ def test_graph_roles(fund, expected):
     assert deliveries["research_manager_v2"]["sections"][0]["evidence_ids"]
     assert deliveries["bear"]["assessment"]["repeated_with"]
     assert len(deep_specialists())==7
+
+
+def test_analysts_overlap_and_debate_waits(monkeypatch):
+    from threading import Barrier, Lock
+    gate = Barrier(2, timeout=10)
+    seen = set()
+    lock = Lock()
+
+    def on_call(role):
+        with lock:
+            first_pair = len(seen)<2 and role not in seen
+            if role == "bull":
+                assert len(seen) >= 7
+            seen.add(role)
+        if first_pair:
+            gate.wait()
+
+    monkeypatch.setenv("QUANTUMN_ANALYST_WORKERS", "2")
+    graph(True, on_call=on_call)
+    assert "bull" in seen
 
 
 def test_unknown_manager_reference_is_reviewed_and_rejected():

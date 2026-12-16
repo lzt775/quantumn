@@ -48,7 +48,7 @@ function roleStatus(run, round, role) {
   if (deliveryStatus[delivery?.status]) return deliveryStatus[delivery.status];
   const stage = run.last_recorded_stage || run.stage || "";
   const current = round === run.research_rounds?.at(-1) &&
-    (team.active_role === role || stage === "TradingAgents-CN 研究图 · " + role);
+    (team.active_roles?.includes(role) || team.active_role === role || stage === "TradingAgents-CN 研究图 · " + role);
   if (delivery?.status === "in_progress" && ["failed","cancelled","unfinished"].includes(run.status)) {
     if (delivery.sections?.length) return "部分完成";
     if (delivery.facts?.length) return "仅有事实";
@@ -399,10 +399,13 @@ function showQueryEvidence(parent, entry, key, expanded) {
   const request = entry.request || {};
   const result = entry.result;
   const args = request.arguments || request;
-  const name = [roleNames[entry.role] || entry.role, toolNames[request.tool] || request.tool,
+  const name = [entry.batch && "第 "+entry.batch+" 批", roleNames[entry.role] || entry.role, toolNames[request.tool] || request.tool,
     result?.dataset_title || args.dataset,
     args.event_day, args.symbol || (request.tool === "lookup_filing" ? args.query : null)].filter(Boolean).join(" · ");
-  const item = fold(parent, name || "工具查询");
+  const issue=["failed","invalid_parameters","permission_denied","unavailable"].includes(result?.status);
+  const item = fold(parent, (issue?"未成功 · ":"")+(name || "工具查询")+
+    (args.evidence_id?" · "+args.evidence_id:"")+(args.day?" · "+args.day:""));
+  if(issue)item.append(node("p",result.detail||result.gap||"查询未成功","problem"));
   item.id = "query-" + key;
   item.dataset.key = key;
   item.open = expanded.has(key);
@@ -588,6 +591,24 @@ function renderMemory(body, run, expanded) {
   for(const h of history)card(h,true);
 }
 
+function duration(ms) {
+  if(!Number.isFinite(ms)||ms<0)return "已完成";
+  const seconds=Math.round(ms/1000);
+  return (seconds>=60?Math.floor(seconds/60)+" 分 ":"")+seconds%60+" 秒";
+}
+
+function planningRows(events) {
+  const map = new Map();
+  for (const event of events) {
+    const key = event.batch + "/" + event.attempt;
+    const row = map.get(key) || {};
+    if (event.status === "等待回复") row.start = event.at;
+    row.last = event;
+    map.set(key,row);
+  }
+  return [...map.values()];
+}
+
 function renderProgress(run, live) {
   const batchResume = !!run.saved_query_batches && !run.can_stop && !run.can_resume && !run.checkpoint_round;
   el("resume-form").hidden = !(run.checkpoint_round || batchResume) || run.mode !== "fin_quant";
@@ -601,7 +622,7 @@ function renderProgress(run, live) {
   if (panel.hidden) return;
   const events = run.progress?.events || [], records = run.progress?.recorders || [];
   const signature = JSON.stringify([run.id, run.status, live, run.stage, run.error, run.source_versions, run.partner_proposal?.idea, run.research_rounds,
-    run.training_effective, run.history_evidence, run.research_memory, events, records, run.progress?.accounts, run.archived_auction_check?.summary]);
+    run.workers, run.progress?.factors, run.training_effective, run.history_evidence, run.research_memory, events, records, run.progress?.accounts, run.archived_auction_check?.summary]);
   if (panel.dataset.signature === signature) return;
   const sameRun = panel.dataset.run === run.id;
   const expanded = new Set(sameRun ? Array.from(root.querySelectorAll("details[open]"), d => d.dataset.key) : []);
@@ -609,7 +630,10 @@ function renderProgress(run, live) {
   const previousSections = new Map(sameRun ? Array.from(root.querySelectorAll(".role-document[data-section]"), v => [v.dataset.key, Number(v.dataset.section)]) : []);
   const previousChart = sameRun ? root.querySelector(".chart-choice")?.value : null;
   panel.dataset.run = run.id;
-  panel.dataset.signature = signature;
+
+  const anchor = sameRun && Array.from(root.querySelectorAll("details[open][data-key]")).reverse()
+    .find(d=>d.getBoundingClientRect().top<innerHeight && d.getBoundingClientRect().bottom>80 && d.getClientRects().length);
+  const anchorTop = anchor && anchor.getBoundingClientRect().top;
   root.replaceChildren();
   const phase = run.last_recorded_stage || run.stage || states[run.status] || "";
   const stage = (run.last_recorded_stage ? "已停止 · 最后记录：" : "") + phase.replace(/[\w]+_v2\b|\b(?:bull|bear|neutral|sector|index|risky|sentiment|financials)\b/g, id => roleNames[id] || id);
@@ -622,37 +646,27 @@ function renderProgress(run, live) {
     }
     root.append(failure);
   }
-  const nav = node("nav", undefined, "rd-sections");
-  nav.setAttribute("aria-label", "研究记录分区");
-  const panes = {}, buttons = {};
-  const sectionHint = node("p", undefined, "rd-section-hint");
-  const sectionHints = {
-    progress:"查看本轮走到哪一步，以及每一步留下的记录。",
-    charts:"查看历史样本分布。训练指标与账户回测曲线在生成后显示。",
-    team:"选择角色，查看它的判断、原文和引用的证据。",
-    evidence:"按轮次核对 Trading 和 RD 调用了哪些工具、传了什么参数、拿到了什么数据。",
-    memory:"查看本次研究如何逐轮推进，以及从其他任务沿用了哪些设计和评测结果。",
-    settings:"查看启动时的研究问题、数据范围和训练配置。"
-  };
-  root.append(nav, sectionHint);
-  function selectPane(id) {
-    panel.dataset.view = id;
-    sectionHint.textContent = sectionHints[id];
-    for (const key of Object.keys(panes)) {
-      panes[key].hidden = key !== id;
-      buttons[key].setAttribute("aria-pressed", String(key === id));
-    }
-  }
-  for (const [id,label] of [["progress","实验进度"],["charts","研究图表"],["team","角色意见"],["evidence","数据与证据"],["memory","研究记忆"],["settings","研究设置"]]) {
-    panes[id] = node("div", undefined, "rd-pane");
-    buttons[id] = node("button", label);
-    buttons[id].type = "button";
-    buttons[id].onclick = () => selectPane(id);
-    nav.append(buttons[id]);
+  const panes = {};
+  for(const id of ["team","evidence","progress","coding","charts","review","memory","settings"]){
+    panes[id]=node("div",undefined,"rd-pane");
     root.append(panes[id]);
   }
-  renderResearchCharts(panes.charts, run, previousChart);
-  selectPane(sameRun && panes[panel.dataset.view] ? panel.dataset.view : "progress");
+  renderResearchCharts(panes.charts,run,previousChart);
+  if(!sameRun)panel.dataset.follow="true";
+  function selectPane(id,follow=false){
+    panel.dataset.follow=String(follow);
+    panel.dataset.view=id;
+    for(const key of Object.keys(panes))panes[key].hidden=key!==id;
+    el("result-title").closest("section").hidden=id!=="memory";
+    const roster=thisRound.trading_team;
+    const roles=roster?.active_roles || (roster?.active_role?[roster.active_role]:[]);
+    QuantumnFlow.renderFlow(el("workflow"),{
+      id:run.id,round:roundNo,live,status:run.status,workers:run.workers,roles:roles.map(r=>roleNames[r]||r),
+      stages,active,selected:id,follow,change:selectPane,
+      factors:(trace.find(e=>e.kind==="tasks")?.value||[]).map(t=>t.name),
+      entries:(run.progress?.factors||[]).filter(e=>e.round===roundNo)
+    });
+  }
   let body = panes.settings;
   if (run.resume_from) recordLink(body, "查看来源实验（继承 " + run.inherited_rounds + " 轮）", "/?run=fin_quant/" + run.resume_from);
   renderMemory(panes.memory, run, expanded);
@@ -827,6 +841,14 @@ function renderProgress(run, live) {
           const b = node("button", names[role]);
           const status = roleStatus(run, round, role);
           const state = node("small", status, "role-status");
+          const spans = team.role_timing?.[role] || [];
+          if(spans.length){
+            const stopped=spans.every(s=>s.end);
+            if(stopped||live){
+              const total=spans.reduce((ms,s)=>ms+(s.end?Date.parse(s.end):Date.now())-Date.parse(s.start),0);
+              state.textContent+=" · "+duration(total);
+            }
+          }
           state.dataset.status = status;
           b.append(state);
           options.append(new Option(names[role] + " · " + status, role));
@@ -889,54 +911,67 @@ function renderProgress(run, live) {
   const notRun = statuses.filter(s => s === "未运行").length;
   const queries = (thisRound.trading_queries || []).length;
   const trace = events.filter(e => e.round === roundNo);
-  const flow = node("section", undefined, "run-flow");
-  flow.append(node("h3", "第 " + roundNo + " 轮工作流程"));
-  const lanes = node("ol");
-  function step(label, detail, started, done) {
-    const li = node("li",undefined,done ? "done" : started ? "current" : "pending");
-    li.append(node("small",done ? "已完成" : started ? (run.status === "cancelled" ? "在此中断" : run.status === "failed" ? "中断前已开始" : live ? "进行中" : "已开始") : "暂无记录"),
-      node("strong",label),node("span",detail));
-    lanes.append(li);
+  const search = thisRound.rd_search;
+  const calls = thisRound.rd_queries || [];
+  const reads = calls.filter(e=>["read_evidence","market_page"].includes(e.request?.tool)).length;
+  const problems = calls.filter(e=>["failed","invalid_parameters","permission_denied","unavailable"].includes(e.result?.status));
+  const planned = planningRows(search?.events || []);
+  const activeRole = thisRound.trading_team?.active_role;
+  const reviewing = activeRole && thisRound.trading_team?.reports?.[activeRole];
+  const stages=[];
+  const paneOrder=["team","evidence","progress","coding","charts","review","memory"];
+  function step(label, detail, started, done, start){
+    stages.push({id:paneOrder[stages.length],label,detail,start,state:done?"done":started?"current":"pending"});
   }
-  step("Trading 分析", (statuses.length ? rolesDone+" / "+statuses.length+" 个角色有交付" : "本轮无 Trading 角色记录")+
+  step("Trading 分析", (reviewing && !thisRound.proposal ? "复核 · "+(roleNames[activeRole]||activeRole)+" · " : "")+(statuses.length ? rolesDone+" / "+statuses.length+" 个角色有交付" : "本轮无 Trading 角色记录")+
     (partialRoles ? "（其中 "+partialRoles+" 个部分完成）" : "")+(factsOnly ? " · "+factsOnly+" 个仅有事实" : "")+
     (rejected ? " · "+rejected+" 个复核未通过" : "")+(notRun ? " · "+notRun+" 个未运行" : "")+
     (missingRoles ? " · "+missingRoles+" 个角色未交稿" : "")+" · "+queries+" 次查数",
     !!thisRound.trading_team || queries > 0, !!thisRound.proposal);
+  const searchDone = !!search?.stop || trace.length>0;
+  step("RD 补查", search || calls.length ? reads+" 次读证据 · "+(calls.length-reads)+" 次其他调用" : "核对已有证据与缺口",
+    !!search || calls.length>0, searchDone);
   for (const [id,label] of Object.entries(stageNames)) {
     const entries = trace.filter(e=>e.stage===id);
     const done = entries.some(e=>e.kind==="timing");
-    const detail = id==="direct_exp_gen" && thisRound.rd_queries?.length ? "RD 已复查 "+thisRound.rd_queries.length+" 次" :
+    const timing=entries.find(e=>e.kind==="timing")?.value;
+    const detail = timing ? duration(Date.parse(timing.end_time)-Date.parse(timing.start_time)) :
       ({direct_exp_gen:"RD 设计候选",coding:"生成并校验因子代码",running:"训练模型并验证账户",feedback:"与基线对照",record:"保存本轮结果"})[id];
-    step(label,detail,entries.length>0 || id==="direct_exp_gen" && !!thisRound.proposal,done);
+    step(label,detail,entries.length>0,done,entries.find(e=>e.kind==="start")?.at);
   }
-  flow.append(lanes);
-  body.append(flow);
-  const attempts = thisRound.rd_search?.events || [];
-  if (attempts.length) {
-    const panel = node("section", undefined, "research-round");
-    panel.append(node("h3", "RD 查数规划"));
-    const list = node("ol", undefined, "research-stages");
-    let started;
-    for (const event of attempts) {
-      const row = node("li");
-      if (event.status === "等待回复") started = event;
-      const elapsed = started && event !== started ? Math.round((Date.parse(event.at)-Date.parse(started.at))/1000) : NaN;
-      row.append(node("strong", "第 " + event.batch + " 批 · 第 " + event.attempt + " 次 · " + event.status),
-        node("small", [clockTime(event.at), Number.isFinite(elapsed) && elapsed >= 0 ? elapsed + " 秒" : "",
-          event.prompt_chars + " 字符", event.reason].filter(Boolean).join(" · ")));
-      list.append(row);
+  const active=stages.findLast(s=>s.state==="current")?.id || stages.findLast(s=>s.state==="done")?.id || "team";
+  el("stage-now").hidden=true;
+  if(search || calls.length) {
+    const card=node("section",null,"lookup-overview");
+    const jump=node("button","定位 RD 查询明细 →");
+    jump.type="button";
+    jump.onclick=()=>{
+      selectPane("evidence");
+      const target=Array.from(panes.evidence.querySelectorAll("details")).find(d=>d.dataset.key==="rd_queries"+roundNo);
+      if(target){target.open=true;target.scrollIntoView({block:"start"})}
+    };
+    card.append(node("strong","RD 补查 · "+(search?.stop || (searchDone?"已结束":live?"进行中":"已停止"))),jump);
+    const counts=new Map();
+    for(const e of calls){
+      const key=e.request?.tool;
+      const name=e.result?.dataset_title || toolNames[key] || (key==="get_sector_daily_tool"?"行业行情":key||"其他");
+      counts.set(name,(counts.get(name)||0)+1);
     }
-    panel.append(list);
-    body.append(panel);
-  }
-  if (run.question) {
-    const question = node("section", undefined, "run-question");
-    question.append(node("small", "研究问题"), node("h3", run.question.split(/(?<=[。？！\n])/)[0]));
-    const more = node("button", "完整问题与设置 →");
-    more.type = "button"; more.onclick = () => selectPane("settings");
-    question.append(more);
-    body.append(question);
+    card.append(node("p",[...counts].map(([k,n])=>k+" × "+n).join("　")||"规划下一批查询"));
+    if(problems.length)card.append(node("p",problems.length+" 次调用未成功 · "+[...new Set(problems.map(e=>e.result.detail||e.result.gap||e.result.status))].join(" / "),"problem"));
+    if(planned.length){
+      const plan=fold(card,"规划请求 "+planned.length+" 次 · "+planned.filter(p=>p.last.status==="已回复").length+" 次已回复");
+      plan.dataset.key="planning-"+roundNo;
+      plan.open=expanded.has(plan.dataset.key);
+      for(const {start,last} of planned){
+        const waiting=last.status==="等待回复";
+        const secs=Math.round((Date.parse(last.at)-Date.parse(start))/1000);
+        plan.append(node("p",["第 "+last.batch+" 批 · 第 "+last.attempt+" 次",clockTime(start||last.at),
+          waiting && (!live||searchDone)?"未记录回复":last.status,!waiting&&secs>=0?secs+" 秒":"",
+          last.prompt_chars?"输入 "+last.prompt_chars+" 字符":"",last.reason].filter(Boolean).join("　")));
+      }
+    }
+    panes.evidence.prepend(card);
   }
   if (run.periods) {
     const periods = node("div", undefined, "run-periods");
@@ -948,11 +983,11 @@ function renderProgress(run, live) {
       if (coverage) cell.append(node("strong", coverage.sessions + " 个交易日 · " + coverage.high_opens + " 个高开日"));
       periods.append(cell);
     }
-    body.append(periods);
+    panes.settings.prepend(periods);
   }
   const finished = events.filter(e => e.stage === "record" && e.kind === "timing").length;
   el("progress-count").textContent = "已归档 " + Math.max((run.inherited_rounds || 0)+finished, run.experiments?.length || 0) + " / " + (run.rounds || "—") + " 轮";
-  if (!events.length && latest) body.append(node("p", "可在「角色意见」看各角色的回答，在「数据与证据」核对查询参数和原始数据。"));
+  if (!events.length && latest) body.append(node("p", "点「Trading 分析」查看各角色回答，点「RD 补查」核对查询参数和原始数据。"));
   for (const round of [...new Set(events.map(e => e.round))].sort((a,b) => b-a)) {
     const rows = events.filter(e => e.round === round), proposal = rows.find(e => e.kind === "proposal")?.value;
     const section = node("article", undefined, "research-round");
@@ -963,36 +998,32 @@ function renderProgress(run, live) {
     if (note && review) {
       const conclusion = node("section", undefined, "rd-verdict");
       conclusion.append(node("small", review.decision ? "评审决定 · 采纳" : "评审决定 · 未采纳"), node("h4", note.verdict), node("p", note.review));
-      section.append(conclusion);
+      panes.review.append(conclusion);
     }
-    const stages = node("ol", undefined, "research-stages");
-    for (const [key, label] of Object.entries(stageNames)) {
-      const steps = rows.filter(e => e.stage === key);
-      const timing = steps.find(e => e.kind === "timing")?.value;
-      const start = steps.find(e => e.kind === "start")?.at;
-      const milestone = key === "direct_exp_gen" && (steps.some(e => e.kind === "tasks") ? "候选已登记" : proposal ? "假设已生成" : "");
-      const li = node("li", undefined, timing ? "ended" : steps.length ? "observed" : "");
-      li.append(node("strong", label), node("small", timing ? duration(Date.parse(timing.end_time)-Date.parse(timing.start_time))
-        : milestone || (steps.length ? (live ? "执行中" : "已启动") : "暂无记录")));
-      if (start || timing) li.title = "开始于 " + clockTime(start || timing.start_time);
-      if (start && live && !timing && !milestone) li.lastChild.dataset.started = start;
-      stages.append(li);
-    }
-    section.append(stages);
     const tasks = rows.find(e => e.kind === "tasks")?.value || [];
     addRoundFactors(section, tasks, run, round, expanded);
-    function roundSource(label, text) {
-      const d = fold(section, label, text);
+    function roundSource(label, text, target=section) {
+      const d = fold(target, label, text);
       d.dataset.key = round + ":" + label;
       d.open = expanded.has(d.dataset.key);
       return d;
     }
     if (proposal?.text) showHypothesis(roundSource("这轮想验证什么"), note ? note.hypothesis + "\n\n" + note.rationale : proposal.text, tasks);
     const metrics = rows.find(e => e.kind === "metrics")?.value;
-    if (metrics) showMeasures(roundSource("各项指标怎么看"), metrics, run.protocol_type === "opening_gap");
-    if (review && note) roundSource("评审建议下一轮怎么试", note.next);
-    else if (review) roundSource(review.decision ? "评审采纳 · 查看理由" : "评审未采纳 · 查看理由", review.reason);
+    if (metrics) showMeasures(roundSource("各项指标怎么看",null,panes.charts), metrics, run.protocol_type === "opening_gap");
+    if (review && note) roundSource("评审建议下一轮怎么试", note.next,panes.review);
+    else if (review) roundSource(review.decision ? "评审采纳 · 查看理由" : "评审未采纳 · 查看理由", review.reason,panes.review);
     body.append(section);
+  }
+  if(!panes.review.childElementCount)panes.review.append(node("p","尚未收到研究评审。完成训练与回测后，这里会显示采纳决定和理由。"));
+  if(!panes.charts.childElementCount)panes.charts.append(node("p","尚无训练或回测数据。"));
+  if(!trace.some(e=>e.kind==="tasks"||e.kind==="proposal"))panes.progress.prepend(node("p","RD 尚未生成本轮假设。"));
+  const follow=panel.dataset.follow!=="false";
+  selectPane(follow||!panes[panel.dataset.view]?active:panel.dataset.view,follow);
+  body=panes.charts;
+  if(anchor){
+    const next=Array.from(root.querySelectorAll("details[open][data-key]")).find(d=>d.dataset.key===anchor.dataset.key);
+    if(next)window.scrollBy(0,next.getBoundingClientRect().top-anchorTop);
   }
   if (records.length) body.append(node("h3", "Qlib 实验记录（北京时间）"));
   for (const r of records) {
@@ -1004,8 +1035,10 @@ function renderProgress(run, live) {
       market === "all" ? (run.ticker || "全部标的") : market, p["model.kwargs.n_epochs"] && "训练上限 " + p["model.kwargs.n_epochs"] + " 轮"
     ].filter(Boolean).join(" · ")));
   }
+  panel.dataset.signature=signature;
 }
 function render(run, live=false) {
+  if(run.mode!=="fin_quant")el("result-title").closest("section").hidden=false;
   renderProgress(run, live && run.status === "running");
   const detail = el("detail"), links = el("downloads"), explore = run.mode === "explore";
   for (const panel of [detail, links, el("summary")]) panel.replaceChildren();
@@ -1171,7 +1204,7 @@ function render(run, live=false) {
   }
 }
 function showSync(run) {
-  const last = run.progress?.events?.at(-1);
+  const last = [...(run.progress?.events||[]),...(run.progress?.factors||[])].sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)).at(-1);
   el("progress-sync").textContent = "最近查询 " + clockTime(Date.now())
     + (last ? " · 最近阶段记录 " + clockTime(last.at) : "")
     + (run.status === "running" ? " · 自动更新中" : "");

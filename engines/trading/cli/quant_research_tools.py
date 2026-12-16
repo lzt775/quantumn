@@ -1,6 +1,8 @@
 """Role-scoped native tool calls backed by the host experiment's dated catalogue."""
 import json
 import sys
+from threading import RLock
+from copy import deepcopy
 from datetime import date
 from hashlib import sha256
 
@@ -11,6 +13,8 @@ from quantumn.tools.session import PUBLIC, preview
 class QuantResearchTools:
     def __init__(self, brief, output):
         self.output = output
+        self._transport = RLock()
+        self._receipts = {}
         self.catalog = brief["tools"]
         self.funds = brief.get("funds", [])
         self.day = brief["cutoff"][:10]
@@ -78,7 +82,8 @@ class QuantResearchTools:
         return None
 
     def emit(self, kind, **fields):
-        print(json.dumps(dict(type=kind, **fields), ensure_ascii=False), file=self.output, flush=True)
+        with self._transport:
+            print(json.dumps(dict(type=kind, **fields), ensure_ascii=False), file=self.output, flush=True)
 
     @staticmethod
     def excerpt(value):
@@ -102,6 +107,10 @@ class QuantResearchTools:
         if name not in self.names(role):
             raise ValueError("工具不在本角色的研究范围内")
         key = sha256(json.dumps([name, args], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
-        self.emit("query", role=role, evidence_id="E-" + key, request={"tool":name, "arguments":args},
-                  **({"followup":followup} if followup else {}))
-        return json.loads(sys.stdin.readline())
+        # The host protocol has no correlation ID. Keep each request/reply pair atomic.
+        with self._transport:
+            if key not in self._receipts:
+                self.emit("query", role=role, evidence_id="E-" + key, request={"tool":name, "arguments":args},
+                          **({"followup":followup} if followup else {}))
+                self._receipts[key] = json.loads(sys.stdin.readline())
+            return deepcopy(self._receipts[key])

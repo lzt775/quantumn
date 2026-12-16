@@ -50,7 +50,7 @@ class ETFGraphState(TypedDict, total=False):
     risk_debate_state: dict
 
 
-def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_analysts=(), quant_tools=None):
+def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_analysts=(), quant_tools=None, *, branch=False):
     # Load the same ETF prompts as the platform, without its database bootstrap.
     from app.services.etf_workflow_prompt_template_service import _build_etf_prompt_templates
     from tradingagents.debate_routing import DebateRouting
@@ -227,6 +227,8 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
                 record_query(role, *default, "preflight")
             if primary and primary != default and primary[0] in toolkit.names(role):
                 record_query(role, *primary, "specialist")
+            if branch and not tools_used and len(toolkit.funds) == 1 and "market_query" in toolkit.names(role):
+                record_query(role, "market_query", {"dataset":"daily", "symbol":toolkit.funds[0]}, "preflight")
             if quant_tools and len(quant_tools.funds) == 1 and role in ("etf_analyst_v2", "index"):
                 fund = quant_tools.funds[0]
                 if "get_research_feed" in toolkit.names(role):
@@ -661,7 +663,7 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
     manager, brief = "research_manager_v2", "trader_v2"
     debate_roles = {"Bull Researcher": "bull", "Bear Researcher": "bear"}
     risk_roles = {"Risky Analyst": "risky", "Safe Analyst": "safe_analyst_v2", "Neutral Analyst": "neutral"}
-    if quant_tools:
+    if quant_tools and not branch:
         expected = research + [manager, brief, *(risk_roles.values() if deep else risks), "risk_manager_v2"]
         quant_tools.emit("roster", roles=analysts if rebuild_analysts else expected)
 
@@ -716,10 +718,38 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
     def clear(state):
         return {"history": [], "pending": {}, "batches": 0, "resume_section": {}}
 
+    workers = int(os.getenv("QUANTUMN_ANALYST_WORKERS", "1")) if quant_tools and not rebuild_analysts else 1
+    if workers > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def run_analyst(role):
+            return analyze(bundle, mode, complete, debate_rounds, risk_rounds, (role,), quant_tools, branch=True)
+
+        # Independent LangGraph states; merge in roster order before the first debate turn.
+        with ThreadPoolExecutor(max_workers=min(workers, len(analysts))) as pool:
+            parts = list(pool.map(run_analyst, analysts))
+        for role, part in zip(analysts, parts):
+            path.append(role)
+            reports.update(part["reports"])
+            earlier_reports.update(part["earlier_reports"])
+            role_deliveries.update(part["role_deliveries"])
+            tool_limits.update(part["tool_limits"])
+            fact_reviews.update(part["fact_reviews"])
+            coverage_warnings.update(part["coverage_warnings"])
+            for key, receipt in part["tools"].items():
+                merged = tools_used.setdefault(key, receipt)
+                for field in ("roles", "uses"):
+                    for value in receipt[field]:
+                        if value not in merged[field]:
+                            merged[field].append(value)
+        for item in role_deliveries.values():
+            if item.get("assessment") is not None:
+                item["assessment"]["repeated_with"] = repeated_sections(item, role_deliveries)
+
     graph = build_research_graph(ETFGraphState, analysts, {r: partial(review, r) for r in analysts},
         {r: clear for r in analysts}, {r: partial(run_tools, r) for r in analysts if toolkit.names(r)},
         str, {r: partial(next_node, r) for r in analysts}, team, routing,
-        debate=deep, analysts_only=bool(rebuild_analysts))
+        debate=deep, analysts_only=bool(rebuild_analysts), analysts_ready=workers > 1)
     graph.invoke({"history": [], "batches": 0}, {"recursion_limit": 16 * len(analysts) + 2 * debate_rounds + 3 * risk_rounds + 15})
     new_evidence = {k for k,v in tools_used.items() if k not in manager_evidence
                     and v["name"] not in ("read_evidence","market_page") and useful(v["result"])}
@@ -737,6 +767,7 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
             review(r, {}, parents, discussion=discussion, late_evidence=late)
     if rebuild_analysts:
         return {"reports": reports, "earlier_reports":earlier_reports, "tools": tools_used, "tool_limits": tool_limits,
+                "coverage_warnings": coverage_warnings,
                 "fact_reviews": fact_reviews, "role_deliveries":role_deliveries}
     return {"reports": reports, "earlier_reports": earlier_reports, "role_deliveries":role_deliveries,
             "research_audit": {"graph": "TradingAgents-CN", "roles": path, "coverage_warnings":coverage_warnings,

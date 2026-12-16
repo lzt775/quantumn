@@ -26,6 +26,8 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 
 class WorkspaceRequest(Request):
+    analyst_workers: int = Field(default=3, ge=1, le=7)
+    factor_workers: int = Field(default=2, ge=1, le=8)
     training: ResearchOptions | None = None
     report_mode: Literal["deep", "daily", "evidence", "review", "compare"] = "deep"
     debate_rounds: int = Field(default=1, ge=1)
@@ -78,6 +80,7 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
                 return handlers["rd"](ResearchRequest(
                     mode="fin_quant", question=req.question, rounds=req.rounds, planner=item["planner"], **item["scope"],
                     opening_gap=item["opening_gap"], use_history=req.use_history,
+                    analyst_workers=req.analyst_workers, factor_workers=req.factor_workers,
                     training=req.training or ({"direction": "factor"} if item["opening_gap"] else {})))
             return handlers["trading"](ETFRequest(
                 mode=req.report_mode, ticker=item["symbol"][2:], question=req.question,

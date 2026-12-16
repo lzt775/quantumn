@@ -382,10 +382,10 @@ async function openRun(path){
       if(run.can_pause)control("暂停","pause");
       if(run.can_resume)control("继续运行","resume");
       if(run.can_stop)control("中断实验","stop");
+      if(live){clearTimeout(watchTimer);watchTimer=setTimeout(update,3500)}
       render(run,live);
       showSync(run);
       if(live)$("resume-form").hidden=true;
-      if(live){clearTimeout(watchTimer);watchTimer=setTimeout(update,3500)}
     }catch(e){
       if(seq===watching)$("lab-state").replaceChildren(node("span",e.message,"problem"),button("重新读取",update));
     }finally{working=false}
@@ -413,7 +413,11 @@ $("composer").onsubmit=async event=>{
   const plan=currentPlan,req=params();
   posting=true;$("submit").disabled=true;note("正在提交…");
   try{
-    if(plan.engine==="rd")req.training=training(plan);
+    if(plan.engine==="rd"){
+      req.training=training(plan);
+      req.analyst_workers=Number($("analyst-workers").value);
+      req.factor_workers=Number($("factor-workers").value);
+    }
     const job=await api("/api/research/jobs",req);
     if(plan.engine==="rd")openRun(job.mode+"/"+job.run_id);
     else watch(plan.engine,job.investigation||job.id);

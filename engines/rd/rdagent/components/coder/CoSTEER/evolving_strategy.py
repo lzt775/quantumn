@@ -16,7 +16,7 @@ from rdagent.core.conf import RD_AGENT_SETTINGS
 from rdagent.core.evolving_framework import EvolvingStrategy, EvoStep, QueriedKnowledge
 from rdagent.core.experiment import FBWorkspace, Task
 from rdagent.core.scenario import Scenario
-from rdagent.core.utils import multiprocessing_wrapper
+from rdagent.components.coder.CoSTEER.task_progress import factor_batch
 
 
 class MultiProcessEvolvingStrategy(EvolvingStrategy):
@@ -150,7 +150,7 @@ class MultiProcessEvolvingStrategy(EvolvingStrategy):
                     )  # empty implementation for skipped task, but assign_code_list_to_evo will still assign it
 
         for implement_func in self.implement_func_list():
-            result = multiprocessing_wrapper(
+            result = factor_batch(
                 [
                     (
                         implement_func,
@@ -164,6 +164,7 @@ class MultiProcessEvolvingStrategy(EvolvingStrategy):
                     for target_index in to_be_finished_task_index
                 ],
                 n=RD_AGENT_SETTINGS.multi_proc_n,
+                phase="implement",
             )
             for index, target_index in enumerate(to_be_finished_task_index):
                 code_list[target_index] = result[index]

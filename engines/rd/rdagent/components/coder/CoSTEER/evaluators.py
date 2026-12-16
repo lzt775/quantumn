@@ -10,7 +10,7 @@ from rdagent.core.evaluation import Evaluator, Feedback
 from rdagent.core.evolving_agent import RAGEvaluator
 from rdagent.core.evolving_framework import QueriedKnowledge
 from rdagent.core.experiment import Task, Workspace
-from rdagent.core.utils import multiprocessing_wrapper
+from rdagent.components.coder.CoSTEER.task_progress import factor_batch
 from rdagent.log import rdagent_logger as logger
 
 if TYPE_CHECKING:
@@ -281,7 +281,7 @@ class CoSTEERMultiEvaluator(RAGEvaluator):
         # ]
         # Where feedback_i_j is the feedback from the i-th evaluator for the j-th sub_task.
         for ev in eval_l:
-            multi_implementation_feedback = multiprocessing_wrapper(
+            multi_implementation_feedback = factor_batch(
                 [
                     (
                         ev.evaluate,
@@ -295,6 +295,7 @@ class CoSTEERMultiEvaluator(RAGEvaluator):
                     for index in range(len(evo.sub_tasks))
                 ],
                 n=RD_AGENT_SETTINGS.multi_proc_n,
+                phase="evaluate",
             )
             # None received, we skip the rest and return the overall feedback directly
             evo_next_iter = yield CoSTEERMultiFeedback(multi_implementation_feedback)

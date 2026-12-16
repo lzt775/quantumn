@@ -7,6 +7,8 @@
   <link rel="icon" href="/assets/favicon.svg">
   <link rel="stylesheet" href="/assets/rd.css">
   <link rel="stylesheet" href="/assets/home.css">
+  <link rel="stylesheet" href="/assets/workflow.css">
+  <script defer src="/assets/workflow.js"></script>
   <script defer src="/assets/katex.min.js"></script>
   <script defer src="/assets/rd-report.js"></script>
   <script defer src="/assets/rd-charts.js"></script>
@@ -60,7 +62,7 @@
       <div id="summary"></div>
       <section id="research-progress" class="sheet" hidden>
         <div class="line"><h2>研究进度</h2><small id="progress-count"></small></div>
-        <div id="stage-now"></div><small id="progress-sync"></small><div id="round-progress"></div>
+        <div id="stage-now"></div><small id="progress-sync"></small><div id="workflow"></div><div id="round-progress"></div>
       </section>
       <section class="sheet"><div class="line"><h2 id="result-title">实验结果</h2><div id="downloads"></div></div><div id="detail"></div></section>
     </section>
@@ -93,6 +95,8 @@
       <div class="fields">
         <label>补查方式<select id="planner"><option value="native">RD 自主查数</option><option value="deepagents">Deep Agents</option></select></label>
         <label>探索轮数<input id="rounds" type="number" min="1" value="1" required></label>
+        <label>分析师并发数<input id="analyst-workers" type="number" min="1" max="7" value="3" required></label>
+        <label>因子并发数<input id="factor-workers" type="number" min="1" max="8" value="2" required></label>
         <label>研究方向<select id="direction"><option value="bandit">自动调度</option><option value="llm">模型选择</option><option value="factor">仅因子</option><option value="model">仅模型</option><option value="random">随机探索</option></select></label>
         <label>训练方式<select id="trainer"><option value="official">默认方案</option><option value="rd">RD 选择</option><option value="group">分组检验</option><option value="linear">线性回归</option><option value="ridge">岭回归</option><option value="elastic">弹性网络</option><option value="logistic">逻辑回归</option><option value="forest">随机森林</option><option value="lightgbm">LightGBM</option></select></label>
         <label>验证方式<select id="validation"><option value="holdout">固定区间</option><option value="rd">RD 选择</option><option value="rolling">滚动窗口</option><option value="expanding">扩展窗口</option></select></label>

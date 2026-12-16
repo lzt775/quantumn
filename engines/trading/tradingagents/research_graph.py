@@ -3,11 +3,11 @@ from langgraph.graph import END, START, StateGraph
 
 
 def build_research_graph(state_type, analysts, nodes, clears, tools, display, routes,
-                         team, routing, *, debate=True, analysts_only=False):
+                         team, routing, *, debate=True, analysts_only=False, analysts_ready=False):
     graph = StateGraph(state_type)
-    first = f"{display(analysts[0])} Analyst"
+    first = ("Bull Researcher" if debate else "Research Manager") if analysts_ready else f"{display(analysts[0])} Analyst"
     graph.add_edge(START, first)
-    for index, role in enumerate(analysts):
+    for index, role in enumerate([] if analysts_ready else analysts):
         label = display(role)
         analyst, clear = f"{label} Analyst", f"Msg Clear {label}"
         graph.add_node(analyst, nodes[role])

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from datetime import datetime, timezone
 
 from quantumn.auction_role_facts import receipt_observations
 
@@ -14,13 +15,25 @@ def record_team_event(record, event):
     if kind == "roster":
         team["expected_roles"] = event["roles"]
     elif kind == "role":
+        active = team.setdefault("active_roles", [])
+        if event["role"] not in active:
+            active.append(event["role"])
+            team.setdefault("role_timing", {}).setdefault(event["role"], []).append(
+                {"start": datetime.now(timezone.utc).isoformat()})
         team["active_role"] = event["role"]
     elif kind == "fact_review":
         audit = team.setdefault("research_audit", {})
         audit.setdefault("fact_reviews", {}).setdefault(event["role"], []).append(event["review"])
     elif kind == "report":
         role = event["role"]
-        team.pop("active_role", None)
+        active = team.setdefault("active_roles", [])
+        if role in active:
+            active.remove(role)
+            team["role_timing"][role][-1]["end"] = datetime.now(timezone.utc).isoformat()
+        if active:
+            team["active_role"] = active[-1]
+        else:
+            team.pop("active_role", None)
         if role in team["reports"]:
             team.setdefault("earlier_reports", {}).setdefault(role, team["reports"][role])
         team["reports"][role] = event["text"]

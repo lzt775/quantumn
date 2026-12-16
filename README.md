@@ -143,6 +143,8 @@ python -m quantumn.workflows.compare --config configs/compare_baselines.toml
 
 ## 本地网页实验台
 
+最新操作见[并行研究与流程导航](docs/第九阶段并行研究与流程导航.md)。点击研究流程中的节点查看各阶段内容。并发数在因子实验的研究设置中调整。
+
 使用[统一研究工作台](docs/第八阶段统一研究工作台.md)查询数据、开展深度调研、生成 ETF 报告、研究因子和比较回测结果。进入项目根目录，使用已配置的环境启动服务。
 
 ```powershell

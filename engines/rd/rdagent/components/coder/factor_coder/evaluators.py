@@ -56,13 +56,19 @@ class FactorEvaluatorForCoder(CoSTEEREvaluator):
                 final_decision_based_on_gt=False,
             )
         else:
+            from rdagent.components.coder.CoSTEER.task_progress import report
             factor_feedback = FactorSingleFeedback()
+            report(target_task, "execute")
 
             # 1. Get factor execution feedback to generated implementation and remove the long list of numbers in execution feedback
             (
                 execution_feedback,
                 gen_df,
             ) = implementation.execute()
+            report(target_task, "execute", "done" if gen_df is not None else "empty",
+                   rows=len(gen_df) if gen_df is not None else 0,
+                   valid=int(gen_df.dropna().shape[0]) if gen_df is not None else 0)
+            report(target_task, "format")
 
             execution_feedback = re.sub(r"(?<=\D)(,\s+-?\d+\.\d+){50,}(?=\D)", ", ", execution_feedback)
             factor_feedback.execution_feedback = "\n".join(
@@ -91,6 +97,7 @@ class FactorEvaluatorForCoder(CoSTEEREvaluator):
                 factor_feedback.final_decision = decision_from_value_check
                 factor_feedback.final_feedback = "Value evaluation passed, skip final decision evaluation."
             elif decision_from_value_check is not None and decision_from_value_check is False:
+                report(target_task, "review")
                 factor_feedback.code_feedback, _ = self.code_evaluator.evaluate(
                     target_task=target_task,
                     implementation=implementation,
@@ -101,6 +108,7 @@ class FactorEvaluatorForCoder(CoSTEEREvaluator):
                 factor_feedback.final_decision = decision_from_value_check
                 factor_feedback.final_feedback = "Value evaluation failed, skip final decision evaluation."
             else:
+                report(target_task, "review")
                 factor_feedback.code_feedback, _ = self.code_evaluator.evaluate(
                     target_task=target_task,
                     implementation=implementation,
@@ -108,6 +116,7 @@ class FactorEvaluatorForCoder(CoSTEEREvaluator):
                     value_feedback=factor_feedback.value_feedback,
                     gt_implementation=gt_implementation,
                 )
+                report(target_task, "judge")
                 (
                     factor_feedback.final_decision,
                     factor_feedback.final_feedback,
