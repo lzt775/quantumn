@@ -151,7 +151,7 @@ def etf_router(outputs, jobs, handlers=None):
                 message = "\n".join(notes)
             return {"mode": req.mode, "ticker": req.ticker, "day": req.day.isoformat(), "ids": ids,
                     "message": message}
-        return jobs.submit_task(run)
+        return jobs.submit_task(run,etf_task=True,ticker=req.ticker,mode=req.mode)
 
     if handlers is not None:
         handlers["trading"] = start

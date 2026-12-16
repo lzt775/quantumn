@@ -3,7 +3,7 @@
 function researchChartData(run) {
   const charts = [];
   const progress = run.progress || {};
-  const ticks = ["#71dfc2", "#f4b576", "#97b9f1"];
+  const ticks = ["#514de3", "#c46a19", "#118477"];
   const series = (name, index) => ({name, color:ticks[index % ticks.length]});
   const auction = run.archived_auction_check || (run.research_rounds || []).flatMap(r => r.trading_queries || [])
     .find(q => q.request?.tool === "auction_segments" && !q.request.arguments?.day)?.result;

@@ -17,6 +17,8 @@ class Request(BaseModel):
     start: date
     end: date
     rounds: int = Field(default=1, ge=1)
+    use_history: bool = False
+    source: str = "auto"
     tools: list[str] = Field(default_factory=list)
     planner: Literal["native","deepagents"] = "native"
     depth: int = Field(default=3, ge=0, le=10)
@@ -55,6 +57,11 @@ def plan(req):
         if keys:
             return dict(symbol="SH000300",mode="data",engine="tools",question=q,tools=keys,
                         steps=[TOOLS[k].title for k in keys],drill=0,note="宏观序列为全市场数据，沪深 300 仅作查询上下文。")
+    if req.source!="auto" and (req.mode!="data" or len(req.tools)!=1 or req.tools[0] not in TOOLS or req.source not in TOOLS[req.tools[0]].sources):
+        raise ValueError("指定来源需要选择一个匹配的数据集")
+    if req.mode=="data" and req.tools==["weights"] and re.fullmatch("CSI[0-9]{6}",raw.upper()):
+        return dict(symbol=raw.upper(),mode="data",engine="tools",question=q,tools=req.tools,
+                    steps=[TOOLS["weights"].title],drill=0,note=TOOLS["weights"].note)
     symbol = normalize(raw,us=True) if re.fullmatch("[A-Za-z]{1,6}",raw) else resolve(raw)
     us = symbol.isalpha()
     if any(code != symbol[2:] and resolve(code) != symbol for code in found):

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Literal
+from pydantic import Field
+from quantumn.rd_options import ResearchOptions
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -14,11 +17,19 @@ from quantumn.web.etf import ETFRequest, etf_router
 from quantumn.web.rd import ResearchRequest, rd_router
 from quantumn.orchestration.router import Request, plan
 from quantumn.web.investigations import Investigations
+from quantumn.web.workspace import add_workspace
 from quantumn.runtime import components
 from quantumn.tools.market import catalog, query
 
 
 STATIC_DIR = Path(__file__).parent / "static"
+
+
+class WorkspaceRequest(Request):
+    training: ResearchOptions | None = None
+    report_mode: Literal["deep", "daily", "evidence", "review", "compare"] = "deep"
+    debate_rounds: int = Field(default=1, ge=1)
+    risk_rounds: int = Field(default=1, ge=1)
 
 
 def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
@@ -28,6 +39,7 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
     app.state.store = store
     app.state.jobs = jobs
     investigations = Investigations(store,jobs)
+    save_query = add_workspace(app, store, jobs, investigations)
     app.get("/api/investigations/{rid}")(investigations.detail)
     app.get("/api/investigations/{rid}/receipts/{key}")(investigations.evidence)
     app.post("/api/investigations/{rid}/pause")(investigations.pause)
@@ -37,14 +49,25 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
     app.include_router(rd_router(store.output_root.resolve(), jobs, base_config.resolve(), handlers))
 
     @app.post("/api/research/plan")
-    def preview(req: Request) -> dict:
+    def preview(req: WorkspaceRequest) -> dict:
         try:
-            return plan(req)
+            route = plan(req)
+            if route["engine"] == "trading" and req.report_mode != "deep":
+                steps = {
+                    "daily": ["汇集行情与资讯", "生成收盘日报"],
+                    "review": ["读取已到期观点", "核对实际表现"],
+                    "compare": ["汇总三只 ETF 的观点", "策略对照"],
+                    "evidence": ["查询数据", "核对证据与缺口"],
+                }
+                route.update(steps=steps[req.report_mode], uses_model=req.report_mode in ("daily", "review"),
+                             note="策略对照覆盖账户中的三只 ETF。" if req.report_mode == "compare"
+                             else "按截止日期执行所选任务。")
+            return route
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
 
     @app.post("/api/research/jobs", status_code=202)
-    def research_job(req: Request) -> dict:
+    def research_job(req: WorkspaceRequest) -> dict:
         from quantumn.orchestration.graph import execute
         route = preview(req)
         if route["engine"] == "deepagents":
@@ -54,10 +77,11 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
             if item["engine"] == "rd":
                 return handlers["rd"](ResearchRequest(
                     mode="fin_quant", question=req.question, rounds=req.rounds, planner=item["planner"], **item["scope"],
-                    opening_gap=item["opening_gap"],
-                    training={"direction": "factor"} if item["opening_gap"] else {}))
+                    opening_gap=item["opening_gap"], use_history=req.use_history,
+                    training=req.training or ({"direction": "factor"} if item["opening_gap"] else {})))
             return handlers["trading"](ETFRequest(
-                mode="deep", ticker=item["symbol"][2:], question=req.question,
+                mode=req.report_mode, ticker=item["symbol"][2:], question=req.question,
+                debate_rounds=req.debate_rounds, risk_rounds=req.risk_rounds,
                 start=req.start, day=req.end, feeds=["tencent","eastmoney"]))
 
         def run(job_id):
@@ -67,15 +91,15 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
                     if job["status"] == "stopping":
                         raise InterruptedError("已停止后续查询")
                     job["stage"] = label
-            return execute(store.config.data_dir, req, route, dispatch, progress)
+            result = execute(store.config.data_dir, req, route, dispatch, progress)
+            with jobs.lock:
+                if jobs.jobs[job_id]["status"] == "stopping":
+                    raise InterruptedError("已停止查询")
+            return save_query(job_id,route,req,result)
 
         if route["engine"] == "tools":
             return jobs.submit_task(run, plan=route)
         return dict(execute(store.config.data_dir, req, route, dispatch, None)["job"], plan=route)
-
-    @app.get("/tools", include_in_schema=False)
-    def tools_home() -> FileResponse:
-        return FileResponse(STATIC_DIR / "tools.html")
 
     @app.get("/api/tools")
     def tools_catalog() -> dict:
@@ -95,14 +119,6 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
             return query(store.config.data_dir, tool, symbol, start, end, source, refresh=refresh)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-
-    @app.get("/rd", include_in_schema=False)
-    def rd_home() -> FileResponse:
-        return FileResponse(STATIC_DIR / "rd.html")
-
-    @app.get("/etf", include_in_schema=False)
-    def etf_home() -> FileResponse:
-        return FileResponse(STATIC_DIR / "etf.html")
 
     @app.get("/api/meta")
     def meta() -> dict:
@@ -180,7 +196,7 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
 
     @app.get("/", include_in_schema=False)
     def home() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+        return FileResponse(STATIC_DIR / "home.html")
 
     app.mount("/assets", StaticFiles(directory=STATIC_DIR), name="assets")
     return app

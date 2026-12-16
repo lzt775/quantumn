@@ -20,7 +20,8 @@ def graph(root, req, submit, progress):
         key, symbol = todo.pop(0)
         progress(TOOLS[key].title + " · " + symbol)
         try:
-            result = query(root, key, symbol, str(req.start), str(req.end))
+            kwargs = {"source":req.source} if req.source!="auto" and key in req.tools else {}
+            result = query(root, key, symbol, str(req.start), str(req.end), **kwargs)
         except ValueError as exc:
             result = dict(tool=key, symbol=symbol, status="invalid_parameters", rows=[], count=0,
                           warnings=[str(exc)])

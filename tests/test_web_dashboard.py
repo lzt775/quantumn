@@ -101,7 +101,7 @@ class WebDashboardTest(unittest.TestCase):
     def test_frontend_and_metadata_are_available(self):
         page = self.client.get("/")
         self.assertEqual(page.status_code, 200)
-        self.assertIn("因子实验台", page.text)
+        self.assertIn("研究工作台", page.text)
         self.assertEqual(self.client.get("/assets/app.js").status_code, 200)
         meta = self.client.get("/api/meta").json()
         self.assertIn("momentum", {item["name"] for item in meta["factors"]})
@@ -110,9 +110,28 @@ class WebDashboardTest(unittest.TestCase):
         self.assertEqual(pressure["default_window"], 5)
         self.assertEqual(meta["data_max"], "2024-12-31")
 
+    def test_workspace_archive_after_restart(self):
+        packet = dict(tool="daily", symbol="SH600519", rows=[dict(date="2024-01-02", close=10)],
+                      status="success", count=1, warnings=[])
+        req = dict(mode="data", question="查询SH600519日线", tools=["daily"], source="sina",
+                   start="2024-01-01", end="2024-01-02")
+        with patch("quantumn.orchestration.graph.query", return_value=packet) as query:
+            job = self.client.post("/api/research/jobs", json=req).json()
+            key = job["id"]
+            for _ in range(100):
+                job = self.client.get("/api/jobs/" + key).json()
+                if job["status"] not in ("queued", "running"):
+                    break
+                time.sleep(0.02)
+            self.assertEqual(job["status"], "completed", job)
+            self.assertEqual(query.call_args.kwargs["source"], "sina")
+        with TestClient(create_app(self.root / "configs" / "research.toml")) as client:
+            saved = client.get("/api/research/archive/" + key).json()
+            self.assertEqual(saved["result"]["evidence"], [packet])
+            self.assertIn(key, client.get("/api/research/activity").text)
+
     def test_etf_evidence_job_and_report_files(self):
-        self.assertIn('href="/etf"', self.client.get("/").text)
-        self.assertEqual(self.client.get("/etf").status_code, 200)
+        self.assertIn('id="settings"', self.client.get("/").text)
         self.assertIn("588170", self.client.get("/api/etf/options").json()["tickers"])
         params = {"day": "2024-01-02", "mode": "evidence", "ticker": "588170"}
         with patch.dict(os.environ, {"ETF_RESEARCH_PYTHON": sys.executable}):
@@ -247,8 +266,7 @@ class WebDashboardTest(unittest.TestCase):
     def test_rd_partial_review_keeps_backtest_accessible(self):
         from subprocess import CompletedProcess
 
-        self.assertEqual(self.client.get("/rd").status_code, 200)
-        self.assertIn('href="/rd"', self.client.get("/etf").text)
+        self.assertIn('id="research-progress"', self.client.get("/").text)
         self.assertEqual(self.client.post("/api/rd/jobs", json={"rounds": 4}).status_code, 422)
 
         def simulate(job_id, cmd, **kwargs):

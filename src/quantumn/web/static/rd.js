@@ -1,21 +1,9 @@
 "use strict";
 const el = id => document.getElementById(id);
-const key = "quantumn.rd.job";
 const states = {queued:"排队中", paused:"已暂停", stopping:"正在中断", cancelled:"已停止", completed:"已完成", registered:"已登记，待前瞻验证", abstained:"依据不足，本次弃权", running:"运行中", failed:"运行失败", pass:"校验通过", mismatch:"存在差异", incomplete:"未完成",
   unfinished:"尚无结论", no_valid_candidate:"候选均未通过计算", review_failed:"回测完成，独立复核失败"};
-let busy = false;
-let selection = 0;
-let listVersion = 0;
-let historyTimer;
-let watchedPath;
-let calendar;
 const modes = {joint:"联合探索", reports:"根据最新 Trading 报告登记因子", independent:"RD 独立探索", registered:"登记计划复算"};
 const decisions = {adopt:"采纳", adapt:"修改", independent:"另提策略"};
-el("open-setup").onclick = () => {
-  el("setup-dialog").querySelector(".setup").append(el("job-status"));
-  el("setup-dialog").showModal();
-};
-el("close-setup").onclick = () => el("setup-dialog").close();
 const roleGroups = {
   "分析师":{etf_analyst_v2:"ETF 产品",market_analyst_v2:"行情", fundamentals_analyst_v2:"基本面",news_analyst_v2:"新闻", index:"指数与股票池",sector:"行业",financials:"财报",sentiment:"情绪"},
   "研究与交易":{bull:"多方",bear:"空方",research_manager_v2:"研究经理",trader_v2:"交易员"},
@@ -242,76 +230,6 @@ function node(tag, text, cls) {
   if (text !== undefined) n.textContent = text;
   if (cls) n.className = cls;
   return n;
-}
-async function request(path, options) {
-  const response = await fetch(path, options);
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    const reason = Array.isArray(body.detail) ? body.detail.map(e => e.loc.slice(1).join(".") + " " + e.msg).join("，") : body.detail;
-    throw Object.assign(new Error(reason || "请求失败（" + response.status + "）"), {status: response.status});
-  }
-  return response.json();
-}
-function configure() {
-  el("resume-submit").disabled = busy;
-  const explore = el("mode").value === "explore";
-  const nativeETF = el("mode").value === "etf_native";
-  const auction = el("mode").value === "opening_gap";
-  const official = el("mode").value === "fin_quant" || nativeETF || auction;
-  el("training-options").hidden = auction;
-  el("official-fields").hidden = !official;
-  const factor = el("direction").value !== "model";
-  const selectable = factor && el("trainer").value !== "official";
-  el("factor-settings").hidden = !factor;
-  el("model-brief-field").hidden = el("direction").value === "factor";
-  el("validation-settings").hidden = !selectable;
-  el("refit-field").hidden = el("validation").value === "holdout";
-  el("window-field").hidden = !["rolling", "rd"].includes(el("validation").value);
-  el("etf-training").hidden = !nativeETF;
-  for (const label of el("training-options").querySelectorAll("[data-method]"))
-    label.hidden = !label.dataset.method.split(" ").includes(el("trainer").value);
-  for (const input of el("training-options").querySelectorAll("input"))
-    input.disabled = !official || !!input.closest("[hidden]");
-  el("market-field").hidden = nativeETF || auction;
-  el("symbols-field").hidden = el("mode").value !== "fin_quant" || el("market").value !== "_symbols";
-  el("symbols").required = !el("symbols-field").hidden;
-  el("native-etf-field").hidden = !nativeETF;
-  el("reports-option").hidden = !explore;
-  if (!explore && el("strategy-mode").value === "reports") el("strategy-mode").value = "joint";
-  const prospective = el("strategy-mode").value === "reports";
-  el("backtest-options").hidden = prospective;
-  el("report-date-field").hidden = !prospective;
-  el("proposal-field").hidden = !official && !explore;
-  el("rounds-field").hidden = prospective || (!official && !explore);
-  el("rounds").disabled = el("rounds-field").hidden;
-  if (official) el("rounds").removeAttribute("max");
-  else el("rounds").max = "3";
-  el("explore-fields").hidden = !explore;
-  el("mode-help").textContent = prospective ? "读取各 ETF 最新已完成报告，登记一个带引用的价量公式，供后续行情检验。"
-    : explore ? "Trading 团队先查证、辩论并提出假设，RD 再设计公式和回测。"
-    : auction ? "使用 588170 竞价时可见的证据，按固定训练区间和岭回归评估高开减仓。"
-    : official ? "Trading 分析师查证后进行多空辩论、交易与风险评议。RD 读取各角色意见，复查数据并做实验。"
-    : "回放已验证的五日成交额加权收盘位置公式，逐行核对截至 2026-11-20 的行情和边界样本，全程离线。";
-  el("submit").disabled = busy || (explore && !prospective && !el("end").value);
-}
-function updateEnd(preferred) {
-  const select = el("end"), dates = calendar.sessions.filter(d => d > el("cutoff").value);
-  select.replaceChildren(...dates.map(d => new Option(d === dates.at(-1) ? d + " · 最新可回测日" : d, d)));
-  if (dates.length) select.value = dates.includes(preferred) ? preferred : dates.at(-1);
-  configure();
-}
-async function loadCalendar() {
-  calendar = await request("/api/rd/calendar");
-  const dates = calendar.sessions;
-  el("cutoff").replaceChildren(...dates.slice(0,-1).map(d => new Option(d, d)));
-  el("cutoff").value = dates.slice(0,-1).includes(calendar.cutoff) ? calendar.cutoff : dates.at(-2) || "";
-  updateEnd(calendar.end);
-  el("date-coverage").textContent = dates.length ? "本地组合账本覆盖 " + dates[0] + " 至 " + dates.at(-1) + "。"
-    : "本地尚无可回测的组合账本。";
-}
-function status(text, error=false) {
-  el("job-status").textContent = text;
-  el("job-status").classList.toggle("error", error);
 }
 function metric(label, value, first) {
   const card = node("div", undefined, "metric-card" + (first ? " emphasis" : ""));
@@ -638,7 +556,7 @@ function renderMemory(body, run, expanded) {
     const top=node("div",undefined,"memory-heading");
     top.append(node("strong","第 "+h.round+" 轮"),node("span",labels[status] || status));
     item.append(top);
-    if(prior) recordLink(item,h.run_id+" ↗","/rd?run=fin_quant/"+h.run_id);
+    if(prior) recordLink(item,h.run_id+" ↗","/?run=fin_quant/"+h.run_id);
     if(h.known_through)item.append(node("small","参考数据截至 "+h.known_through));
     if(h.hypothesis||h.plan)item.append(reportParagraph(h.hypothesis||h.plan));
     if(status==="plan_only")item.append(node("p","仅提供研究思路和已登记公式，未传入结果。"));
@@ -736,7 +654,7 @@ function renderProgress(run, live) {
   renderResearchCharts(panes.charts, run, previousChart);
   selectPane(sameRun && panes[panel.dataset.view] ? panel.dataset.view : "progress");
   let body = panes.settings;
-  if (run.resume_from) recordLink(body, "查看来源实验（继承 " + run.inherited_rounds + " 轮）", "/rd?run=fin_quant/" + run.resume_from);
+  if (run.resume_from) recordLink(body, "查看来源实验（继承 " + run.inherited_rounds + " 轮）", "/?run=fin_quant/" + run.resume_from);
   renderMemory(panes.memory, run, expanded);
   body.append(node("h3", "研究问题"), reportParagraph(run.question || "本轮未指定问题"));
   const training = run.training_effective || run.training_requested;
@@ -1088,18 +1006,6 @@ function renderProgress(run, live) {
   }
 }
 function render(run, live=false) {
-  const path = run.mode + "/" + run.id;
-  if (el("history").value === path) {
-    const pause = el("pause-run"), pending = pendingControls.get(path);
-    pause.dataset.action = run.status === "paused" ? "resume" : "pause";
-    pause.textContent = run.status === "paused" ? "继续运行" : "暂停实验";
-    pause.disabled = !!pending || !(run.can_pause || run.can_resume);
-    el("interrupt-run").disabled = !!pending || !run.can_stop;
-    el("interrupt-state").textContent = pending || (run.status === "running" && !run.can_stop ?
-      "仅有运行记录，未连接到可控制的进程" : states[run.status] || run.status);
-    const option = el("history").selectedOptions[0];
-    if (option) option.textContent = option.textContent.replace(/[^·]*$/, " " + runLabel(run));
-  }
   renderProgress(run, live && run.status === "running");
   const detail = el("detail"), links = el("downloads"), explore = run.mode === "explore";
   for (const panel of [detail, links, el("summary")]) panel.replaceChildren();
@@ -1108,7 +1014,7 @@ function render(run, live=false) {
   for (const [name, title] of [["report", "下载研究报告"], ["parity", "逐行对账 CSV"]]) {
     if (run.files.includes(name)) { const a = node("a", title); a.href = base + name; a.download = ""; links.append(a); }
   }
-  metric("运行状态", run.status === "running" && !live ? "上次记录为运行中" : states[run.status] || run.status, true);
+  metric("运行状态", run.status === "running" && !live ? "未连接" : states[run.status] || run.status, true);
   const archive = run.trading_evidence || run.research_context?.trading_evidence;
   if (archive && !explore) {
     const coverage = archive.reports.map(r => r.ticker + "（观察至 " + r.as_of.slice(0,10) + "）");
@@ -1270,217 +1176,76 @@ function showSync(run) {
     + (last ? " · 最近阶段记录 " + clockTime(last.at) : "")
     + (run.status === "running" ? " · 自动更新中" : "");
 }
-const pendingControls = new Map();
-function runLabel(run) {
-  return run.status === "running" && !run.can_stop ? "上次记录为运行中" : states[run.status] || run.status;
-}
-async function controlRun(action) {
-  const path = el("history").value;
-  if (!path || pendingControls.has(path)) return;
-  const message = {stop:"正在中断…", pause:"正在暂停…", resume:"正在恢复…"}[action];
-  pendingControls.set(path, message);
-  el("pause-run").disabled = true;
-  el("interrupt-run").disabled = true;
-  el("interrupt-state").textContent = message;
-  let error;
-  try {
-    await request("/api/rd/runs/" + path + "/" + action, {method:"POST"});
-  } catch (err) { error = err.message; }
-  pendingControls.delete(path);
-  if (el("history").value === path) {
-    await openSelected();
-    if (error && el("history").value === path) el("interrupt-state").textContent = error;
+
+function inline(parent, text) {
+  const pattern = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^*]+)\*\*|\x60([^\x60]+)\x60/g;
+  let offset = 0;
+  for (const match of text.matchAll(pattern)) {
+    parent.append(text.slice(offset, match.index));
+    if (match[1]) {
+      const link = node("a", match[1]);
+      link.href = match[2];
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      parent.append(link);
+    } else parent.append(node(match[3] ? "strong" : "code", match[3] || match[4]));
+    offset = match.index + match[0].length;
   }
+  parent.append(text.slice(offset));
 }
-el("interrupt-run").onclick = () => controlRun("stop");
-el("pause-run").onclick = () => controlRun(el("pause-run").dataset.action);
-async function openSelected() {
-  clearTimeout(historyTimer);
-  el("pause-run").disabled = true;
-  el("interrupt-run").disabled = true;
-  el("interrupt-state").textContent = el("history").value ? "正在读取状态…" : "请选择实验";
-  const version = ++selection, path = el("history").value;
-  if (!path) return;
-  let previous;
-  async function refreshSelected() {
-    if (version !== selection) return;
-    try {
-      const run = await request("/api/rd/runs/" + path, {cache:"no-store"});
-      if (version !== selection) return;
-      const snapshot = JSON.stringify(run);
-      if (snapshot !== previous) {
-        render(run, run.can_stop && run.status === "running");
-        previous = snapshot;
-      }
-      showSync(run);
-      if (!["queued","running","paused","stopping"].includes(run.status)) return;
-    } catch (err) {
-      if (version !== selection) return;
-      el("progress-sync").textContent = "查询失败 · " + err.message;
-      if (!previous || err.status === 404) { status(err.message, true); return; }
+
+function renderReport(text, recordUrl) {
+  const fragment = document.createDocumentFragment();
+  // The exported Markdown links to its JSON sibling. The dashboard serves it via an API.
+  const markdown = recordUrl ? text.replaceAll("](完整记录.json)", "](" + new URL(recordUrl, location.origin).href + ")") : text;
+  const lines = markdown.split(/\r?\n/);
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i++].trim();
+    if (!line) continue;
+    if (line.startsWith("\x60\x60\x60")) {
+      const block = [];
+      while (i < lines.length && !lines[i].trim().startsWith("\x60\x60\x60")) block.push(lines[i++]);
+      i++;
+      fragment.append(node("pre", block.join("\n")));
+      continue;
     }
-    historyTimer = setTimeout(refreshSelected, 5000);
-  }
-  await refreshSelected();
-}
-setInterval(() => {
-  for (const n of document.querySelectorAll("#research-progress [data-started]")) {
-    n.textContent = duration(Date.now() - Date.parse(n.dataset.started));
-  }
-}, 1000);
-async function historyList(prefer) {
-  const version = ++listVersion;
-  const rows = await request("/api/rd/runs");
-  if (version !== listVersion) return;
-  const select = el("history"), chosen = prefer || select.value;
-  select.replaceChildren();
-  for (const r of rows) {
-    const utc = r.id.slice(0,8).replace(/(\d{4})(\d\d)(\d\d)/, "$1-$2-$3") + "T" + r.id.slice(9,15).replace(/(..)(..)(..)/,"$1:$2:$3") + "Z";
-    const stamp = new Date(utc).toLocaleString("zh-CN", {timeZone:"Asia/Shanghai", hour12:false});
-    const title = r.mode === "fin_quant" ? "官方量化研究 · " + modes[r.strategy_mode] : r.mode === "explore" ? modes[r.strategy_mode] : r.parity_mode === "replay" ? "回放" : "因子生成";
-    select.add(new Option(stamp + " · " + (r.ticker ? r.ticker + " · " : "") + title + " · " +
-      runLabel(r), r.mode + "/" + r.id));
-  }
-  if (Array.from(select.options).some(o => o.value === chosen)) select.value = chosen;
-  if (rows.length) await openSelected();
-  else el("detail").textContent = "暂无实验记录。可以直接运行第一轮研究。";
-}
-async function watch(job) {
-  watchedPath = job.mode + "/" + job.run_id;
-  busy = true; configure();
-  let ended = false;
-  let listed = false, rendered = "";
-  while (!ended) {
-    try {
-      const task = await request("/api/jobs/" + job.id);
-      updateJobControls(task);
-      if (task.status === "cancelled") {
-        ended = true;
-        await historyList(job.mode + "/" + job.run_id);
-        status(task.error || "任务已停止，已生成的记录保存在历史中。");
-      } else if (task.status === "stopping") status("正在停止研究进程…");
-      else if (task.status === "completed" || task.status === "failed") {
-        await historyList(job.mode + "/" + job.run_id);
-        status(task.error || "运行结束，结果已载入。", task.status === "failed");
-        ended = true;
-      } else if (task.status === "queued") status("正在排队…");
-      else if (job.mode === "fin_quant") {
-        const run = await request("/api/rd/runs/fin_quant/" + job.run_id).catch(() => null);
-        const path = job.mode + "/" + job.run_id;
-        if (run && !listed) { await historyList(path); listed = true; }
-        if (run && el("history").value === path) {
-          const version = JSON.stringify([selection, run.stage, run.progress, run.status]);
-          if (version !== rendered) { render(run, true); rendered = version; }
+    if (line.startsWith("|") && i < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i])) {
+      const wrap = node("div");
+      wrap.className = "table-scroll";
+      const table = node("table");
+      const addRow = (row, tag) => {
+        const tr = table.insertRow();
+        for (const value of row.trim().replace(/^\||\|$/g, "").split("|")) {
+          const cell = node(tag);
+          inline(cell, value.trim());
+          tr.append(cell);
         }
-        const last = run?.progress?.events.at(-1);
-        status(run?.status === "paused" ? "实验已暂停，可在实验记录中继续运行。" : last ? "第 " + last.round + " 轮 · " + stageNames[last.stage] + " · 最近记录 " + clockTime(last.at)
-          : (run?.stage || "启动官方研究循环") + "…");
-      }
-      else if (job.mode === "replay") {
-        const path = job.mode + "/" + job.run_id;
-        if (!listed) { await historyList(path); listed = true; }
-        const run = await request("/api/rd/runs/" + path);
-        status(run.status === "paused" ? "实验已暂停，可在实验记录中继续运行。" : "正在逐行核对行情与边界样本…");
-      }
-      else {
-        const run = await request("/api/rd/runs/explore/" + job.run_id).catch(() => null);
-        let stage = run?.strategy_mode === "joint" ? "正在准备开发期数据和 TradingAgents-CN 策略假设…" : "正在准备策略实验…";
-        if (run?.strategy_mode === "independent" || Object.keys(run?.ideas || {}).length) stage = "RD-Agent 正在提出候选公式…";
-        if (run?.candidates.length) stage = "已登记 " + run.candidates.length + " 个候选，正在回测和评审…";
-        if (run?.decision.assessment) stage = "开发期已有评审，正在继续实验…";
-        if (run?.validation.length && run.trading_review) stage = "后段指标已生成，正在进行独立风险复核…";
-        const path = job.mode + "/" + job.run_id;
-        if (run && !listed) { await historyList(path); listed = true; }
-        if (run && el("history").value === path) {
-          const version = JSON.stringify([selection, run]);
-          if (version !== rendered) { render(run, true); rendered = version; }
-        }
-        status(run?.status === "paused" ? "实验已暂停，可在实验记录中继续运行。" : stage);
-      }
-    } catch (err) {
-      if (err.status === 404) { status("任务状态已过期，可在实验记录中查看已保存结果。"); ended = true; }
-      else status("连接暂时中断，正在重试…");
+      };
+      addRow(line, "th");
+      i++;
+      while (i < lines.length && lines[i].trim().startsWith("|")) addRow(lines[i++], "td");
+      wrap.append(table);
+      fragment.append(wrap);
+      continue;
     }
-    if (!ended) await new Promise(resolve => setTimeout(resolve, 1700));
+    if (/^[-*] /.test(line)) {
+      const list = node("ul");
+      let entry = line;
+      while (true) {
+        const li = node("li");
+        inline(li, entry.slice(2));
+        list.append(li);
+        if (i >= lines.length || !/^[-*] /.test(lines[i].trim())) break;
+        entry = lines[i++].trim();
+      }
+      fragment.append(list);
+      continue;
+    }
+    const heading = line.match(/^(#{1,6})\s+(.*)/);
+    const part = node(heading ? "h" + Math.min(6, heading[1].length + 2) : "p");
+    inline(part, heading ? heading[2] : line);
+    fragment.append(part);
   }
-  watchedPath = undefined;
-  hideJobStop(); sessionStorage.removeItem(key); busy = false; configure();
+  return fragment;
 }
-el("rd-form").onsubmit = async event => {
-  event.preventDefault(); if (busy) return;
-  busy = true; configure(); status("正在提交…");
-  try {
-    const training = {direction:el("direction").value};
-    if (training.direction !== "factor" && el("model-brief").value.trim()) training.model_brief = el("model-brief").value.trim();
-    if (training.direction !== "model") {
-      training.trainer = el("trainer").value;
-      if (training.trainer !== "official") {
-        training.tuning = {};
-        for (const input of el("factor-settings").querySelectorAll("[data-param]:not(:disabled)"))
-          if (input.value !== "") training.tuning[input.dataset.param] = Number(input.value);
-        training.validation = el("validation").value;
-        if (!el("refit-days").disabled) training.refit_days = Number(el("refit-days").value);
-        if (!el("window-days").disabled) training.window_days = Number(el("window-days").value);
-      }
-    }
-    if (el("mode").value === "etf_native") {
-      for (const id of ["horizon","train-pct","valid-pct","threshold-bp","retain-pct"])
-        training[id.replace("-", "_")] = Number(el(id).value);
-      if (training.train_pct + training.valid_pct >= 100) throw new Error("训练和验证比例之和须小于 100%，以留出评估期");
-    }
-    const job = await request("/api/rd/jobs", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({
-      ...(["fin_quant","etf_native"].includes(el("mode").value) ? {training, use_history:el("use-history").checked} : {}),
-      ...(["fin_quant","etf_native","opening_gap"].includes(el("mode").value) ? {planner:el("research-planner").value} : {}),
-      mode:["etf_native","opening_gap"].includes(el("mode").value) ? "fin_quant" : el("mode").value, strategy_mode:el("strategy-mode").value,
-      ...(el("mode").value === "opening_gap" ? {ticker:"588170",opening_gap:true,use_history:el("use-history").checked,training:{direction:"factor",trainer:"ridge"}} : {}),
-      ...(el("mode").value === "etf_native" ? {ticker:el("native-ticker").value} : {}),
-      ...(el("mode").value === "fin_quant" ? (el("market").value === "_symbols" ?
-        {symbols:el("symbols").value.toUpperCase().split(/[\s,，]+/).filter(Boolean)} : {market:el("market").value}) : {}),
-      ...(el("mode").value === "explore" ? {ticker:el("ticker").value || null,
-        ...(el("strategy-mode").value === "reports" ? {report_as_of:el("report-date").value || null}
-          : {cutoff:el("cutoff").value, end:el("end").value})} : {}),
-      question:el(["fin_quant","etf_native","opening_gap"].includes(el("mode").value) ? "official-question" : "question").value.trim(),
-      rounds:el("rounds").disabled ? 1 : Number(el("rounds").value),
-      trading_review:el("mode").value === "explore" && el("strategy-mode").value !== "reports" && el("trading").checked})});
-    el("setup-dialog").close();
-    document.querySelector(".library").append(el("job-status"));
-    sessionStorage.setItem(key, JSON.stringify(job));
-    await watch(job);
-  } catch (err) { busy = false; configure(); status(err.message, true); }
-};
-el("mode").onchange = configure;
-el("resume-form").onsubmit = async event => {
-  event.preventDefault();
-  if (busy || el("history").value !== "fin_quant/" + el("resume-form").dataset.source) return;
-  busy = true; configure();
-  try {
-    const job = await request("/api/rd/jobs", {method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(el("resume-form").dataset.kind === "batch" ?
-        {mode:"fin_quant",research_from:el("resume-form").dataset.source} :
-        {mode:"fin_quant",resume_from:el("resume-form").dataset.source,rounds:Number(el("append-rounds").value)})});
-    sessionStorage.setItem(key, JSON.stringify(job));
-    await watch(job);
-  } catch (err) { busy = false; configure(); status(err.message,true); }
-};
-for (const id of ["direction","trainer","validation"]) el(id).onchange = configure;
-el("rd-select-training").onclick = () => {
-  el("direction").value = "llm";
-  el("trainer").value = "rd";
-  el("validation").value = "rd";
-  configure();
-};
-el("market").onchange = configure;
-el("strategy-mode").onchange = configure;
-el("cutoff").onchange = () => updateEnd(el("end").value);
-el("history").onchange = openSelected;
-el("refresh").onclick = () => historyList().catch(err => status(err.message,true));
-configure();
-request("/api/rd/markets").then(names => {
-  el("market").replaceChildren(...names.map(n => new Option(n === "all" ? "all · 全部本地标的" : n,n)));
-  el("market").add(new Option("自选标的", "_symbols"));
-  el("market").value = names.includes("csi300") ? "csi300" : names[0] || "";
-}).catch(err => status(err.message,true));
-loadCalendar().catch(err => { el("date-coverage").textContent = "读取本地回测日期失败：" + err.message; });
-historyList(new URLSearchParams(location.search).get("run")).catch(err => status(err.message,true));
-const active = sessionStorage.getItem(key);
-if (active) watch(JSON.parse(active));
