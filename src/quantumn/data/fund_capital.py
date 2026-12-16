@@ -2,6 +2,8 @@
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 import json
+from io import BytesIO
+from zipfile import BadZipFile
 from pathlib import Path
 import re
 from uuid import uuid4
@@ -83,6 +85,8 @@ def exchange_snapshot(root, day, refresh=False):
 
 
 def daily_shares(root, symbol, days, refresh=False):
+    if symbol.startswith("SZ"):
+        return shenzhen_shares(root,symbol,days,refresh)
     records, failures = [], {}
     for day in days:
         try:
@@ -103,3 +107,65 @@ def daily_shares(root, symbol, days, refresh=False):
     if not records and failures and len(failures)==len(days):
         raise ValueError("上交所份额查询失败：" + next(iter(failures.values())))
     return records,failures
+
+
+def shenzhen_file(start,end):
+    import pandas as pd
+    url = "https://www.szse.cn/market/fund/volume/etf/index.html"
+    response = requests.get("https://www.szse.cn/api/report/ShowReport",
+        params=dict(SHOWTYPE="xlsx",CATALOGID="scsj_fund_jjgm",TABKEY="tab1",
+                    txtStart=start,txtEnd=end,jjlb="ETF"),
+        headers={"Referer":url,"User-Agent":"Mozilla/5.0"},timeout=(5,30))
+    response.raise_for_status()
+    try:
+        frame = pd.read_excel(BytesIO(response.content),dtype=str,engine="openpyxl")
+    except BadZipFile as exc:
+        raise ValueError("深交所未返回有效的份额文件") from exc
+    result = {}
+    for day,code,value in frame[["日期","基金代码","基金规模(份)"]].itertuples(index=False,name=None):
+        day = date.fromisoformat(day[:10]).isoformat()
+        if not start<=day<=end or not re.fullmatch("[0-9]{6}",code):
+            raise ValueError("深交所返回日期或代码异常")
+        values = result.setdefault(day,{})
+        if code in values:
+            raise ValueError("深交所份额表重复记录")
+        values[code] = shares(value)
+    return result,response.url
+
+
+def shenzhen_shares(root,symbol,days,refresh):
+    directory = Path(root).parent/"market_cache"/"szse_shares"
+    directory.mkdir(parents=True,exist_ok=True)
+    packets,months,errors = {},{},{}
+    for day in days:
+        file = directory/(day+".json")
+        if not refresh and file.is_file():
+            packet = json.loads(file.read_bytes())
+            if packet["date"]!=day:
+                raise ValueError("缓存日期与请求不符")
+            packets[day] = packet
+        else:
+            months.setdefault(day[:7],[]).append(day)
+    for missing in months.values():
+        try:
+            data,url = shenzhen_file(min(missing),max(missing))
+        except (OSError,ValueError,KeyError,TypeError) as exc:
+            errors.update({day:type(exc).__name__ for day in missing})
+            if isinstance(exc,requests.HTTPError) and exc.response.status_code in (401,403,429):
+                if not packets:
+                    raise
+                break
+            continue
+        stamp = datetime.now(SHANGHAI).isoformat(timespec="seconds")
+        for day in missing:
+            if not data.get(day):
+                continue
+            packet = dict(date=day,values=data[day],source=url,obtained_at=stamp)
+            tmp = directory/(uuid4().hex+".tmp")
+            tmp.write_text(json.dumps(packet),encoding="utf8")
+            tmp.replace(directory/(day+".json"))
+            packets[day] = packet
+    if errors and len(errors)==len(days):
+        raise ValueError("深交所份额查询失败：" + next(iter(errors.values())))
+    return [dict(date=d,closing_shares=p["values"][symbol[2:]],obtained_at=p["obtained_at"],source=p["source"])
+            for d,p in packets.items() if p["values"].get(symbol[2:]) is not None],errors

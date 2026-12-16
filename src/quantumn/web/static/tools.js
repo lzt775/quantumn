@@ -3,7 +3,9 @@ const form = document.querySelector('form');
 const names = {archive:'本地事件档案',fed:'美联储',treasury:'美国财政部',sse:'上交所',qlib:'本地 Qlib', tencent:'腾讯财经', eastmoney:'东方财富', sina:'新浪财经', cninfo:'巨潮资讯'};
 const statuses = {success:'查询成功',partial:'覆盖不完整',outside_coverage:'超出覆盖',no_match:'无匹配记录',
   unavailable:'渠道异常',permission_denied:'无权限',rate_limited:'渠道限流'};
+Object.assign(names,{szse:'深交所',wscn:'华尔街见闻',paired:'收盘与净值配对'});
 const fields = {symbol:'证券代码',date:'日期',time:'时间',open:'开盘',high:'最高',low:'最低',close:'收盘',
+  premium_pct:'折溢价率（%）',nav_source:'净值来源',
   currency:'币种',reference_month:'统计月份',cpi_yoy_pct:'CPI 同比（%）',cpi_mom_pct:'CPI 环比（%）',
   ppi_yoy_pct:'PPI 同比（%）',ppi_index:'PPI 指数',manufacturing_pmi:'制造业 PMI',nonmanufacturing_pmi:'非制造业 PMI',
   volume:'成交量',amount:'成交额',unit_nav:'单位净值',source:'来源',provider:'渠道',since:'纳入日期',
@@ -53,7 +55,7 @@ function table() {
 }
 function chart() {
   const rows=result.rows, key=({cn_cpi:'cpi_yoy_pct',cn_ppi:'ppi_yoy_pct',cn_pmi:'manufacturing_pmi',
-    treasury:'us10y_pct',shares:'closing_shares',flows:'closing_shares',nav:'unit_nav'})[result.tool]||'close';
+    treasury:'us10y_pct',shares:'closing_shares',flows:'closing_shares',nav:'unit_nav',premium:'premium_pct'})[result.tool]||'close';
   $('visual').hidden=rows.length<2 || !rows.every(r=>Number.isFinite(r[key]));
   if($('visual').hidden) return;
   const svg=document.querySelector('#visual svg');
@@ -112,7 +114,15 @@ form.onsubmit=async e=>{
     $('status').textContent=statuses[result.status]||result.status;
     $('info').textContent=result.count+' 条记录  ·  '+result.window.join(' 至 ')+'  ·  获取于 '+result.obtained_at+'\n'+result.note;
     $('alerts').textContent=result.warnings.join('\n');
-    $('attempts').textContent=result.attempts.map(a=>[names[a.source],a.window.join(' 至 '),statuses[a.status],
+    const mismatches = Object.entries(result.close_discrepancies||{});
+    if(mismatches.length){
+      const details=document.createElement('details');
+      details.appendChild(document.createElement('summary')).textContent='逐日核对收盘 · '+mismatches.length+' 日';
+      details.appendChild(document.createElement('p')).textContent=mismatches.sort().map(([day,c])=>
+        day+'   末根 '+(c.last_bar??'缺失')+'   日线 '+(c.daily_close??'缺失')+'   差值 '+(c.difference??'—')).join('\n');
+      $('alerts').appendChild(details);
+    }
+    $('attempts').textContent=result.attempts.map(a=>[a.series==='nav'?'净值':a.series==='daily'?'收盘':'',names[a.source],a.window.join(' 至 '),statuses[a.status],
       a.error??a.count+' 条',a.returned_range?'渠道返回 '+a.returned_range.join(' 至 '):'',
       a.cache?({hit:'缓存命中',live:'实时获取',stale:'更新失败，使用旧快照'})[a.cache]+' '+a.obtained_at:''].join('  ')).join('\n');
     page=0;raw(false);table();chart();

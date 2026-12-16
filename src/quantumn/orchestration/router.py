@@ -132,8 +132,10 @@ def plan(req):
         if fund:
             if re.search("申购|赎回|申赎|规模|份额",q):
                 keys.append("flows")
-            if symbol.startswith("SH") and "份额" in q:
+            if symbol.startswith(("SH5","SZ15")) and "份额" in q:
                 keys.append("shares")
+            if re.search("折价|溢价|折溢",q):
+                keys.append("premium")
     if mode == "analysis" and not req.tools:
         keys = list(dict.fromkeys(["daily", *keys, *(
             ["holdings","nav"] if fund else ["members"] if symbol in POOLS else [] if index else ["disclosures","news"])]))

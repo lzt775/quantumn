@@ -28,12 +28,13 @@ TOOLS = {
     "cn_cpi": Tool("中国 CPI","SH000300",("eastmoney",),"全国 CPI 同比及环比，按统计月末筛选，非发布日期。"),
     "cn_ppi": Tool("中国 PPI","SH000300",("eastmoney",),"工业品出厂价格指数及同比，按统计月末筛选，非发布日期。"),
     "cn_pmi": Tool("中国 PMI","SH000300",("eastmoney",),"制造业和非制造业 PMI，按统计月末筛选，非发布日期。"),
-    "shares": Tool("上交所每日 ETF 份额","SH510300",("sse",),"原值为万份，换算为份后可能有舍入差。按交易日缓存全市场快照。份额变化可能包含拆分，不能直接当作净申购。"),
+    "shares": Tool("沪深每日 ETF 份额","SZ159915",("sse","szse"),"上交所原值万份，深交所原值份。统一为份。交易所日表和基金报告期总份额可能不同。份额变化不能直接当作净申购。"),
+    "premium": Tool("ETF 收盘折溢价","SZ159915",("paired",),"同日不复权收盘价 ÷ 单位净值减一，正值为溢价。净值事后披露，不是盘中可用信号。"),
     "flows": Tool("基金报告期申赎","SH510300",("eastmoney",),"按期间截止日筛选，单位为份。空值表示未披露，净申购为申购减赎回。无公告时点，仅供回溯。"),
     "qfq": Tool("前复权日线","SH600519",("tencent","eastmoney"),"按来源当前前复权口径回溯，不代表历史当时可见的成交价。"),
     "hfq": Tool("后复权日线","SZ000001",("tencent","eastmoney"),"按来源后复权口径，不能直接作为成交价格。"),
     "local": Tool("本地日线", "SZ000001", ("qlib",), "Qlib 快照原始字段，价格可能归一化，不能直接与不复权价拼接。"),
-    "minutes": Tool("五分钟行情", "SH510300", ("sina",), "近期最多 5000 根，按上海时间筛选。"),
+    "minutes": Tool("五分钟行情", "SH510300", ("wscn","sina"), "按上海时间的区间结束时刻标记。自动逐日选择覆盖较全的来源，每个完整交易日预期 48 根。"),
     "members": Tool("历史指数成分", "SH000300", ("qlib",), "按截止日取成分。支持沪深 300、中证 500、800 和 1000。"),
     "nav": Tool("基金单位净值", "SH510300", ("eastmoney",), "按净值归属日查询，非当日可见性证明。"),
     "fund_announcements": Tool("基金公告", "SH510300", ("eastmoney",), "按公告日期查询，缺少盘中发布时间。"),
@@ -48,7 +49,7 @@ TOOLS = {
 
 
 def catalog():
-    return [dict(id=k, cacheable=k in CACHEABLE or k=="shares", **asdict(v)) for k, v in TOOLS.items()]
+    return [dict(id=k, cacheable=k in CACHEABLE or k in ("shares","premium"), **asdict(v)) for k, v in TOOLS.items()]
 
 
 def normalize(value, *, us=False):
@@ -76,12 +77,17 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
         raise ValueError("开始日期不能晚于截止日")
     if tool == "members" and symbol not in POOLS:
         raise ValueError("本地成分库支持 " + "、".join(POOLS))
-    if tool == "shares" and not symbol.startswith("SH5"):
-        raise ValueError("该每日份额渠道仅覆盖上交所 ETF，深市基金可查报告期申赎")
+    if tool == "shares":
+        exchange = "sse" if symbol.startswith("SH5") else "szse" if symbol.startswith("SZ15") else None
+        if not exchange or source not in ("auto",exchange):
+            raise ValueError("请选择对应交易所，支持 SH5、SZ15 开头的 ETF")
+        source = exchange
     if tool in ("qfq","hfq") and symbol.startswith(("SH000","SZ399")):
         raise ValueError("指数请查询原始日线")
-    if tool in ("nav", "holdings", "fund_announcements","flows") and not symbol.startswith(("SH5", "SZ15", "SZ16", "SZ18")):
+    if tool in ("nav", "premium", "holdings", "fund_announcements","flows") and not symbol.startswith(("SH5", "SZ15", "SZ16", "SZ18")):
         raise ValueError("请使用沪深上市基金代码")
+    if tool=="premium":
+        return premium(root,symbol,start,end,refresh)
     if tool in ("disclosures", "income", "balance", "cashflow", "news","industry","business") and not symbol.startswith(
             ("SH60", "SH68", "SZ00", "SZ30")):
         raise ValueError("请使用沪深 A 股代码")
@@ -101,6 +107,7 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
                    for y in range(int(start[:4]), int(end[:4]) + 1)]
     outside = False
     adjusted = tool in ("qfq","hfq")
+    sessions = {}
     for provider in spec.sources if source == "auto" else (source,):
         for left, right in windows:
             attempt = dict(source=provider, window=[left, right])
@@ -155,8 +162,6 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
                     first, last = min(r["date"] for r in raw), max(r["date"] for r in raw)
                     attempt["returned_range"] = [first, last]
                     outside = right < first
-                    if left < first and tool=="minutes":
-                        warnings.append("渠道仅返回近期样本，起始日覆盖不足")
                 rows = [r for r in raw if tool in ("members","industry") or left <= r["date"] <= right]
                 if tool in ("daily","qfq","hfq"):
                     basis = "raw" if tool=="daily" else tool
@@ -164,7 +169,14 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
                 if tool == "daily":
                     seen = {r["date"] for r in records}
                     rows = [r for r in rows if r["date"] not in seen]
-                if adjusted:
+                if tool=="minutes":
+                    from quantumn.data.intraday import by_session
+                    groups = by_session(rows)
+                    for d, bars in groups.items():
+                        if len(bars)>len(sessions.get(d,{})):
+                            sessions[d]={k:dict(v,provider=provider) for k,v in bars.items()}
+                    attempt["valid_bars"] = sum(map(len,groups.values()))
+                elif adjusted:
                     if len(rows)>len(records):
                         records = [dict(r,provider=provider) for r in rows]
                 else:
@@ -176,10 +188,38 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
                     status = {403:"permission_denied", 401:"permission_denied", 429:"rate_limited"}.get(
                         exc.response.status_code, status)
                 attempt.update(status=status, error=str(exc)[:240])
+        if tool=="minutes":
+            if expected and all(len(sessions.get(d,{}))==48 for d in expected):
+                break
+            continue
         if tool in ("news","macro"):
             continue
         if records and (tool not in ("daily","qfq","hfq") or not expected.difference(r["date"] for r in records)):
             break
+    extra = {}
+    if tool=="minutes":
+        from quantumn.data.intraday import TIMES
+        records = [row for bars in sessions.values() for row in bars.values()]
+        gaps = {d:sorted(TIMES-bars.keys()) for d,bars in sessions.items() if len(bars)<48}
+        extra["missing_bars"] = gaps
+        if gaps:
+            warnings.append(f"{len(gaps)} 个交易日缺少部分五分钟线，见 missing_bars")
+        if records and source=="auto":
+            daily = query(root,"daily",symbol,start,end,refresh=refresh)
+            extra["daily_check_sources"] = daily["attempts"]
+            prices = {r["date"]:r["close"] for r in daily["rows"]}
+            checks = {}
+            for day,bars in sessions.items():
+                last = bars.get("15:00:00",{}).get("close")
+                close = prices.get(day)
+                if last is None or close is None or last!=close:
+                    checks[day] = dict(last_bar=last,daily_close=close,
+                                       difference=None if last is None or close is None else round(last-close,6))
+            extra["close_discrepancies"] = checks
+            if checks:
+                warnings.append(f"{len(checks)} 日末根分钟线与日线收盘不同或无法核对，保留各自原值。")
+            if any(a.get("cache")=="stale" for a in daily["attempts"]):
+                warnings.append("用于对照的日线采用旧快照。")
     if tool=="news":
         from quantumn.data.news_history import unique_news
         records = list(unique_news(records))
@@ -215,7 +255,32 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
         status = "outside_coverage" if outside else "no_match"
     return dict(tool=tool, symbol=symbol, window=[start,end], status=status, attempts=attempts,
                 obtained_at=datetime.now(SHANGHAI).isoformat(timespec="seconds"), note=spec.note,
-                warnings=warnings, missing_dates=missing, count=len(records), rows=records)
+                warnings=warnings, missing_dates=missing, count=len(records), rows=records,**extra)
+
+
+def premium(root,symbol,start,end,refresh):
+    prices = query(root,"daily",symbol,start,end,refresh=refresh)
+    nav = query(root,"nav",symbol,start,end,refresh=refresh)
+    closes = {r["date"]:r for r in prices["rows"]}
+    values = {r["date"]:r for r in nav["rows"]}
+    rows = []
+    for d in sorted(closes.keys() & values.keys()):
+        quote,unit = closes[d],values[d]
+        rows.append(dict(date=d,premium_pct=round(100*(quote["close"]/unit["unit_nav"]-1),5),
+                         close=quote["close"],unit_nav=unit["unit_nav"],provider=quote["provider"],
+                         source=quote.get("source"),nav_source=unit.get("source")))
+    missing = sorted(set(prices["missing_dates"]+nav["missing_dates"]) | (closes.keys() ^ values.keys()))
+    warnings = list(dict.fromkeys(prices["warnings"]+nav["warnings"]))
+    if missing:
+        warnings.append(f"{len(missing)} 日无法同日配对，不用前一日净值填补。")
+    status = "partial" if warnings else "success"
+    if not rows:
+        status = next((p["status"] for p in (prices,nav) if not p["rows"]),"no_match")
+    return dict(tool="premium",symbol=symbol,window=[start,end],status=status,
+                attempts=[dict(a,series=p["tool"]) for p in (prices,nav) for a in p["attempts"]],
+                obtained_at=nav["obtained_at"],note=TOOLS["premium"].note,warnings=warnings,
+                missing_dates=missing,missing_nav=sorted(closes.keys()-values.keys()),
+                missing_close=sorted(values.keys()-closes.keys()),count=len(rows),rows=rows)
 
 
 def main():

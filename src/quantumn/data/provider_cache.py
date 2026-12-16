@@ -11,7 +11,7 @@ from .etf_sessions import SHANGHAI
 # These adapters return full series, independent of the requested date range.
 FULL = {"cn_cpi", "cn_ppi", "cn_pmi", "business", "us_daily", "industry",
         "income", "balance", "cashflow", "flows"}
-CACHEABLE = FULL | {"treasury", "holdings", "disclosures", "daily", "qfq", "hfq", "nav", "news"}
+CACHEABLE = FULL | {"treasury", "holdings", "disclosures", "daily", "qfq", "hfq", "nav", "news","minutes"}
 
 
 def cache_key(tool, symbol, start, end, source):
@@ -28,7 +28,7 @@ def retrieve(root, tool, symbol, start, end, source, load, attempt, refresh=Fals
     store.parent.mkdir(parents=True, exist_ok=True)
     key = str(Path(root).resolve())+"|"+cache_key(tool,symbol,start,end,source)
     now = datetime.now(SHANGHAI)
-    ttl = timedelta(minutes=15) if tool in ("news","daily","qfq","hfq","us_daily") else timedelta(hours=6)
+    ttl = timedelta(minutes=15) if tool in ("news","daily","qfq","hfq","us_daily","minutes") else timedelta(hours=6)
     with closing(sqlite3.connect(store,timeout=10)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS snapshots (key TEXT PRIMARY KEY, fetched TEXT, payload TEXT)")
         old = db.execute("SELECT fetched,payload FROM snapshots WHERE key=?",(key,)).fetchone()

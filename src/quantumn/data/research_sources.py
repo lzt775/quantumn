@@ -163,6 +163,9 @@ def fetch(root, tool, symbol, start, end, source):
         from .fund_capital import flows
         return flows(symbol[2:])
     if tool == "minutes":
+        if source=="wscn":
+            from .intraday import historical
+            return historical(symbol,start,end)
         return list(minutes(symbol))
     if tool == "nav":
         next_day = (date.fromisoformat(end) + timedelta(days=1)).isoformat()

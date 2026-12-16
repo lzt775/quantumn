@@ -35,7 +35,7 @@ class CapitalTest(TestCase):
         self.assertEqual(r["status"],"partial")
         self.assertEqual(r["missing_dates"],["2026-07-06"])
         with self.assertRaises(ValueError):
-            one("SZ159915")
+            query(self.root,"shares","SZ159915","2026-07-03","2026-07-03",source="sse")
 
     @patch("quantumn.data.fund_capital.requests.get")
     def test_no_imputed_flow_on_split(self,get):
