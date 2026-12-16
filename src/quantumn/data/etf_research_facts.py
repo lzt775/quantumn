@@ -224,6 +224,13 @@ def lookup(bundle, topic, query):
         return dict(holdings_published=holding.get("published_date"), holdings_url=holding.get("report_url"),
                     holdings=holdings, reports_available=sum(r["report_url"] is not None for r in holdings),
                     detail="按所列持仓代码调用 lookup_filing 查看报表数据及页码")
+    if topic == "news" and isinstance(query, str) and not query.strip():
+        events = bundle.get("attribution_events", [])
+        candidates = sorted(bundle.get("news", []), key=lambda row: datetime.fromisoformat(row["published"]),
+                            reverse=True)
+        return dict(events=events, candidates=candidates, matched=len(events) + len(candidates),
+                    status="found" if events or candidates else "no_match",
+                    window=[bundle["start"], bundle["as_of"][:10]])
     if not isinstance(query, str) or not query.strip():
         return {"gap": "请提供公司代码或事件关键词"}
     term = query.strip().casefold()

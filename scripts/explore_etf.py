@@ -98,7 +98,8 @@ def run(args):
     from rdagent.oai.llm_conf import LLM_SETTINGS
     LLM_SETTINGS.backend = "__main__.ExplorationGateway"
 
-    protocol = dict(question=question, cutoff=args.cutoff or DEFAULT_CUTOFF, end=args.end or DEFAULT_END, gain_low=args.gain_low,
+    sessions = account_sessions(ROOT / "outputs") if not prospective else []
+    protocol = dict(question=question, cutoff=args.cutoff or DEFAULT_CUTOFF, end=args.end or (sessions[-1] if sessions else DEFAULT_END), gain_low=args.gain_low,
                     gain_high=args.gain_high, round_limit=args.rounds, grammar=GRAMMAR, trading_review=args.trading_review,
                     strategy_mode="registered" if registered else args.strategy_mode,
                     rd_agent_commit=subprocess.check_output(["git", "-C", str(upstream), "rev-parse", "HEAD"],
@@ -121,7 +122,7 @@ def run(args):
         protocol.pop("end")
         protocol["round_limit"] = 1
     else:
-        validate_window(account_sessions(ROOT / "outputs"), protocol["cutoff"], protocol["end"])
+        validate_window(sessions, protocol["cutoff"], protocol["end"])
     if registered and "trading_evidence" in registered:
         protocol["trading_evidence"] = registered["trading_evidence"]
     if not registered and args.strategy_mode in ("joint", "reports"):
@@ -340,17 +341,16 @@ if __name__ == "__main__":
     parser.add_argument("--registered", type=Path, help="读取既有 plan.json，原样回测其候选并重新评审")
     parser.add_argument("--gain-low", type=float, default=.06)
     parser.add_argument("--gain-high", type=float, default=.10)
-    parser.add_argument("--upstream", type=Path, default=ROOT.parent / "RD-Agent")
-    parser.add_argument("--credentials", type=Path, default=ROOT.parent / "TradingAgents-CN/.env")
-    python_exe = "python.exe" if os.name == "nt" else "bin/python"
+    parser.add_argument("--upstream", type=Path, default=ROOT / "engines/rd")
+    parser.add_argument("--credentials", type=Path, default=ROOT / ".env")
     parser.add_argument("--output-dir", type=Path, help="本次实验的新目录")
     parser.add_argument("--strategy-mode", choices=("joint", "reports"), default="joint",
                         help="joint 历史联合探索，reports 根据最新 Trading 报告登记一个前瞻候选")
     parser.add_argument("--reports-db", type=Path, default=ROOT / "outputs" / DEFAULT_DB)
     parser.add_argument("--trading-review", action="store_true", help="冻结选择并验证后，调用 TradingAgents-CN 独立评审")
-    parser.add_argument("--trading-fork", type=Path, default=ROOT.parent / "TradingAgents-CN")
-    parser.add_argument("--trading-python", type=Path, default=Path(sys.prefix).parent / "tradingagents-cn" / python_exe)
-    parser.add_argument("--simulator-python", type=Path, default=Path(sys.prefix).parent / "qutumn-qlib" / python_exe)
+    parser.add_argument("--trading-fork", type=Path, default=ROOT / "engines/trading")
+    parser.add_argument("--trading-python", type=Path, default=Path(os.getenv("ETF_RESEARCH_PYTHON") or sys.executable))
+    parser.add_argument("--simulator-python", type=Path, default=Path(os.getenv("RD_QLIB_PYTHON") or sys.executable))
     args = parser.parse_args()
     if not args.gain_low < args.gain_high:
         parser.error("--gain-low must be less than --gain-high")

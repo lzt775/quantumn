@@ -12,6 +12,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from quantumn.strategies.etf_allocation import weights
 from quantumn.strategies.etf_forward_v1 import CODES, close_location_scores
+from quantumn.data.etf_sessions import FIRST_EXTENSION, market_cache
 from rebuild_etf_inputs import SNAPSHOT, multiplier, read_snapshot
 from etf_rebuilt_account import INITIAL_CASH, run_daily
 from track_etf_forward import ARCHIVE as CORE
@@ -81,6 +82,21 @@ def market_inputs(end):
         audit = pd.read_csv(CORE / "allocation_signals/close_signal/price_audit.csv", dtype={"etf": str})
         mult = audit.pivot(index="date", columns="etf", values="multiplier").loc[nav.index, list(CODES)]
         days = set(pd.read_csv(CORE / "breadth/breadth.csv").date) & set(nav.index)
+        if end >= FIRST_EXTENSION:
+            extension = market_cache(CORE.parents[1])["sessions"]
+            if end not in extension:
+                raise ValueError(f"三只 ETF 未同步至 {end}，请先同步收盘数据")
+            for code in CODES:
+                extra = pd.DataFrame.from_dict({d: q[code] for d, q in extension.items() if d <= end},
+                                               orient="index").sort_index()
+                extra["volume_lots"] = extra.shares / 100
+                extra.index.name = "date"
+                quotes[code] = pd.concat([quotes[code], extra[["open", "close", "high", "low", "volume_lots", "amount_cny"]]])
+            mult = mult.reindex(quotes[CODES[0]].index).ffill()
+            # run_account iterates the index. This policy uses observed price ranks only.
+            days.update(extra.index)
+            days.add(nav.index[-1])
+            nav = nav.reindex(mult.index)
     else:
         full = read_snapshot()
         common = full[CODES[0]].loc[:end].index
@@ -162,7 +178,8 @@ def simulate(plan, dest, phase, predictions=None):
                 old = pd.read_csv(refdir / (file + ".csv"), dtype={"etf": str}).query("scenario=='daily_binary_0.00'")
                 daycol = idx[0]
                 old = old.loc[old[daycol] <= end]
-                pd.testing.assert_frame_equal(actual.set_index(idx).drop(columns="scenario"),
+                overlap = actual.loc[actual[daycol] <= old[daycol].max()]
+                pd.testing.assert_frame_equal(overlap.set_index(idx).drop(columns="scenario"),
                                               old.set_index(idx).drop(columns="scenario"),
                                               check_dtype=False, atol=1e-6, rtol=0)
         ledger = daily.set_index("date")
@@ -188,7 +205,10 @@ def simulate(plan, dest, phase, predictions=None):
         monthly = (1 + ret).groupby(equity.index.str[:7]).prod() - 1
         used = targets.loc[~targets.initial & targets.execution_date.isin(period.index)]
         triggers = {code: int(cut.loc[used.loc[used.etf == code, "signal_date"], code].sum()) for code in CODES}
-        row = dict(id=key, data_source=str(CORE if archived else SNAPSHOT), from_day=period.index[0], to_day=period.index[-1],
+        source = CORE if archived else SNAPSHOT
+        if archived and end >= FIRST_EXTENSION:
+            source = CORE.parents[1] / "etf_market/closed.json"
+        row = dict(id=key, data_source=str(source), from_day=period.index[0], to_day=period.index[-1],
                    net_pct=float(100*(equity.iloc[-1]/start_amount-1)),
                    max_drawdown_pct=float(100*(1-equity/equity.cummax().clip(lower=start_amount)).max()),
                    avg_invested_pct=float(100*(1-period.cash_weight.mean())), cost_cny=float((period.fees+period.slippage).sum()),

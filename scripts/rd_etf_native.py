@@ -66,8 +66,11 @@ def evaluate():
     scores.columns = [str(c).upper().removeprefix("SH") for c in scores.columns]
     scores.index = pd.to_datetime(scores.index).strftime("%Y-%m-%d")
     ticker = plan["ticker"]
-    if list(scores) != [ticker] or not np.isfinite(scores[ticker]).any() or scores.index.min() < plan["periods"]["test"][0]:
-        raise ValueError("预测标的、评估窗口或分数无效")
+    calendar = Path(os.environ["RD_ETF_PROTOCOL"]).parent / "provider/calendars/day.txt"
+    begin, end = plan["periods"]["test"]
+    expected = [day for day in calendar.read_text().splitlines() if begin <= day <= end]
+    if not expected or list(scores) != [ticker] or list(scores.index) != expected or not np.isfinite(scores[ticker]).all():
+        raise ValueError(f"{ticker} 预测未完整对齐评估期 {begin} 至 {end}，请检查缺失日期和非有限分数")
     dest = Path("account_" + os.environ["etf_exp_name"])
     base, rd = simulate(plan, dest, "validation", predictions=scores)
     accounts = [pd.read_csv(dest / f"{key}_account.csv", index_col="date").equity for key in ("baseline","RD")]

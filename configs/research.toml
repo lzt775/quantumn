@@ -24,6 +24,6 @@ trade_unit = 100
 deal_price = "open"
 
 [paths]
-data_dir = "qlib_data/cn_data_2026-11-16"
+data_dir = "qlib_data/cn_data_2026-12-14"
 output_dir = "outputs"
-data_release = "2026-11-16"
+data_release = "2026-12-14"

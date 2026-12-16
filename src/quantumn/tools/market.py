@@ -1,0 +1,144 @@
+"""One query contract for Python, the CLI and the local dashboard."""
+from dataclasses import dataclass, asdict
+from datetime import date, datetime
+import json
+import re
+import subprocess
+
+import requests
+
+from quantumn.data.etf_sessions import SHANGHAI
+from quantumn.data.research_sources import POOLS, calendar, fetch
+
+
+@dataclass(frozen=True)
+class Tool:
+    title: str
+    example: str
+    sources: tuple[str, ...]
+    note: str
+
+
+TOOLS = {
+    "daily": Tool("日线行情", "SH600519", ("tencent", "eastmoney"), "在线不复权；自动模式按交易日补缺。"),
+    "local": Tool("本地日线", "SZ000001", ("qlib",), "Qlib 快照原始字段，价格可能归一化，不能直接与不复权价拼接。"),
+    "minutes": Tool("五分钟行情", "SH510300", ("sina",), "近期最多 5000 根，按上海时间筛选。"),
+    "members": Tool("历史指数成分", "SH000300", ("qlib",), "按截止日取成分。支持沪深 300、中证 500、800 和 1000。"),
+    "nav": Tool("基金单位净值", "SH510300", ("eastmoney",), "按净值归属日查询，非当日可见性证明。"),
+    "fund_announcements": Tool("基金公告", "SH510300", ("eastmoney",), "按公告日期查询，缺少盘中发布时间。"),
+    "holdings": Tool("基金股票持仓", "SH510300", ("eastmoney",), "按季度末筛选，季报可能只含前十；不能视为当时已公开。"),
+    "disclosures": Tool("公司公告", "SH600519", ("cninfo",), "按公告日期检索，包含原文链接。"),
+    "news": Tool("近期个股新闻", "SZ300750", ("eastmoney",), "近期检索结果，无法证明历史窗口内没有新闻。"),
+    **{key: Tool(label, "SH600519", ("sina",), "按公告日期筛选，保留报告日和更新日期，可能含后续修订。")
+       for key, label in (("income", "利润表"), ("balance", "资产负债表"), ("cashflow", "现金流量表"))},
+}
+
+
+def catalog():
+    return [dict(id=k, **asdict(v)) for k, v in TOOLS.items()]
+
+
+def normalize(value):
+    code = value.strip().upper()
+    match = re.fullmatch(r"(\d{6})\.(SH|SZ)", code)
+    if match:
+        code = match[2] + match[1]
+    if not re.fullmatch(r"(SH|SZ)\d{6}", code):
+        raise ValueError("请带交易所，例如 SH000001 或 000001.SZ")
+    return code
+
+
+def query(root, tool, symbol, start, end, source="auto"):
+    symbol = normalize(symbol)
+    spec = TOOLS.get(tool)
+    if not spec or (source != "auto" and source not in spec.sources):
+        raise ValueError("工具或数据渠道不匹配")
+    start, end = (date.fromisoformat(d).isoformat() for d in (start, end))
+    if start > end:
+        raise ValueError("开始日期不能晚于截止日")
+    if tool == "members" and symbol not in POOLS:
+        raise ValueError("本地成分库支持 " + "、".join(POOLS))
+    if tool in ("nav", "holdings", "fund_announcements") and not symbol.startswith(("SH5", "SZ15", "SZ16", "SZ18")):
+        raise ValueError("请使用沪深上市基金代码")
+    if tool in ("disclosures", "income", "balance", "cashflow", "news") and not symbol.startswith(
+            ("SH60", "SH68", "SZ00", "SZ30")):
+        raise ValueError("请使用沪深 A 股代码")
+    warnings, attempts, records = [], [], []
+    expected = set()
+    if tool in ("local", "daily", "minutes", "nav"):
+        try:
+            days = calendar(root, "day_future")
+            expected = {d for d in days if start <= d <= end}
+            if start < days[0] or end > days[-1]:
+                warnings.append("交易日历未完整覆盖请求区间")
+        except (OSError, IndexError):
+            warnings.append("缺交易日历，未检查缺日")
+    windows = [(start, end)]
+    if tool == "holdings":
+        windows = [(max(start, f"{y}-01-01"), min(end, f"{y}-12-31"))
+                   for y in range(int(start[:4]), int(end[:4]) + 1)]
+    outside = False
+    for provider in spec.sources if source == "auto" else (source,):
+        for left, right in windows:
+            attempt = dict(source=provider, window=[left, right])
+            attempts.append(attempt)
+            try:
+                raw = fetch(root, tool, symbol, left, right, provider)
+                if provider == "qlib":
+                    days = calendar(root)
+                    attempt["available"] = [days[0], days[-1]]
+                    outside = end < days[0] or (end if tool == "members" else start) > days[-1]
+                if raw and tool in ("news", "minutes"):
+                    first, last = min(r["date"] for r in raw), max(r["date"] for r in raw)
+                    attempt["returned_range"] = [first, last]
+                    outside = right < first
+                    if left < first:
+                        warnings.append("渠道仅返回近期样本，起始日覆盖不足")
+                rows = [r for r in raw if tool == "members" or left <= r["date"] <= right]
+                if tool == "daily":
+                    seen = {r["date"] for r in records}
+                    rows = [r for r in rows if r["date"] not in seen]
+                records.extend(dict(r, provider=provider) for r in rows)
+                attempt.update(count=len(rows), status="success" if rows else "no_match")
+            except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.TimeoutExpired) as exc:
+                status = "unavailable"
+                if isinstance(exc, requests.HTTPError) and exc.response is not None:
+                    status = {403:"permission_denied", 401:"permission_denied", 429:"rate_limited"}.get(
+                        exc.response.status_code, status)
+                attempt.update(status=status, error=str(exc)[:240])
+        if records and (tool != "daily" or not expected.difference(r["date"] for r in records)):
+            break
+    records.sort(key=lambda r: (r["date"], r.get("time", "")))
+    missing = sorted(expected.difference(r["date"] for r in records))
+    errors = [a for a in attempts if "error" in a]
+    if missing:
+        warnings.append(f"{len(missing)} 个交易日无记录，需核查停牌、上市日期或渠道覆盖")
+    if tool == "holdings" and errors:
+        warnings.append("部分年度持仓查询失败")
+    if records:
+        status = "partial" if warnings else "success"
+    elif len(errors) == len(attempts):
+        status = errors[-1]["status"]
+    else:
+        status = "outside_coverage" if outside else "no_match"
+    return dict(tool=tool, symbol=symbol, window=[start,end], status=status, attempts=attempts,
+                obtained_at=datetime.now(SHANGHAI).isoformat(timespec="seconds"), note=spec.note,
+                warnings=warnings, missing_dates=missing, count=len(records), rows=records)
+
+
+def main():
+    import argparse
+    from quantumn.config import load_config
+    from quantumn.runtime import ROOT
+    parser = argparse.ArgumentParser()
+    parser.add_argument("tool", choices=TOOLS)
+    for arg in ("symbol", "start", "end"):
+        parser.add_argument(arg)
+    parser.add_argument("--source", default="auto")
+    args = parser.parse_args()
+    result = query(load_config(ROOT / "configs/research.toml").data_dir, **vars(args))
+    print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

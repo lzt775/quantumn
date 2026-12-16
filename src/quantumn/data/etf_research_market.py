@@ -20,7 +20,7 @@ def market_history(symbol, start, day, provider):
         records = response.json()["data"][symbol]["day"]
     elif provider == "eastmoney":
         response = requests.get("https://push2his.eastmoney.com/api/qt/stock/kline/get", params={
-            "secid": "1." + symbol[2:], "klt": 101, "fqt": 0, "beg": start.replace("-", ""),
+            "secid": {"sh": "1.", "sz": "0."}[symbol[:2].lower()] + symbol[2:], "klt": 101, "fqt": 0, "beg": start.replace("-", ""),
             "end": day.replace("-", ""), "fields1": "f1,f2,f3", "fields2": "f51,f52,f53,f54,f55"},
             timeout=(5, 15))
         response.raise_for_status()

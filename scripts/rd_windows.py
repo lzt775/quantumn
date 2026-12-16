@@ -23,7 +23,7 @@ def prepare(upstream, config, diagnostics=None):
     calendar = provider / "calendars/day.txt"
     if not calendar.is_file():
         raise LocalQlibConfigurationError(f"Qlib 行情目录缺少交易日历：{provider}")
-    python = Path(os.environ.get("RD_QLIB_PYTHON", Path(sys.prefix).parent / "qutumn-qlib/python.exe")).resolve()
+    python = Path(os.environ.get("RD_QLIB_PYTHON") or sys.executable).resolve()
     if not python.is_file():
         raise LocalQlibConfigurationError("RD_QLIB_PYTHON 未指向可用的 Qlib 解释器")
     probe = subprocess.run([str(python), "-c", "import tables"], capture_output=True)

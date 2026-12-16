@@ -13,6 +13,7 @@ from rd_gap_history import TIMES, historical_bars
 from track_etf_forward import ARCHIVE, CODES, PROJECT, ROOT, history
 from quantumn.strategies.etf_allocation import weights
 from quantumn.strategies.etf_forward_v1 import close_location_scores
+from quantumn.data.etf_sessions import FIRST_EXTENSION, market_cache
 
 SYMBOL = "SH588170"
 END = "2026-11-25"
@@ -55,6 +56,22 @@ def archived_inputs():
     return frames, volume, mult, start, bars
 
 
+def replay_reference(frames, closes, trend, ranks):
+    """Extend the historical baseline with the original daily engine, separate from advance()."""
+    from study_etf_trend_eligibility import run_account, verify
+
+    opening = pd.DataFrame({code: frames[code].open for code in CODES})
+    days = set(pd.read_csv(ARCHIVE / "breadth/breadth.csv").date)
+    days.update(closes.loc["2026-11-17":].index)
+
+    def policy(_, i, core):
+        return weights("A", trend.iloc[i].to_numpy(), ranks.iloc[i].to_numpy(), core)
+
+    daily, trades, _ = run_account("baseline", .10, closes, opening, closes, days, policy, band=.05)
+    verify(daily, trades, closes)
+    return daily.set_index("date")
+
+
 def prepare(folder):
     snapshot = os.getenv("RD_GAP_MARKET_SNAPSHOT")
     if snapshot:
@@ -62,6 +79,23 @@ def prepare(folder):
         frames, volume, mult, start, bars = load_inputs(Path(snapshot), END, [PERIODS["train"][1], PERIODS["valid"][1]])
     else:
         frames, volume, mult, start, bars = archived_inputs()
+        cache = market_cache(PROJECT / "outputs")
+        for day, daily in sorted(cache["sessions"].items()):
+            if day <= END:
+                continue
+            if day not in cache["minutes"]:
+                raise ValueError(f"{day} 缺少 588170 分时数据，请重新同步收盘数据")
+            for code in CODES:
+                if daily[code]["prior_close"] != frames[code].close.iloc[-1]:
+                    raise ValueError(f"{code} {day} 与前一交易日不连续")
+                frames[code].loc[day] = [daily[code][key] for key in frames[code].columns]
+            volume.loc[day] = daily["588170"]["shares"]
+            bars.extend(cache["minutes"][day]["bars"])
+        mult = mult.reindex(frames["588170"].index).ffill()
+    end = frames["588170"].index[-1]
+    if end < END:
+        raise ValueError(f"竞价输入未覆盖原评估截止日 {END}")
+    periods = dict(PERIODS, test=[PERIODS["test"][0], end])
     c = "588170"
     closes = pd.DataFrame({code: frames[code].close for code in CODES})
     adj = mult[c]
@@ -75,11 +109,12 @@ def prepare(folder):
     def account(day):
         row = start.loc[day]
         return dict(cash=row.cash, shares=[int(row["shares_"+code]) for code in CODES], equity=row.equity)
-    protocol = dict(ticker=c, protocol_type="opening_gap", evaluation_version=2, periods=PERIODS,
-                    cutoff=PERIODS["valid"][1], end=END, start=account(PERIODS["valid"][1]),
+    protocol = dict(ticker=c, protocol_type="opening_gap", evaluation_version=2, periods=periods,
+                    cutoff=PERIODS["valid"][1], end=end, start=account(PERIODS["valid"][1]),
                     validation_start_account=account(PERIODS["train"][1]))
     trend = ((closes*1000).round()*mult).pct_change(20).gt(0)
     ranks = close_location_scores(frames).rank(axis=1)
+    reference = None if snapshot else replay_reference(frames, closes, trend, ranks)
     by_day = defaultdict(dict)
     for bar in bars:
         day, time = bar["day"].split(" ")
@@ -111,10 +146,14 @@ def prepare(folder):
                                      "accounts":{"daily_binary":{"plan":{"target_weight":w.tolist()}}}},
                            current={"quotes":q}, first=first, second=second, auction_prior_close=auction_prior_close,
                            minute_source="华尔街见闻" if d in missing else "新浪归档")
+        if reference is not None and d >= FIRST_EXTENSION:
+            row = reference.loc[d]
+            sessions[d]["replayed_baseline"] = dict(cash=row.cash, equity=row.equity,
+                                                      shares=[int(row["shares_" + code]) for code in CODES])
         labels.loc[d] = [second, quote.close[d]]
     protocol["coverage"] = {}
-    for phase,(begin,end) in PERIODS.items():
-        segment = [s for d,s in sessions.items() if begin <= d <= end]
+    for phase,(begin,stop) in periods.items():
+        segment = [s for d,s in sessions.items() if begin <= d <= stop]
         protocol["coverage"][phase] = dict(sessions=len(segment),
             high_opens=sum(int(s["current"]["quotes"][c]["open"] > s["auction_prior_close"]) for s in segment),
             supplemented=sum(s["minute_source"] == "华尔街见闻" for s in segment))
@@ -123,7 +162,7 @@ def prepare(folder):
     for sub in (feat,provider/"calendars",provider/"instruments"):
         sub.mkdir(parents=True)
     (provider/"calendars/day.txt").write_text("\n".join(data.index)+"\n")
-    (provider/"instruments/all.txt").write_text(f"{SYMBOL}\t{data.index[0]}\t{END}\n")
+    (provider/"instruments/all.txt").write_text(f"{SYMBOL}\t{data.index[0]}\t{end}\n")
     for name,values in data.join(labels).items():
         np.r_[np.float32(0),values.to_numpy(dtype="<f4")].tofile(feat / (name+".day.bin"))
     data.columns = ["$"+k for k in data]
@@ -178,7 +217,14 @@ def account_ledger(protocol, sessions, scores, phase):
         row=dict(date=d,score=scores[d],gap=q["open"]/prior-1,label=q["close"]/s["second"]-1)
         for key in states:
             trigger=high and (key=="all_high" or (key=="model" and scores[d]<0))
+            row[key+"_signal"] = bool(trigger)
             state=advance(states[key],s["previous"],s["current"],s["first"],s["second"],trigger)
+            if key == "model":
+                # Keep the counterfactual on the model's own account path.
+                possible = state
+                if high and not trigger:
+                    possible = advance(states[key], s["previous"], s["current"], s["first"], s["second"], True)
+                row["model_sellable_shares"] = -possible["overlay_fill"]["filled"][0]
             row[key]=state["equity"]
             row[key+"_order"]=state["overlay_fill"]["filled"][0]
             row[key+"_cost"]=sum(sum(state[fill][cost]) for fill in ("normal_fill","overlay_fill") for cost in ("fees","slippage"))
@@ -193,6 +239,9 @@ def account_ledger(protocol, sessions, scores, phase):
              "1day.excess_return_with_cost.max_drawdown":draw(relative),"portfolio_net_pct":net.model,"baseline_net_pct":net.baseline,
              "gain_pp":net.model-net.baseline,"all_high_net_pct":net.all_high,"gain_over_all_high_pp":net.model-net.all_high,
              "max_drawdown_pct":-100*draw(np.r_[initial,ledger.model]),"triggers":int(ledger.model_order.ne(0).sum()),
+             "signal_days":int(ledger.model_signal.sum()),
+             "eligible_days":int(ledger.model_sellable_shares.gt(0).sum()),
+             "blocked_days":int((ledger.model_signal & ledger.model_order.eq(0)).sum()),
              "cost_cny":ledger.model_cost.sum()}
     return ledger, metrics
 

@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 import psutil
 
-from quantumn.web.etf import ROOT, interpreter
+from quantumn.runtime import ROOT, interpreter
 from quantumn.rd_options import ResearchOptions
 from quantumn.rd_history import RUN_ID, checkpoint
 from quantumn.research_followups import evidence_brief
@@ -94,11 +94,12 @@ def describe(folder, mode, *, detail=False):
         saved = checkpoint(folder)
         rounds = meta.get("research_rounds") or []
         for rnd in rounds:
-            for query in rnd.get("trading_queries", []):
+            for query in [*rnd.get("trading_queries", []), *rnd.get("rd_queries", [])]:
                 info = evidence_brief(query.get("result"))
                 query["receipt_coverage"] = {key: info[key] for key in (
                     "series", "aligned", "high_opens", "window", "source_window", "access",
-                    "rows_count", "events_count", "holdings_count", "matched", "gap") if key in info}
+                    "rows_count", "events_count", "holdings_count", "matched", "gap", "truncated",
+                    "returned_sessions", "available_sessions", "requested_window") if key in info}
         if (meta.get("status") == "failed" and rounds and
                 meta.get("stage") == "TradingAgents-CN 研究图 · research_manager_v2"):
             # Earlier versions saved the terminal manager review only in the trace.
@@ -153,7 +154,7 @@ def describe(folder, mode, *, detail=False):
     return item
 
 
-def rd_router(outputs, jobs, base_config):
+def rd_router(outputs, jobs, base_config, handlers=None):
     router = APIRouter(prefix="/api/rd")
     controls = Lock()
 
@@ -230,7 +231,8 @@ def rd_router(outputs, jobs, base_config):
     @router.get("/calendar")
     def calendar():
         window = research_window()
-        return dict(sessions=window.account_sessions(ROOT / "outputs"), cutoff=window.DEFAULT_CUTOFF, end=window.DEFAULT_END)
+        sessions = window.account_sessions(outputs)
+        return dict(sessions=sessions, cutoff=window.DEFAULT_CUTOFF, end=sessions[-1] if sessions else window.DEFAULT_END)
 
     @router.get("/markets")
     def markets():
@@ -376,7 +378,9 @@ def rd_router(outputs, jobs, base_config):
                 raise HTTPException(422, "报告提案不使用历史回测区间")
             try:
                 window = research_window()
-                window.validate_window(window.account_sessions(ROOT / "outputs"), str(req.cutoff or window.DEFAULT_CUTOFF), str(req.end or window.DEFAULT_END))
+                sessions = window.account_sessions(outputs)
+                end = req.end or (sessions[-1] if sessions else window.DEFAULT_END)
+                window.validate_window(sessions, str(req.cutoff or window.DEFAULT_CUTOFF), str(end))
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from None
         if req.strategy_mode == "reports" and (req.mode != "explore" or req.trading_review or req.rounds != 1):
@@ -446,4 +450,6 @@ def rd_router(outputs, jobs, base_config):
 
         return jobs.submit_task(run, on_cancel=mark_cancelled, mode=req.mode, run_id=rid, strategy_mode=req.strategy_mode)
 
+    if handlers is not None:
+        handlers["rd"] = submit
     return router

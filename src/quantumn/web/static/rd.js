@@ -356,6 +356,9 @@ const coverageFields = {unit_nav:"单位净值",premium_pct:"折溢价率",amoun
 
 function showReceiptCoverage(parent, entry) {
   const info = entry.receipt_coverage || {};
+  if (info.truncated && info.available_sessions) {
+    parent.append(node("p", "仅返回最近 " + info.returned_sessions + " / " + info.available_sessions + " 个交易日。"));
+  }
   const counts = [["aligned","个对齐交易日"],["high_opens","个高开日"],["matched","条匹配记录"],
     ["events_count","条事件"],["holdings_count","条持仓"]]
     .filter(([key]) => Number.isFinite(info[key])).map(([key,unit]) => info[key] + " " + unit);
@@ -485,7 +488,7 @@ function showQueryEvidence(parent, entry, key, expanded) {
   item.id = "query-" + key;
   item.dataset.key = key;
   item.open = expanded.has(key);
-  const coverage = {found:"已取得记录",no_match:"窗口内无匹配",outside_coverage:"来源未覆盖查询期",failed:"查询失败"}[result?.status];
+  const coverage = {found:"已取得记录",no_match:"窗口内无匹配",outside_coverage:"来源未覆盖查询期",failed:"查询失败",invalid_parameters:"查询参数无效"}[result?.status];
   if (coverage) {
     const n = result.matched ?? result.result?.holdings?.length;
     item.append(node("small", coverage + (n != null ? " · " + n + " 条" : "")));
@@ -573,6 +576,11 @@ function accountSummary(parent, round, account, metrics, openingGap, validation)
     }
   }
   item(openingGap ? "模型实际减仓天数" : "模型触发天数", account.triggers, " 天", 0);
+  if (openingGap && Number.isFinite(account.eligible_days)) {
+    item("高开且有可卖额度", account.eligible_days, " 天", 0);
+    item("模型减仓信号", account.signal_days, " 天", 0);
+    item("有信号但无额外成交", account.blocked_days, " 天", 0);
+  }
   item("费用含滑点", account.cost_cny, " 元", 2);
   parent.append(grid);
 }
@@ -1084,6 +1092,15 @@ function render(run, live=false) {
         node("p","相对原组合 "+frozen.gain_vs_baseline_pp.toFixed(3)+" 个百分点；相对逢高开减仓 "+
           frozen.gain_vs_all_high_pp.toFixed(3)+" 个百分点。"));
       if (frozen.changed_overlay_dates.length) block.append(node("p",frozen.changed_overlay_dates.join("、")));
+      if (Number.isFinite(frozen.eligible_days)) {
+        block.append(node("p", "模型账户高开且有可卖额度 " + frozen.eligible_days + " 日，发出信号但无额外成交 " +
+          frozen.blocked_signal_dates.length + " 日。"));
+      }
+      if (Number.isFinite(frozen.independently_verified_baseline_sessions)) {
+        block.append(node("p", "基准对账共 " + frozen.sessions + " 日，原始账本 " + frozen.independently_verified_baseline_sessions +
+          " 日，日频模拟器重建 " + (frozen.replayed_baseline_sessions ?? 0) + " 日，缺少对照 " +
+          (frozen.missing_baseline_reference?.length ?? 0) + " 日。"));
+      }
       detail.append(block);
     }
     if (!run.experiments?.length && !run.error) detail.append(node("p", "本次实验尚无已归档的回测结果。"));

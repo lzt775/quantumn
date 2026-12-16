@@ -40,7 +40,14 @@ def compatible_frozen_tools(archived, current):
                    "Returns daily values for up to 40 trailing sessions of the requested window.")
     if old.get("training_bars", {}).get("arguments") == legacy_bars:
         old["training_bars"]["arguments"] = bar_parameters(old["training_bars"]["fields"])
+    if old.get("auction_outcomes", {}).get("arguments") == (
+        "Optional start/end ISO dates. Observed historical execution and close prices for training comparisons only; never use as predictors."
+    ):
+        schema = bar_parameters(old["auction_outcomes"]["fields"])
+        schema.pop("required")
+        old["auction_outcomes"]["arguments"] = schema
     additions = {"training_bars": ("full_window",), "get_market_breadth": ("lookback_days",),
+                 "auction_outcomes": ("full_window",),
                  "read_evidence": ("series", "fields", "start", "end", "high_open_only", "row_offset")}
     for name, fields in additions.items():
         if name not in old:
@@ -161,14 +168,14 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             raise ValueError("竞价实验固定使用因子分支和已登记的日内评估口径，训练器和超参数可选")
     config = config.resolve()
     reports_db = (reports_db or Path(__file__).resolve().parents[1] / "outputs/etf_research/reports.sqlite3").resolve()
-    default_partner = Path(sys.prefix).parent / "tradingagents-cn" / ("python.exe" if os.name == "nt" else "bin/python")
+    default_partner = Path(sys.executable)
     trading_python = Path(trading_python or os.getenv("ETF_RESEARCH_PYTHON") or default_partner).resolve()
     destination = destination.resolve()
     destination.mkdir(parents=True, exist_ok=False)
     if __name__ == "__main__":
         from quantumn.rd_runner import register_runner
         register_runner(destination)
-    upstream = Path(os.environ.get("RD_AGENT_ROOT", Path(__file__).resolve().parents[2] / "RD-Agent")).resolve()
+    upstream = Path(os.environ.get("RD_AGENT_ROOT", Path(__file__).resolve().parents[1] / "engines/rd")).resolve()
     meta = {"status": "running", "rounds": rounds, "question": question, "strategy_mode": strategy_mode, "experiments": [],
             "ticker": ticker, "market": ticker or (", ".join(symbols) if symbols else market),
             "training_requested": options.model_dump()}
@@ -194,7 +201,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             raise FileNotFoundError("RD_AGENT_ROOT 未指向包含 fin_quant 的仓库")
         os.chdir(upstream)
         sys.path.insert(0, str(upstream))
-        load_dotenv(upstream / ".env", encoding="utf-8-sig")
+        load_dotenv(Path(__file__).resolve().parents[1] / ".env", encoding="utf-8-sig")
         os.environ["QLIB_QUANT_ACTION_SELECTION"] = options.direction
         training_question = question
         if opening_gap:
@@ -203,14 +210,14 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         os.environ["RD_ACTION_QUESTION"] = (training_question + "\n" + options.model_brief).strip()
         os.environ.pop("RD_FACTOR_TRAINING", None)
         os.environ.pop("RD_QLIB_SYMBOLS", None)
-        fork = Path(os.getenv("TRADINGAGENTS_CN_ROOT", upstream.parent / "TradingAgents-CN"))
+        fork = Path(os.getenv("TRADINGAGENTS_CN_ROOT", Path(__file__).resolve().parents[1] / "engines/trading"))
         meta["source_versions"] = {
             "qutumn": source_version(config.parent.parent, ["src", "scripts", "configs"]),
             "RD-Agent": source_version(upstream, ["rdagent"]),
         }
         if strategy_mode == "joint":
             meta["source_versions"]["TradingAgents-CN"] = source_version(fork, ["cli", "core", "tradingagents"])
-        partner = dotenv_values(fork / ".env", encoding="utf-8-sig", interpolate=False)
+        partner = dotenv_values(Path(__file__).resolve().parents[1] / ".env", encoding="utf-8-sig", interpolate=False)
         # Use a complete endpoint/key pair from one provider; never mix credentials.
         if not any(os.environ.get(k) for k in ("OPENAI_API_BASE", "OPENAI_API_KEY", "CHAT_MODEL")):
             model, base, key = (os.getenv(k) or partner.get(k) for k in
@@ -238,15 +245,16 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                 os.environ.update(RD_ETF_EXECUTION_RULE=execution_rule, RD_OPENING_GAP="1")
             else:
                 os.environ.pop("RD_OPENING_GAP", None)
-            exe = os.getenv("RD_QLIB_PYTHON") or str(Path(sys.prefix).parent / "qutumn-qlib" / ("python.exe" if os.name == "nt" else "bin/python"))
+            exe = os.getenv("RD_QLIB_PYTHON") or sys.executable
             meta["stage"] = "准备 ETF 专用行情及机动仓评估区间"
             save()
-            if recheck:
+            if recheck or batch_source:
                 for name in ("provider", "full", "debug"):
                     shutil.copytree(source / name, destination / name)
                 for name in ("etf_protocol.json", "gap_sessions.json", "holdout_features.h5"):
                     shutil.copyfile(source / name, destination / name)
-                meta["trading_recheck_from"] = recheck_trading_from
+                if recheck:
+                    meta["trading_recheck_from"] = recheck_trading_from
             elif resume_from:
                 for name in ("provider","full","debug"):
                     shutil.copytree(parent / name, destination / name)
@@ -373,9 +381,13 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         meta["research_context"] = base_brief.copy()
         meta["research_rounds"] = []
 
-        def analyze_round(number, previous_hypothesis=None):
+        def analyze_round(number, previous_hypothesis=None, feedback=None):
             brief = dict(base_brief, round=number, previous_hypothesis=previous_hypothesis)
             record = {"round": number}
+            if feedback is not None:
+                record["previous_feedback"] = feedback
+                brief["question"] += ("\n上轮 RD 评审供核对。请针对失败原因补查，区分实验反馈与市场事实。\n"
+                                      + json.dumps(record["previous_feedback"], ensure_ascii=False, default=str))
             prior = batch_source["research_rounds"][0] if batch_source and number == 1 else None
             if opening_gap:
                 record["research_signature"] = research_signature(destination, brief, options.model_dump(),
@@ -434,6 +446,16 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                 meta["research_context"]["trading_evidence"] = archive
             proposal = dict(idea=team["reports"]["research_manager_v2"], role="research_manager_v2")
             record["proposal"] = meta["partner_proposal"] = proposal
+            save()
+            return dict(brief, trading_proposal=proposal["idea"])
+
+        def supplement_round(brief):
+            record = meta["research_rounds"][-1]
+            prior = batch_source["research_rounds"][0] if batch_source and brief["round"] == 1 else None
+
+            def execute_queries(queries):
+                return query_tools(queries, catalog, round_record=record, **tool_inputs)
+
             meta["stage"] = "RD 根据 Trading 分析选择查数工具"
             save()
             def rd_plan(context):
@@ -453,7 +475,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                 record["rd_search"]["batches"] = batch
                 meta["stage"] = f"RD 已完成第 {batch} 批查数，共 {len(record['rd_queries'])} 条"
                 save()
-            record["rd_queries"] = collect_evidence(dict(brief, trading_proposal=proposal["idea"]), rd_plan,
+            record["rd_queries"] = collect_evidence(brief, rd_plan,
                                                     execute_queries, search_log=record["rd_search"], on_batch=save_batch,
                                                     initial_entries=list(record["rd_queries"]),
                                                     completed_batches=record["rd_search"].get("batches", 0))
@@ -462,55 +484,81 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
 
         inherited = meta.get("inherited_rounds", 0)
         prior_rows = previous.get("experiments", [])
-        prior_hypothesis = prior_rows[inherited-1].get("hypothesis") if inherited and len(prior_rows) >= inherited else None
-        first_brief = analyze_round(inherited + 1, prior_hypothesis)
-        training = previous.get("training_effective", options.model_dump())
-        if not resume_from and (options.trainer == "rd" or options.validation == "rd"):
-            from rdagent.oai.llm_utils import APIBackend
-            meta["stage"] = "RD 选择因子训练方案"
+        from quantumn.orchestration.joint import coordinate, feedback_record
+        last_row = prior_rows[inherited-1] if inherited and len(prior_rows) >= inherited else {}
+        prior_state = dict(hypothesis=last_row.get("hypothesis"),
+                           feedback=last_row.get("feedback") or (dict(reason=last_row.get("reason"),
+                               decision=last_row.get("decision")) if last_row else None))
+        loop = None
+        language_instruction = ""
+
+        def prepare_loop():
+            nonlocal loop, instruction, language_instruction
+            training = previous.get("training_effective", options.model_dump())
+            if not resume_from and (options.trainer == "rd" or options.validation == "rd"):
+                from rdagent.oai.llm_utils import APIBackend
+                meta["stage"] = "RD 选择因子训练方案"
+                save()
+                choices = {"trainer": ["group", "linear", "ridge", "elastic", "logistic", "forest", "lightgbm"],
+                           "validation": ["holdout", "expanding", "rolling"]}
+                requested = {k: v for k, v in choices.items() if training[k] == "rd"}
+                context = dict(question=training_question, universe=meta["market"], training_data=training_context,
+                               partner=meta.get("partner_proposal", {}).get("idea"), fixed=training, choices=requested)
+                answer = json.loads(APIBackend().build_messages_and_create_chat_completion(
+                    json.dumps(context, ensure_ascii=False),
+                    "为本轮量化研究选择训练方案。只能从 choices 里选择。group 是按训练期相关性选单特征后五分组，"
+                    "logistic 是方向分类并转为收益预测。参考 training_data 的样本单位、训练日期和可核对数量；"
+                    "日历交易日和股票池成员数不能当作已有有效标签数。结合目标、时序验证与过拟合风险解释选择。"
+                    "仅返回 choices 要求的字段和中文 reason。",
+                    json_mode=True))
+                for k, values in requested.items():
+                    if answer.get(k) not in values:
+                        raise ValueError("RD 返回了不支持的训练配置：" + k)
+                    training[k] = answer[k]
+                meta["training_reason"] = str(answer.get("reason", ""))
+            meta["training_effective"] = training
+            if training["trainer"] != "official":
+                params = {k:training[k] for k in ("validation", "refit_days", "window_days", "horizon")}
+                os.environ["RD_FACTOR_TRAINING"] = json.dumps(dict(method=training["trainer"], **params,
+                                                                    tuning=options.tuning.model_dump(exclude_none=True)))
+            instruction += "\nResearch protocol: " + json.dumps(training)
+            if options.model_brief:
+                instruction += "\nFor model experiments follow this architecture brief: " + options.model_brief
+                os.environ["RD_MODEL_BRIEF"] = options.model_brief
+            else:
+                os.environ.pop("RD_MODEL_BRIEF", None)
             save()
-            choices = {"trainer": ["group", "linear", "ridge", "elastic", "logistic", "forest", "lightgbm"],
-                       "validation": ["holdout", "expanding", "rolling"]}
-            requested = {k: v for k, v in choices.items() if training[k] == "rd"}
-            context = dict(question=training_question, universe=meta["market"], training_data=training_context,
-                           partner=meta.get("partner_proposal", {}).get("idea"), fixed=training, choices=requested)
-            answer = json.loads(APIBackend().build_messages_and_create_chat_completion(
-                json.dumps(context, ensure_ascii=False),
-                "为本轮量化研究选择训练方案。只能从 choices 里选择。group 是按训练期相关性选单特征后五分组，"
-                "logistic 是方向分类并转为收益预测。参考 training_data 的样本单位、训练日期和可核对数量；"
-                "日历交易日和股票池成员数不能当作已有有效标签数。结合目标、时序验证与过拟合风险解释选择。"
-                "仅返回 choices 要求的字段和中文 reason。",
-                json_mode=True))
-            for k, values in requested.items():
-                if answer.get(k) not in values:
-                    raise ValueError("RD 返回了不支持的训练配置：" + k)
-                training[k] = answer[k]
-            meta["training_reason"] = str(answer.get("reason", ""))
-        meta["training_effective"] = training
-        if training["trainer"] != "official":
-            params = {k:training[k] for k in ("validation", "refit_days", "window_days", "horizon")}
-            os.environ["RD_FACTOR_TRAINING"] = json.dumps(dict(method=training["trainer"], **params,
-                                                                tuning=options.tuning.model_dump(exclude_none=True)))
-        instruction += "\nResearch protocol: " + json.dumps(training)
-        if options.model_brief:
-            instruction += "\nFor model experiments follow this architecture brief: " + options.model_brief
-            os.environ["RD_MODEL_BRIEF"] = options.model_brief
-        else:
-            os.environ.pop("RD_MODEL_BRIEF", None)
-        save()
-        if resume_from:
-            meta["stage"] = "恢复官方研究检查点"
+            if resume_from:
+                meta["stage"] = "恢复官方研究检查点"
+                save()
+                loop = QuantRDLoop.load(saved, checkout=destination / "trace")
+                if len(loop.trace.hist) != inherited:
+                    raise ResumeError("检查点归档轮数与实验历史不一致")
+            else:
+                loop = QuantRDLoop(QUANT_PROP_SETTING)
+                loop._init_base_features(None)
+            language_instruction = ("Write user-facing hypotheses, factor descriptions and review explanations in plain "
+                                    "Simplified Chinese. Keep schema keys, factor identifiers, formulas and runnable code intact.")
+            meta["stage"] = "运行官方研究循环"
             save()
-            loop = QuantRDLoop.load(saved, checkout=destination / "trace")
-            if len(loop.trace.hist) != inherited:
-                raise ResumeError("检查点归档轮数与实验历史不一致")
-        else:
-            loop = QuantRDLoop(QUANT_PROP_SETTING)
-            loop._init_base_features(None)
-        language_instruction = ("Write user-facing hypotheses, factor descriptions and review explanations in plain "
-                                "Simplified Chinese. Keep schema keys, factor identifiers, formulas and runnable code intact.")
-        meta["stage"] = "运行官方研究循环"
-        save()
+
+        def observe_node(number, node, feedback=None):
+            event = dict(round=number, node=node)
+            if feedback is not None:
+                event["feedback"] = feedback
+                meta["research_rounds"][-1]["feedback"] = feedback
+            meta.setdefault("workflow_events", []).append(event)
+            save()
+
+        async def experiment(number, packet):
+            loop.plan["user_instruction"] = instruction + "\n" + language_instruction
+            loop.plan["research_evidence"] = packet
+            await loop.run(loop_n=number)
+            if len(loop.trace.hist) != number:
+                raise RuntimeError(f"RD did not archive round {number}")
+            completed, feedback = loop.trace.hist[-1]
+            return str(completed.hypothesis), feedback
+
         from loguru import logger
         from rdagent.log import rdagent_logger
         if __package__:
@@ -521,19 +569,9 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         rdagent_logger.other_storages.append(progress)
         sink = logger.add(progress.start, filter=lambda r: r["message"].startswith("Start Loop "))
         try:
-            async def run_rounds():
-                evidence = first_brief
-                for number in range(inherited + 1, meta["rounds"] + 1):
-                    if number > inherited + 1:
-                        evidence = analyze_round(number, str(loop.trace.hist[-1][0].hypothesis))
-                    loop.plan["user_instruction"] = instruction + "\n" + language_instruction
-                    loop.plan["research_evidence"] = evidence
-                    meta["stage"] = "运行官方研究循环"
-                    save()
-                    await loop.run(loop_n=number)
-                    if len(loop.trace.hist) != number:
-                        break
-            asyncio.run(run_rounds())
+            asyncio.run(coordinate(first=inherited + 1, last=meta["rounds"], previous=prior_state,
+                                   investigate=analyze_round, supplement=supplement_round,
+                                   prepare=prepare_loop, experiment=experiment, observe=observe_node))
         finally:
             logger.remove(sink)
             rdagent_logger.other_storages.remove(progress)
@@ -541,9 +579,10 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             hypothesis = getattr(experiment, "hypothesis", None)
             result = getattr(experiment, "result", None)
             row = dict(hypothesis=str(hypothesis or ""), decision=feedback.decision,
-                       reason=feedback.reason, metrics="" if result is None else str(result))
+                       reason=feedback.reason, feedback=feedback_record(feedback), metrics="" if result is None else str(result))
             if ticker and result is not None:
-                row["account"] = {k:float(result[k]) for k in ("portfolio_net_pct","baseline_net_pct","gain_pp","triggers","cost_cny")
+                row["account"] = {k:float(result[k]) for k in ("portfolio_net_pct","baseline_net_pct","gain_pp","triggers","cost_cny",
+                                  "eligible_days", "signal_days", "blocked_days")
                                   if k in result}
             meta["experiments"].append(row)
         new_rows = meta["experiments"][meta.get("inherited_rounds", 0):]

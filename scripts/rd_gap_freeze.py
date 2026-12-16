@@ -91,6 +91,12 @@ def evaluate_frozen(folder):
     from rd_gap_native import SYMBOL, account_ledger
     frozen = folder/"frozen_evaluation"
     manifest = json.loads((frozen/"freeze.json").read_bytes())
+    for name, digest in manifest["sha256"].items():
+        if hashlib.sha256((frozen / name).read_bytes()).hexdigest() != digest:
+            raise ValueError(f"冻结输入校验失败：{name}")
+    for digest in manifest["formula_sources"]:
+        if hashlib.sha256((frozen / digest / "factor.py").read_bytes()).hexdigest() != digest:
+            raise ValueError(f"冻结因子源码校验失败：{digest}")
     dev_end = pd.Timestamp(manifest["validation_period"][1])
     if (frozen/"development_factors.parquet").is_file():
         expected = pd.read_parquet(frozen/"development_factors.parquet")["feature"]

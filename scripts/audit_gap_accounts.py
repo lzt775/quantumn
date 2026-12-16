@@ -25,6 +25,7 @@ def reconcile(folder, ledger, trades, phase="test"):
         for day, row in archived.loc[first:last].iterrows():
             references[day] = (row.cash, [row["shares_"+code] for code in CODES], row.equity)
     details = []
+    replayed = []
     for model in ("baseline", "all_high", "model"):
         account = start
         for day in days:
@@ -43,8 +44,13 @@ def reconcile(folder, ledger, trades, phase="test"):
             np.testing.assert_array_equal(shares, account["shares"])
             closes = [s["current"]["quotes"][code]["close"] for code in CODES]
             np.testing.assert_allclose(account["equity"], account["cash"] + shares @ closes, atol=1e-6, rtol=0)
-            if model == "baseline" and day in references:
-                cash, positions, equity = references[day]
+            if model == "baseline" and (day in references or s.get("replayed_baseline")):
+                if day in references:
+                    cash, positions, equity = references[day]
+                else:
+                    ref = s["replayed_baseline"]
+                    cash, positions, equity = ref["cash"], ref["shares"], ref["equity"]
+                    replayed.append(day)
                 np.testing.assert_array_equal(shares, positions, err_msg=day)
                 np.testing.assert_allclose([account["cash"], account["equity"]], [cash, equity],
                                            atol=1e-6, rtol=0, err_msg=day)
@@ -80,9 +86,14 @@ def reconcile(folder, ledger, trades, phase="test"):
         if frame.score.nunique() < 2 or frame.label.nunique() < 2:
             return None
         return float(frame.score.corr(frame.label))
-    return dict(accounts=accounts, sessions=len(days), high_opens=len(highs),
+    execution = {}
+    if "model_sellable_shares" in highs:
+        execution["eligible_days"] = int(highs.model_sellable_shares.gt(0).sum())
+        execution["blocked_signal_dates"] = highs.index[highs.score.lt(0) & highs.model_order.eq(0)].tolist()
+    return dict(accounts=accounts, sessions=len(days), high_opens=len(highs), **execution,
                 independently_verified_baseline_sessions=len(references.keys() & set(days)),
-                missing_baseline_reference=[d for d in days if d not in references],
+                replayed_baseline_sessions=len(replayed),
+                missing_baseline_reference=[d for d in days if d not in references and d not in replayed],
                 signal_days=int(highs.score.lt(0).sum()), ic_all=correlation(ledger), ic_high_opens=correlation(highs),
                 gain_vs_baseline_pp=accounts["model"]["net_pct"]-accounts["baseline"]["net_pct"],
                 gain_vs_all_high_pp=accounts["model"]["net_pct"]-accounts["all_high"]["net_pct"],

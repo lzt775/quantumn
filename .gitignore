@@ -1,4 +1,11 @@
 .venv/
+.env
+/engines/trading/logs/
+/engines/trading/log/
+engines/rd/log/
+engines/rd/logs/
+engines/rd/git_ignore_folder/
+engines/rd/*.db
 .idea/
 __pycache__/
 *.py[cod]

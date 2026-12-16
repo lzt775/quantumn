@@ -74,3 +74,5 @@
 }
 #job-time:empty, #stop-job[hidden] { display: none; }
 #job-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.workspace-bar nav { overflow-x: auto; min-width: 0; }
+.workspace-bar nav a { white-space: nowrap; }

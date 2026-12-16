@@ -75,7 +75,7 @@ def dated_series(result):
         tables["rows"] = [dict(row, date=day) for day, row in rows.items() if isinstance(row, dict)]
     elif isinstance(data.get("daily"), list):
         tables["rows"] = data["daily"]
-    if data.get("feed") == "funddata" and isinstance(data.get("data"), dict):
+    if data.get("feed") in ("funddata", "tencent") and isinstance(data.get("data"), dict):
         tables.update((name, rows) for name, rows in data["data"].items() if isinstance(rows, list))
     for index in data.get("indexes") or []:
         if isinstance(index, dict) and index.get("symbol") and isinstance(index.get("daily"), list):
@@ -104,7 +104,8 @@ def evidence_brief(result):
     brief = {k:result[k] for k in ("status","source","window","source_window","event_day","cutoff","access","gap","error","detail")
              if k in result}
     if isinstance(data, dict):
-        for key in ("gap","source","matched","available_sessions","latest_date","reports_available","holdings_published"):
+        for key in ("gap","error","source","matched","available_sessions","returned_sessions","truncated",
+                    "requested_window","latest_date","reports_available","holdings_published"):
             if key in data:
                 brief[key] = data[key]
         for key in ("rows","items","events","candidates","holdings","daily","indexes","reports"):

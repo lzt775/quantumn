@@ -6,6 +6,35 @@ from scripts.rd_trading_team import evidence_digest, record_team_event, team_con
 
 
 class EvidenceHandoffTest(unittest.TestCase):
+    def test_failed_and_empty_receipts_cannot_be_used_as_observations(self):
+        for failure in ({"gap":"字段错误"}, {"result":{"gap":"缺失"}}, {"status":"no_match"},
+                        {"status":"outside_coverage"}, {"status":"failed"}, {"rows":{}}):
+            with self.subTest(failure=failure):
+                entries = [dict(request={"tool":"training_bars"}, result=failure),
+                           dict(request={"tool":"training_bars"}, result={"rows":{"2026-08-21":{"$close":1}}})]
+                log = {}
+                def choose(context):
+                    key = "RD-2" if "format_correction" in context else "RD-1"
+                    return json.dumps(dict(queries=[], evidence_ids=[key]))
+                collect_evidence({}, choose, lambda _: self.fail(), search_log=log,
+                                 initial_entries=entries, completed_batches=1)
+                self.assertEqual(log["relied_on"], ["RD-2"])
+
+    def test_outcome_fields_and_full_window_are_forwarded_to_worker(self):
+        from unittest.mock import patch
+        catalog = tool_catalog("SH588170", ["auctionopen"], ["2026-01-01", "2026-08-21"])
+        args = dict(fields=["entryprice"])
+        with patch("scripts.rd_proposal_tools.subprocess.run") as worker:
+            worker.return_value.stdout = json.dumps({"rows":{"2026-08-21":{"$entryprice":1}}, "available_sessions":315})
+            results = query_tools([dict(tool="auction_outcomes", arguments=a) for a in
+                                  (args, dict(args, full_window=False), dict(args, full_window="false"))],
+                                  catalog, provider="test", python="python", database=None, tickers=())
+            sent = [json.loads(call.kwargs["input"]) for call in worker.call_args_list]
+            self.assertEqual([p["full_window"] for p in sent], [True,False])
+            self.assertEqual(sent[0]["fields"], ["entryprice"])
+            self.assertTrue(results[1]["result"]["truncated"])
+            self.assertEqual(results[2]["result"]["status"], "invalid_parameters")
+
     def test_partial_funddata_coverage_reaches_the_role(self):
         from quantumn.auction_role_facts import receipt_observations
         result = {"result": {"feed": "funddata", "data": {"eastmoney/nav": [

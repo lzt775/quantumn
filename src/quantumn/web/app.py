@@ -10,8 +10,11 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from quantumn.web.service import ArtifactStore, ExperimentInput, JobManager
-from quantumn.web.etf import etf_router
-from quantumn.web.rd import rd_router
+from quantumn.web.etf import ETFRequest, etf_router
+from quantumn.web.rd import ResearchRequest, rd_router
+from quantumn.orchestration.router import Request, plan
+from quantumn.runtime import components
+from quantumn.tools.market import catalog, query
 
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -23,8 +26,59 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
     app = FastAPI(title="Quantumn Research Lab", version="0.1.0")
     app.state.store = store
     app.state.jobs = jobs
-    app.include_router(etf_router(store.output_root.resolve(), jobs))
-    app.include_router(rd_router(store.output_root.resolve(), jobs, base_config.resolve()))
+    handlers = {}
+    app.include_router(etf_router(store.output_root.resolve(), jobs, handlers))
+    app.include_router(rd_router(store.output_root.resolve(), jobs, base_config.resolve(), handlers))
+
+    @app.post("/api/research/plan")
+    def preview(req: Request) -> dict:
+        try:
+            return plan(req)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @app.post("/api/research/jobs", status_code=202)
+    def research_job(req: Request) -> dict:
+        from quantumn.orchestration.graph import execute
+        route = preview(req)
+
+        def dispatch(item):
+            if item["engine"] == "rd":
+                return handlers["rd"](ResearchRequest(
+                    mode="fin_quant", question=req.question, rounds=req.rounds, **item["scope"],
+                    opening_gap=item["opening_gap"],
+                    training={"direction": "factor"} if item["opening_gap"] else {}))
+            return handlers["trading"](ETFRequest(
+                mode="deep", ticker=item["symbol"][2:], question=req.question,
+                start=req.start, day=req.end, feeds=["tencent","eastmoney"]))
+
+        def run(job_id):
+            def progress(label):
+                with jobs.lock:
+                    job = jobs.jobs[job_id]
+                    if job["status"] == "stopping":
+                        raise InterruptedError("已停止后续查询")
+                    job["stage"] = label
+            return execute(store.config.data_dir, req, route, dispatch, progress)
+
+        if route["engine"] == "tools":
+            return jobs.submit_task(run, plan=route)
+        return dict(execute(store.config.data_dir, req, route, dispatch, None)["job"], plan=route)
+
+    @app.get("/tools", include_in_schema=False)
+    def tools_home() -> FileResponse:
+        return FileResponse(STATIC_DIR / "tools.html")
+
+    @app.get("/api/tools")
+    def tools_catalog() -> dict:
+        return dict(tools=catalog(), components=list(components()))
+
+    @app.get("/api/tools/{tool}")
+    def run_tool(tool: str, symbol: str, start: str, end: str, source: str = "auto") -> dict:
+        try:
+            return query(store.config.data_dir, tool, symbol, start, end, source)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
 
     @app.get("/rd", include_in_schema=False)
     def rd_home() -> FileResponse:

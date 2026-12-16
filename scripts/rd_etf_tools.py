@@ -98,7 +98,7 @@ def dispatch(scope, fork):
     sys.path.insert(0, str(fork))
     from dotenv import load_dotenv
     from cli.etf_graph_tools import ResearchTools
-    load_dotenv(fork / ".env", encoding="utf-8-sig")
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", encoding="utf-8-sig")
     cutoff = datetime.fromisoformat(scope["cutoff"])
     query = scope["request"]
     funds = scope["funds"]
@@ -174,7 +174,7 @@ def dispatch(scope, fork):
                 bs.logout()
             return dict(source="BaoStock", symbol=listed, obtained_at=datetime.now().astimezone().isoformat(),
                         access="按披露日回溯查询", result=row, gap=None if row else "没有查询到当时已披露的财报")
-        import akshare as ak
+        from quantumn.data.market_worker import issuer_frame
         end = datetime.fromisoformat(args.get("end", cutoff.date().isoformat())).date().isoformat()
         earliest = scope.get("start") or (cutoff.date() - timedelta(days=90)).isoformat()
         default_start = max(earliest, (cutoff.date()-timedelta(days=14)).isoformat()) if event_day else earliest
@@ -196,25 +196,8 @@ def dispatch(scope, fork):
                 parsed = parsed.replace(tzinfo=cutoff.tzinfo)
             return start <= parsed.date().isoformat() <= end and parsed <= cutoff
         if name == "stock_disclosures" and code in funds:
-            items = []
-            page = 1
-            while True:
-                response = requests.get("https://api.fund.eastmoney.com/f10/JJGG", timeout=(5, 20),
-                    headers={"Referer": f"https://fundf10.eastmoney.com/jjgg_{code}_0.html", "User-Agent":"Mozilla/5.0"},
-                    params=dict(fundcode=code, type=0, pageIndex=page, pageSize=100))
-                response.raise_for_status()
-                packet = response.json()
-                if packet["ErrCode"] != 0:
-                    raise ValueError("天天基金公告接口返回错误")
-                batch = packet["Data"] or []
-                for row in batch:
-                    day = row["PUBLISHDATE"][:10]
-                    if row["FUNDCODE"] == code and visible(day):
-                        items.append(dict(title=row["TITLE"], published_date=day,
-                            url=f"https://fund.eastmoney.com/gonggao/{code},{row['ID']}.html"))
-                if not batch or min(row["PUBLISHDATE"][:10] for row in batch) < start or page * 100 >= packet["TotalCount"]:
-                    break
-                page += 1
+            from quantumn.data.research_sources import fund_announcements
+            items = [r for r in fund_announcements(code, start, end) if visible(r["published_date"])]
             return dict(symbol=code, source="天天基金 · 基金公告", window=[start,end], matched=len(items),
                         event_day=event_day, cutoff=cutoff.isoformat(),
                         status="found" if items else "no_match",
@@ -222,13 +205,12 @@ def dispatch(scope, fork):
                         access="按公告日期回溯，未提供盘中公开时刻；当日竞价不可使用仅标当日的公告",
                         gap=None if items else "基金公告索引在窗口内无匹配")
         if name == "stock_disclosures":
-            rows = ak.stock_zh_a_disclosure_report_cninfo(symbol=code, market="基金" if code in funds else "沪深京",
-                start_date=start.replace("-",""), end_date=end.replace("-",""))
+            rows = issuer_frame("disclosures", code, start, end)
             fields = ("代码", "公告标题", "公告时间", "公告链接")
             items = [dict(zip(fields, map(str, row))) for row in rows[list(fields)].itertuples(index=False, name=None)
                      if str(row[0]).zfill(6) == code and visible(row[2])]
         else:
-            rows = ak.stock_news_em(symbol=code)
+            rows = issuer_frame("news", code, start, end)
             fields = ("新闻标题","发布时间","文章来源","新闻链接")
             items = [dict(zip(fields, map(str,row))) for row in rows[list(fields)].itertuples(index=False,name=None)
                      if visible(row[1])]
@@ -238,7 +220,7 @@ def dispatch(scope, fork):
                       holdings_published=holding_published,
                       source="巨潮资讯 · 公司公告" if name == "stock_disclosures" else "东方财富 · 近期个股新闻",
                       access="回溯查询，按公开日期筛选", obtained_at=datetime.now().astimezone().isoformat(),
-                      items=items[:30], gap=None if items else "该渠道未返回窗口内可核验的条目")
+                      items=items, gap=None if items else "该渠道未返回窗口内可核验的条目")
         if name == "stock_news":
             dates = sorted(str(d)[:10] for d in rows["发布时间"])
             result.update(returned=len(dates), source_window=[dates[0],dates[-1]] if dates else [])
@@ -284,6 +266,17 @@ def dispatch(scope, fork):
         return bundle
     if bundle is None:
         bundle = reconstruct()
+    elif (bundle["as_of"][:10] != cutoff.date().isoformat() or
+          (scope.get("start") and bundle.get("start") != scope["start"])):
+        # A report from an earlier close cannot supply today's quote or define the query window.
+        archived = bundle
+        bundle, rid = reconstruct(), None
+        seen = {(r["title"], r["published"]) for r in bundle["news"]}
+        for row in archived.get("news", []):
+            key = row["title"], row["published"]
+            if key not in seen and bundle["start"] <= timestamp(row["published"]).astimezone(cutoff.tzinfo).date().isoformat():
+                bundle["news"].append(row)
+                seen.add(key)
     live = scope["live"]
     bundle["online_enabled"] = live
     if not live:
@@ -294,7 +287,8 @@ def dispatch(scope, fork):
     if name == "get_market_breadth" and "lookback_days" in args:
         from quantumn.data.etf_market_context import archived_breadth_series, BREADTH_BASIS
         start = scope.get("start") or bundle["start"]
-        source, series = archived_breadth_series(database.parent.parent, start, cutoff.date().isoformat())
+        source, series = archived_breadth_series(database.parent.parent, start, cutoff.date().isoformat(),
+            config=Path(__file__).resolve().parents[1] / "configs/research.toml", limit=args["lookback_days"])
         return dict(tool=name, fund=fund, cutoff=scope["cutoff"], obtained_at=datetime.now().astimezone().isoformat(),
                     access="按交易日回建广度序列，非当时实取", result=dict(data, daily=series[-args["lookback_days"]:],
                     daily_source=source, daily_basis=BREADTH_BASIS,

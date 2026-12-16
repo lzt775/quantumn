@@ -83,7 +83,7 @@ def run(source, trading, mode):
     }
     cfg = {}
     if mode == "live":
-        cfg = {**dotenv_values(trading / ".env", encoding="utf-8-sig"), **os.environ}
+        cfg = {**dotenv_values(ROOT / ".env", encoding="utf-8-sig"), **os.environ}
         if not all(cfg.get(k) for k in ("ETF_LLM_BASE_URL", "ETF_LLM_MODEL")):
             raise ValueError("live 模式需要 Trading 本地模型配置")
         data["model"] = cfg["ETF_LLM_MODEL"]
@@ -322,7 +322,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--trading-root",
         type=Path,
-        default=Path(os.getenv("TRADINGAGENTS_CN_ROOT", ROOT.parent / "TradingAgents-CN")),
+        default=Path(os.getenv("TRADINGAGENTS_CN_ROOT", ROOT / "engines/trading")),
     )
     args = parser.parse_args()
     run(args.source, args.trading_root, args.mode)

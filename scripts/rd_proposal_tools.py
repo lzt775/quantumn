@@ -45,9 +45,12 @@ def tool_catalog(symbol, fields, train):
         catalog["auction_segments"] = dict(symbol=symbol, window=train,
             description="核对训练期逐日竞价缺口、原始开盘/约09:35成交参考价/收盘和两段毛收益。可查单日，或查全期后用 read_evidence(series=rows,high_open_only=true) 分页选高开日明细。",
             arguments={"type":"object", "properties":{"day":{"type":"string", "description":"训练期交易日 YYYY-MM-DD"}}})
-        catalog["auction_outcomes"] = {"symbol": symbol, "window": train, "fields": ["entryprice", "exitprice"],
-                                       "arguments": "Optional start/end ISO dates. Observed historical execution and close "
-                                                    "prices for training comparisons only; never use as predictors."}
+        labels = ["entryprice", "exitprice"]
+        schema = bar_parameters(labels)
+        schema.pop("required")
+        schema["properties"]["full_window"] = {"type":"boolean"}
+        catalog["auction_outcomes"] = dict(symbol=symbol, window=train, fields=labels, arguments=schema,
+            description="约09:35执行参考价和收盘价，仅作训练标签。默认返回整个训练窗口，可选日期、字段及 full_window=false 最近40行。")
     return catalog
 
 
@@ -319,6 +322,32 @@ def auction_query(query, catalog):
     return query
 
 
+def usable_receipt(entry):
+    """A diagnostic or a page of a receipt cannot substantiate a new market observation."""
+    if entry["request"]["tool"] == "read_evidence":
+        return False
+    result = entry.get("result")
+    if not isinstance(result, dict) or not result:
+        return False
+    if "result" in result and not result["result"]:
+        return False
+    for item in (result, result.get("result")):
+        if not isinstance(item, dict):
+            continue
+        if (item.get("gap") or item.get("error") or item.get("status") in
+                ("failed", "outside_coverage", "no_match", "invalid_parameters", "error")):
+            return False
+        if item.get("matched") == 0 or item.get("rows_count") == 0 or item.get("aligned") == 0:
+            return False
+        if "feed" in item and not item.get("news") and not any((item.get("data") or {}).values()):
+            return False
+        if "rows" in item and not item["rows"]:
+            return False
+        if "reports" in item and not item["reports"] and not item.get("items"):
+            return False
+    return True
+
+
 def collect_evidence(brief, choose, execute, *, search_log=None, on_batch=None, initial_entries=(), completed_batches=0):
     """Let RD use each tool result to choose its next query within the research window."""
     audit = list(initial_entries)
@@ -329,10 +358,8 @@ def collect_evidence(brief, choose, execute, *, search_log=None, on_batch=None, 
     if search_log is not None and search_log.get("stop"):
         return audit
     available = brief.get("tools", {})
-    shared_ids = [row["evidence_id"] for row in brief.get("observations", []) if row.get("evidence_id")
-                  and row["request"]["tool"] != "read_evidence" and row.get("result")
-                  and not (row["result"].get("gap") or row["result"].get("error")
-                           or row["result"].get("status") in ("failed", "outside_coverage"))]
+    shared_ids = [row["evidence_id"] for row in brief.get("observations", [])
+                  if row.get("evidence_id") and usable_receipt(row)]
     supplied_facts = {fact["id"] for d in brief.get("trading_team", {}).get("role_deliveries", {}).values()
                       for fact in d.get("facts", []) if fact["id"].partition(":")[0] in shared_ids}
     seen = {request_key(auction_query(entry["request"], available), fund) for entry in audit}
@@ -342,19 +369,21 @@ def collect_evidence(brief, choose, execute, *, search_log=None, on_batch=None, 
         context = dict(brief, prior_tool_results=prompt_evidence(audit)) if audit else brief
         answer = choose(context)
         reuse = {}
-        rd_records = {row.get("evidence_id") or f"RD-{i}": row for i, row in enumerate(audit, 1)}
+        rd_records = {row.get("evidence_id") or f"RD-{i}": row for i, row in enumerate(audit, 1)
+                      if usable_receipt(row)}
         known_ids = set(shared_ids) | supplied_facts | rd_records.keys() | role_facts(rd_records).keys()
         def decode(text):
             queries = parse_plan(text, allow_done=bool(audit or shared_ids), reuse=reuse)
             if not queries and not set(reuse.get("ids", [])) <= known_ids:
-                raise ValueError("只能引用本轮已取得的证据编号")
+                raise ValueError("引用缺失或无有效数据，请引用原始有效回执编号")
             return queries
         try:
             queries = decode(answer)
         except ValueError:
             correction = ("请重新选择查询并只返回 JSON 对象，格式为 "
                           '{"queries":[{"tool":"目录中的名称","arguments":{}}]}。'
-                          "每条包含字符串 tool，本批最多四条。已有回执足够时允许空数组，只引用本轮已取得的编号。")
+                          "每条包含字符串 tool，本批最多四条。失败、空结果、未覆盖和分页均不能充当行情依据。"
+                          "请引用有效原始编号，或更换参数与来源。可用编号：" + "、".join(sorted(known_ids)))
             queries = decode(choose(dict(context, format_correction=correction)))
         if not queries and (reuse.get("ids") or (not audit and shared_ids)):
             if search_log is not None:
@@ -404,14 +433,14 @@ def prompt_evidence(audit, prefix="RD"):
     for i, entry in enumerate(audit, 1):
         result = entry["result"]
         rows = result.get("rows", {})
-        if "summary" not in result and len(rows) > 8:
+        if "summary" not in result and len(rows) > 8 and not result.get("gap") and not result.get("error"):
             days = sorted(rows)
             stats = {}
             for field in rows[days[0]]:
                 values = [rows[day][field] for day in days if rows[day][field] is not None]
                 if values:
                     stats[field] = dict(count=len(values), min=min(values), max=max(values), mean=mean(values))
-            result = dict(source=result["source"], symbol=result["symbol"], series=evidence_brief(result).get("series", {}),
+            result = dict(evidence_brief(result), symbol=result["symbol"],
                           returned_dates=[days[0], days[-1]],
                           sessions=len(days), statistics=stats, sample={d: rows[d] for d in days[-3:]})
         item = {k: entry[k] for k in ("request", "evidence_id", "role", "followup") if entry.get(k)}
@@ -549,19 +578,26 @@ def query_tools(requests, catalog, *, provider, python, database, tickers, symbo
                 params = dict(symbol=symbol, fields=list(dict.fromkeys(fields)), start=start, end=end)
                 if name == "training_bars" and "auction_segments" in catalog and any("$" + f in PRIOR_BAR_FIELDS for f in fields):
                     params["auction_snapshot"] = True
-                if name == "training_bars" and "full_window" in args:
-                    if type(args["full_window"]) is not bool:
+                if name == "auction_outcomes" or "full_window" in args:
+                    if type(args.get("full_window", True)) is not bool:
                         raise ValueError("full_window 必须为布尔值")
-                    params["full_window"] = args["full_window"]
+                    params["full_window"] = args.get("full_window", True)
                 response = subprocess.run([str(python), str(Path(__file__).with_name("rd_training_context.py")),
                                            "--bars", str(provider)], input=json.dumps(params), text=True,
                                           encoding="utf-8", capture_output=True, timeout=90, check=True)
                 result = json.loads(response.stdout)
+                rows = result.get("rows", {})
+                result["returned_sessions"] = len(rows)
+                result["requested_window"] = [start, end]
+                result["truncated"] = result.get("available_sessions", len(rows)) > len(rows)
+                if not any(v is not None for row in rows.values() for v in row.values()):
+                    result.update(status="no_match", gap="指定标的在窗口内没有有效字段值")
                 if name == "training_bars" and "auction_segments" in catalog:
                     result = {"feature_timing": AUCTION_FEATURE_TIMING, **result}
             else:
                 raise ValueError("工具不在目录中")
         except (ValueError, TypeError, subprocess.SubprocessError) as exc:
-            result = {"gap": str(exc) if isinstance(exc, ValueError) else type(exc).__name__}
+            result = {"status": "invalid_parameters" if isinstance(exc, (ValueError, TypeError)) else "failed",
+                      "gap": str(exc) if isinstance(exc, ValueError) else type(exc).__name__}
         audit.append({"request": query, "result": result})
     return audit

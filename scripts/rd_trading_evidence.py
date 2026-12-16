@@ -1,6 +1,6 @@
 """Freeze citeable TradingAgents research that existed at proposal time."""
 from contextlib import closing
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time
 import json
 import sqlite3
 import os
@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 
 
-SHANGHAI = timezone(timedelta(hours=8))
+from quantumn.data.etf_sessions import SHANGHAI, last_closed
 DEFAULT_DB = "etf_research/reports.sqlite3"
 TICKERS = ("588170", "588060", "515050")
 
@@ -18,12 +18,7 @@ def refresh_snapshot(database, tickers, python, fork, now=None):
     from filelock import FileLock
     root = Path(__file__).resolve().parents[1]
     now = now or datetime.now(SHANGHAI)
-    closed_by = now.date() - timedelta(days=now.time() < time(15))
-    calendar = root / "qlib_data/cn_data_2026-11-16/calendars/day_future.txt"
-    sessions = calendar.read_text().splitlines()
-    if not sessions or closed_by.isoformat() > sessions[-1]:
-        raise ValueError("交易日历未覆盖当前日期，请更新交易日历")
-    day = max(d for d in sessions if d <= closed_by.isoformat())
+    day = last_closed(now)
     database.parent.mkdir(parents=True, exist_ok=True)
     for ticker in tickers:
         with FileLock(str(database.parent / f"{ticker}_{day}.lock")):

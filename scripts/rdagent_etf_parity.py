@@ -204,8 +204,8 @@ def reconcile(expression, dest, as_of):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, help="本次因子校验的新目录")
-    parser.add_argument("--upstream", type=Path, default=ROOT.parent / "RD-Agent")
-    parser.add_argument("--credentials", type=Path, default=ROOT.parent / "TradingAgents-CN/.env")
+    parser.add_argument("--upstream", type=Path, default=ROOT / "engines/rd")
+    parser.add_argument("--credentials", type=Path, default=ROOT / ".env")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--replay", type=Path, help="使用之前生成的 expression.txt，无需模型")
     mode.add_argument("--retry-from", type=Path, help="将一份失败记录的公式与对账差异反馈给上游生成器")

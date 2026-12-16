@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from quantumn.data.etf_market_context import archived_market_context
+from quantumn.data.etf_sessions import CALENDAR
 from quantumn.data.etf_research import INDEX, SHANGHAI, evidence
 from quantumn.data.etf_research_feeds import FEEDS, supplement
 from quantumn.data.etf_research_facts import facts
@@ -159,13 +160,14 @@ def main():
     p.add_argument("ticker", nargs="?", choices=INDEX)
     p.add_argument("--date", type=date.fromisoformat)
     p.add_argument("--start", type=date.fromisoformat)
+    p.add_argument("--question", default="")
     p.add_argument("--mode", choices=(*MODES, "review"), default="daily")
     p.add_argument("--debate-rounds", type=positive_rounds, default=1)
     p.add_argument("--risk-rounds", type=positive_rounds, default=1)
     p.add_argument("--feed", action="append", choices=FEEDS, default=[])
     p.add_argument("--overseas", action="append", default=[], help="related overseas company symbol, e.g. NVDA")
     p.add_argument("--outputs", type=Path, default=ROOT / "outputs")
-    p.add_argument("--fork", type=Path, default=Path(os.getenv("TRADINGAGENTS_CN_ROOT", ROOT.parent / "TradingAgents-CN")))
+    p.add_argument("--fork", type=Path, default=Path(os.getenv("TRADINGAGENTS_CN_ROOT", ROOT / "engines/trading")))
     history = p.add_mutually_exclusive_group()
     history.add_argument("--show", metavar="RUN_ID", help="display a stored run for this ticker")
     history.add_argument("--export", metavar="RUN_ID", help="write Markdown and JSON for a stored run")
@@ -211,7 +213,7 @@ def main():
     if set(args.feed) & {"finnhub", "alpha-vantage"} and not args.overseas:
         p.error("海外新闻渠道需要 --overseas 指定产业链公司")
     runner = args.fork / "cli/local_etf_research.py"
-    env_path = args.fork / ".env"
+    env_path = (ROOT if args.fork.resolve() == ROOT / "engines/trading" else args.fork) / ".env"
     settings = dotenv_values(env_path, encoding="utf-8-sig", interpolate=False)
     for name in ETF_SETTINGS:
         if settings.get(name):
@@ -229,11 +231,6 @@ def main():
         env.setdefault("TRADINGAGENTS_LOG_DIR", str((args.outputs / "etf_research/logs").resolve()))
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT / "src"), env.get("PYTHONPATH")]))
         python = os.getenv("ETF_RESEARCH_PYTHON", sys.executable)
-        if python == sys.executable:
-            from importlib.util import find_spec
-            sibling = Path(sys.prefix).parent / "tradingagents-cn" / ("python.exe" if os.name == "nt" else "bin/python")
-            if find_spec("langgraph") is None and sibling.is_file():
-                python = str(sibling)
         result = subprocess.run([python, str(runner)], input=json.dumps(request), env=env,
                                 stdout=subprocess.PIPE, encoding="utf-8", check=True)
         return json.loads(result.stdout)
@@ -258,6 +255,8 @@ def main():
             print(gap)
         return
     bundle = evidence(args.outputs, args.ticker, start.isoformat(), cutoff)
+    if args.question:
+        bundle["user_question"] = args.question
     bundle["market_context"] = archived_market_context(args.outputs, ROOT / "configs/research.toml", start.isoformat(), args.date.isoformat())
     archive_read_at = datetime.now(SHANGHAI).isoformat()
     supplement(bundle, args.feed, args.overseas)
@@ -283,7 +282,7 @@ def main():
     bundle["role_memory"] = review_due(database, bundle, args.outputs, reflector)
     if model:
         bundle["previous_daily_brief"] = prior_brief(database, args.ticker, args.date.isoformat(), cutoff.isoformat())
-        bundle["review_window"] = review_window(bundle, ROOT / "qlib_data/cn_data_2026-11-16/calendars/day_future.txt")
+        bundle["review_window"] = review_window(bundle, CALENDAR)
         # Store every observation locally. Keep the model's existing bounded news context.
         model_bundle = {key: value for key, value in bundle.items() if key != "event_capture"}
         model_bundle["event_status"] = [

@@ -1,0 +1,118 @@
+const $ = id => document.getElementById(id);
+const form = document.querySelector('form');
+const names = {qlib:'本地 Qlib', tencent:'腾讯财经', eastmoney:'东方财富', sina:'新浪财经', cninfo:'巨潮资讯'};
+const statuses = {success:'查询成功',partial:'覆盖不完整',outside_coverage:'超出覆盖',no_match:'无匹配记录',
+  unavailable:'渠道异常',permission_denied:'无权限',rate_limited:'渠道限流'};
+const fields = {symbol:'证券代码',date:'日期',time:'时间',open:'开盘',high:'最高',low:'最低',close:'收盘',
+  volume:'成交量',amount:'成交额',unit_nav:'单位净值',source:'来源',provider:'渠道',since:'纳入日期',
+  title:'标题',published_date:'公告日',url:'原文'};
+let tools, result, page;
+const size = 30;
+function setup() {
+  const t = tools.find(x=>x.id===$('tool').value);
+  $('source').replaceChildren(new Option('自动选择','auto'), ...t.sources.map(s=>new Option(names[s],s)));
+  $('symbol').value = t.example;
+  $('from').hidden = t.id==='members';
+  $('hint').textContent = t.note;
+}
+function table() {
+  const target = document.querySelector('table');
+  target.replaceChildren();
+  const cols = [...new Set(result.rows.flatMap(Object.keys))];
+  const head = target.createTHead().insertRow();
+  for(const k of cols) head.appendChild(document.createElement('th')).textContent = fields[k] || k;
+  const body = target.createTBody();
+  for(const row of result.rows.slice(page*size,(page+1)*size)) {
+    const tr = body.insertRow();
+    for(const k of cols) {
+      const td = tr.insertCell(), v = row[k];
+      if(typeof v==='string' && /^https?:\/\//.test(v)) {
+        const link = td.appendChild(document.createElement('a'));
+        link.href=v; link.target='_blank'; link.rel='noopener noreferrer'; link.textContent='打开来源 ↗';
+      } else td.textContent=k==='provider'?names[v]:v??'—';
+      td.title = v??'';
+    }
+  }
+  document.querySelector('.scroll').scrollTop=0;
+  $('page').textContent=result.count ? (page*size+1)+' – '+Math.min(result.count,(page+1)*size)+' / '+result.count : '暂无记录';
+  $('prev').disabled=!page;
+  $('next').disabled=(page+1)*size>=result.count;
+}
+function chart() {
+  const rows=result.rows, key=result.tool==='nav'?'unit_nav':'close';
+  $('visual').hidden=rows.length<2 || !rows.every(r=>Number.isFinite(r[key]));
+  if($('visual').hidden) return;
+  const svg=document.querySelector('#visual svg');
+  const data=rows.map(r=>r[key]), low=Math.min(...data), high=Math.max(...data);
+  const x=i=>i*722/(data.length-1)+65, y=v=>168-(v-low)/(high-low||1)*146;
+  svg.replaceChildren();
+  function draw(type,attrs) {
+    const el=document.createElementNS('http://www.w3.org/2000/svg',type);
+    for(const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
+    svg.appendChild(el);
+    return el;
+  }
+  for(const v of new Set([low,(low+high)/2,high])) {
+    draw('line',{x1:65,y1:y(v),x2:790,y2:y(v),stroke:'#284053'});
+    draw('text',{x:0,y:y(v)+4,fill:'#abc2cc','font-size':12}).textContent=Number(v.toPrecision(5));
+  }
+  draw('polyline',{points:data.map((v,i)=>x(i)+','+y(v)).join(' '),fill:'none',stroke:'#6ce3c7','stroke-width':2});
+  const dot=draw('circle',{r:5,fill:'#ecfaff'});
+  function focus(i){
+    dot.setAttribute('cx',x(i));dot.setAttribute('cy',y(data[i]));
+    $('point').textContent=[rows[i].date,rows[i].time,Number(data[i].toPrecision(7))].join(' ');
+  }
+  focus(rows.length-1);
+  svg.onpointermove=e=>{
+    const loc=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+    focus(Math.min(rows.length-1,Math.max(0,Math.round((loc.x-65)*(rows.length-1)/722))));
+  };
+  $('metric').textContent=fields[key]+'走势';
+  $('range').replaceChildren(...[rows[0],rows.at(-1)].map(r=>Object.assign(document.createElement('span'),{textContent:r.date})));
+}
+function raw(show){
+  $('grid').hidden=show;
+  const pre=document.querySelector('pre');
+  pre.hidden=!show;pre.textContent=show?JSON.stringify(result,null,2):'';
+  $('raw').textContent=show?'返回表格':'查看 JSON';
+}
+$('raw').onclick=()=>raw(!$('grid').hidden);
+$('prev').onclick=()=>{page--;table()};
+$('next').onclick=()=>{page++;table()};
+form.onsubmit=async e=>{
+  e.preventDefault();
+  const t=tools.find(v=>v.id===$('tool').value);
+  const end=$('end').value;
+  const params=new URLSearchParams({symbol:$('symbol').value,source:$('source').value,start:t.id==='members'?end:$('start').value,end});
+  $('title').textContent=t.title+' · '+params.get('symbol');
+  $('results').hidden=true;
+  $('status').textContent='查询中…';
+  $('info').textContent=t.note;
+  for(const el of form.elements)el.disabled=true;
+  try{
+    const res=await fetch('/api/tools/'+t.id+'?'+params,{cache:'no-store'});
+    result=await res.json();
+    if(!res.ok)throw new Error(result.detail);
+    $('status').textContent=statuses[result.status]||result.status;
+    $('info').textContent=result.count+' 条记录  ·  '+result.window.join(' 至 ')+'  ·  获取于 '+result.obtained_at+'\n'+result.note;
+    $('alerts').textContent=result.warnings.join('\n');
+    $('attempts').textContent=result.attempts.map(a=>[names[a.source],a.window.join(' 至 '),statuses[a.status],
+      a.error??a.count+' 条',a.returned_range?'渠道返回 '+a.returned_range.join(' 至 '):''].join('  ')).join('\n');
+    page=0;raw(false);table();chart();
+    $('results').hidden=false;
+  }catch(err){$('status').textContent='查询失败';$('info').textContent=err.message}
+  finally{for(const el of form.elements)el.disabled=false}
+};
+async function init(){
+  const res=await fetch('/api/tools');
+  const payload=await res.json();
+  tools=payload.tools;
+  $('modules').textContent=payload.components.map(c=>c.name+' · '+(c.entry&&c.interpreter?c.environment:'入口或环境缺失')).join('\n');
+  $('tool').replaceChildren(...tools.map(t=>new Option(t.title,t.id)));
+  const iso=d=>new Date(d+8*3600000).toISOString().slice(0,10);
+  $('start').value=iso(Date.now()-365*86400000);
+  $('end').value=iso(Date.now()-86400000);
+  $('tool').onchange=setup;
+  setup();$('run').disabled=false;
+}
+init().catch(err=>$('info').textContent=err.message);

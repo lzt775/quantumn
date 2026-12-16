@@ -1,6 +1,7 @@
 """Trading sessions supported by the frozen ETF account simulator."""
 import csv
 from pathlib import Path
+from quantumn.data.etf_sessions import market_cache
 
 ARCHIVE_DIR = Path("01a0d206-1797-72e3-a158-b2dea8197a7e/etf_core_cash_20261118")
 SNAPSHOT_DIR = Path("etf_rebuilt/2026-11-20")
@@ -13,7 +14,8 @@ def account_sessions(outputs):
     if (archive / "frequency/frequency.py").is_file():
         ledger = archive / "allocation_signals/trend_zone/accounts.csv"
         with ledger.open(encoding="utf-8-sig", newline="") as stream:
-            return sorted({r["date"] for r in csv.DictReader(stream) if r["scenario"] == "daily_binary_0.00"})
+            days = {r["date"] for r in csv.DictReader(stream) if r["scenario"] == "daily_binary_0.00"}
+            return sorted(days.union(market_cache(outputs)["sessions"]))
     snapshot = outputs / SNAPSHOT_DIR
     if not (snapshot / "sources.json").is_file():
         return []

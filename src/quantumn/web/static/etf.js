@@ -2,8 +2,9 @@
 
 const el = (id) => document.getElementById(id);
 const names = {daily: "收盘日报", deep: "深度归因", evidence: "数据检查", review: "到期观点复盘",
-  compare: "策略与观点对照", products: "更新 ETF 季报资料"};
+  compare: "策略与观点对照", products: "更新 ETF 季报资料", sync: "同步三只 ETF 收盘数据"};
 const help = {
+  sync: "核对三只 ETF 收盘行情、指数、净值及 588170 开盘分时，按原策略补算缺失日期。补算单独标为历史重建。",
   daily: "生成收盘报告。观察起始日留空时，向前取 7 个自然日。",
   deep: "比较宏观、行业和持仓解释。起始日留空时向前取 28 个自然日。",
   evidence: "先查行情、净值、新闻和事件的覆盖情况。此任务无需模型。",
@@ -193,7 +194,9 @@ function status(message, failed = false) {
 
 async function finish(result) {
   status(names[result.mode] + "已完成。" + (result.message === "已生成" ? "" : "\n" + result.message));
-  if (result.mode === "compare") {
+  if (result.mode === "sync") {
+    await loadOptions();
+  } else if (result.mode === "compare") {
     ++historyVersion;
     el("history").selectedIndex = -1;
     const url = "/api/etf/comparison/" + result.day;
@@ -241,7 +244,7 @@ el("research").onsubmit = async (event) => {
   if (busy || !ready) return;
   const mode = el("mode").value;
   const body = {mode, ticker: el("ticker").value, day: mode === "compare" ? el("plan").value : el("day").value};
-  if (mode === "products") body.day = el("day").max;
+  if (mode === "products" || mode === "sync") body.day = el("day").max;
   if (!el("start").disabled && el("start").value) body.start = el("start").value;
   body.feeds = [...el("sources").querySelectorAll("input:enabled:checked")].map(input => input.value);
   if (mode === "review" && el("review-feed").value === "online") body.feeds = ["tencent", "funddata"];
@@ -271,12 +274,26 @@ el("refresh").onclick = () => loadHistory();
 el("history-ticker").onchange = () => loadHistory();
 el("ticker").onchange = () => { el("history-ticker").value = el("ticker").value; loadHistory(); };
 
-async function init() {
-  updateForm();
+async function loadOptions() {
   const options = await (await request("/api/etf/options")).json();
-  for (const ticker of options.tickers) {
-    el("ticker").add(new Option(ticker + " · 跟踪指数 " + options.indices[ticker], ticker));
-    el("history-ticker").add(new Option(ticker, ticker));
+  function coverage(values) {
+    const dates = options.tickers.map(code => values[code] || "待同步");
+    if (new Set(dates).size === 1) return dates[0];
+    return options.tickers.map((code, i) => code + " " + dates[i]).join(" / ");
+  }
+  el("data-status").textContent = [
+    "收盘行情 " + (options.market_day || "待同步"), "指数 " + coverage(options.index_days),
+    "净值 " + coverage(options.nav_days), "588170 分时 " + (options.minute_day || "待同步"),
+    "原始冻结至 " + (options.frozen_day || "暂无"), "重建 " + options.reconstructed_dates.length + " 日",
+    options.missing_dates.length ? "待补 " + options.missing_dates.length + " 日" : "",
+    ...options.warnings
+  ].filter(Boolean).join(" · ");
+  el("plan").replaceChildren();
+  if (!el("ticker").options.length) {
+    for (const ticker of options.tickers) {
+      el("ticker").add(new Option(ticker + " · 跟踪指数 " + options.indices[ticker], ticker));
+      el("history-ticker").add(new Option(ticker, ticker));
+    }
   }
   for (const day of options.plan_dates.slice().reverse()) {
     const source = options.reconstructed_dates?.includes(day) ? "历史重建" : "原始冻结";
@@ -285,6 +302,11 @@ async function init() {
   if (!options.plan_dates.length) el("plan").add(new Option("暂无模拟计划", ""));
   el("day").max = options.latest;
   el("day").value = options.default_day;
+}
+
+async function init() {
+  updateForm();
+  await loadOptions();
   ready = true;
   updateForm();
   loadHistory();

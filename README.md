@@ -1,5 +1,7 @@
 # Qlib A 股日频研究项目
 
+统一入口见 [统一环境与数据工具中心](docs/统一环境与数据工具中心.md)。本地 Web、Trading 研究图与 RD 研究循环共用项目内的 Python 3.11 环境。
+
 本项目使用 [Microsoft Qlib](https://github.com/microsoft/qlib) 做 A 股日频数据分析、因子研究和历史模拟回测。首版研究闭环为“数据 → 动量因子 → 目标持仓 → Qlib 回测 → 报告”，不连接银河证券，也不会下单。
 
 三只 ETF 的 PyCharm 操作步骤、数据源和报告位置见 [ETF 本地研究使用手册](docs/ETF本地分析.md)。
@@ -54,9 +56,9 @@ $env:HTTP_PROXY = 'http://127.0.0.1:7897'
 
 ETF 日线与分钟线取数、字段和成交量单位、跨源核对、小时聚合及 Qlib 数据恢复步骤见[行情数据获取与处理](docs/行情数据获取与处理.md)。
 
-默认研究配置使用[社区 A 股日频数据包 2026-11-16 版](https://github.com/chenditc/investment_data/releases/tag/2026-11-16)，历史交易日历截至 **2026-11-16**。新电脑可按版本下载 `qlib_bin.tar.gz`（约 545 MiB），放到项目下的 `qlib_data\archives\2026-11-16\qlib_bin.tar.gz`。压缩包和解压后的数据均被 Git 忽略。
+默认研究配置使用[社区 A 股日频数据包 2026-12-14 版](https://github.com/chenditc/investment_data/releases/tag/2026-12-14)。新电脑可按版本下载 `qlib_bin.tar.gz`（约 549 MiB），放到项目下的 `qlib_data\archives\2026-12-14\qlib_bin.tar.gz`。压缩包和解压后的数据均被 Git 忽略。
 
-运行校验和解压脚本，默认解压到项目根目录下的 `qlib_data\cn_data_2026-11-16`：
+运行校验和解压脚本，默认解压到项目根目录下的 `qlib_data\cn_data_2026-12-14`。
 
 ```powershell
 .\setup_qlib_data.ps1

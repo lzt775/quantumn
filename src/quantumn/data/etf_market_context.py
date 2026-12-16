@@ -43,7 +43,7 @@ def _qlib_breadth(directory, day, stop):
                 basis=BREADTH_BASIS, source=f"Qlib {directory.name}/csi300 日期成分、20日收盘及成交量")
 
 
-def archived_breadth_series(outputs, start, day):
+def archived_breadth_series(outputs, start, day, *, config=None, limit=None):
     archive = Path(outputs) / ARCHIVE / "etf_core_cash_20261118/breadth/breadth.csv"
     daily = {}
     for row in rows(archive):
@@ -59,7 +59,23 @@ def archived_breadth_series(outputs, start, day):
             continue
         daily[row["date"]] = dict(date=row["date"], members=members, valid=valid, above=above,
                                   percent=round(100 * above / valid, 4))
-    return str(archive), [daily[d] for d in sorted(daily)]
+    sources = [str(archive)] if daily else []
+    if config:
+        directory = config.parent.parent / tomllib.loads(config.read_text(encoding="utf-8"))["paths"]["data_dir"]
+        calendar = directory / "calendars/day.txt"
+        if calendar.is_file():
+            dates = calendar.read_text().split()
+            lo, hi = bisect_left(dates, start), bisect_right(dates, day)
+            if limit:
+                lo = max(lo, hi - limit)
+            for i in range(lo, hi):
+                if dates[i] not in daily:
+                    row = _qlib_breadth(directory, dates[i], i + 1)
+                    if row:
+                        daily[dates[i]] = row
+                        if row["source"] not in sources:
+                            sources.append(row["source"])
+    return " / ".join(sources) or str(archive), [daily[d] for d in sorted(daily)]
 
 
 def archived_market_context(outputs, config, start, day):

@@ -1,8 +1,8 @@
 """Local dashboard access to the existing ETF commands and stored reports."""
 from contextlib import closing
-from datetime import date, datetime, time, timedelta
+from datetime import date
 import os
-from pathlib import Path
+from quantumn.runtime import ROOT, interpreter
 import re
 import sqlite3
 import subprocess
@@ -13,16 +13,17 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from quantumn.data.etf_research import INDEX, ARCHIVE, SHANGHAI
+from quantumn.data.etf_research import INDEX, ARCHIVE
+from quantumn.data.etf_sessions import CALENDAR, last_closed, market_cache
 from quantumn.reporting.etf_research import export_run
 
 
-ROOT = Path(__file__).resolve().parents[3]
 Feed = Literal["tencent", "eastmoney", "baostock", "funddata", "tushare", "finnhub", "alpha-vantage"]
 
 
 class ETFRequest(BaseModel):
-    mode: Literal["daily", "deep", "evidence", "review", "compare", "products"]
+    question: str = Field(default="", max_length=1200)
+    mode: Literal["daily", "deep", "evidence", "review", "compare", "products", "sync"]
     ticker: Literal["588170", "588060", "515050"] = "588170"
     day: date
     start: date | None = None
@@ -32,21 +33,11 @@ class ETFRequest(BaseModel):
     risk_rounds: int = Field(default=1, ge=1)
 
 
-def interpreter(name, variable):
-    override = os.environ.get(variable)
-    candidate = Path(override) if override else Path(sys.prefix).parent / name / (
-        "python.exe" if os.name == "nt" else "bin/python")
-    if not candidate.is_file():
-        raise ValueError(f"找不到 {name} 解释器，请设置 {variable} 后重启网页服务。")
-    return str(candidate)
-
-
 def latest_day():
-    now = datetime.now(SHANGHAI)
-    return now.date() - timedelta(days=now.time() < time(15))
+    return date.fromisoformat(last_closed())
 
 
-def etf_router(outputs, jobs):
+def etf_router(outputs, jobs, handlers=None):
     router = APIRouter(prefix="/api/etf")
     database = outputs / "etf_research/reports.sqlite3"
 
@@ -59,7 +50,15 @@ def etf_router(outputs, jobs):
 
         frozen = available("etf_forward_v1/sessions")
         rebuilt = available("etf_rebuilt/plans") - frozen
-        return {"tickers": list(INDEX), "indices": INDEX, "latest": latest, "default_day": max(frozen) if frozen else latest,
+        cache = market_cache(outputs)
+        recorded = frozen | rebuilt
+        missing = [d for d in CALENDAR.read_text().split() if "2026-11-19" <= d <= latest.isoformat() and d not in recorded]
+        return {"tickers": list(INDEX), "indices": INDEX, "latest": latest, "default_day": latest,
+                "market_day": max(cache["sessions"], default=None), "frozen_day": max(frozen, default=None),
+                "missing_dates": missing, "warnings": cache.get("warnings", []),
+                "nav_days": {c:max(rows, default=None) for c, rows in cache["nav"].items()},
+                "index_days": {c:max(rows, default=None) for c, rows in cache["tracking_index"].items()},
+                "minute_day": max(cache["minutes"], default=None),
                 "plan_dates": sorted(frozen | rebuilt), "reconstructed_dates": sorted(rebuilt)}
 
     @router.get("/reports")
@@ -106,7 +105,11 @@ def etf_router(outputs, jobs):
         if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.\-]{0,19}", s) for s in req.overseas):
             raise HTTPException(400, "请检查海外公司代码。")
         try:
-            if req.mode == "products":
+            if req.mode == "sync":
+                if outputs != (ROOT / "outputs").resolve():
+                    raise ValueError("收盘同步使用项目原始三账户目录，当前输出目录与冻结账户不一致")
+                cmd = [interpreter("qutumn-qlib", "RD_QLIB_PYTHON"), str(ROOT/"scripts/sync_etf_data.py")]
+            elif req.mode == "products":
                 cmd = [interpreter("quantum-test", "ETF_PRODUCT_PYTHON"), str(ROOT/"scripts/extract_etf_products.py"),
                        "--archive", str(outputs/ARCHIVE/"etf_three_way_20261117")]
             elif req.mode == "compare":
@@ -121,6 +124,8 @@ def etf_router(outputs, jobs):
                 for symbol in req.overseas:
                     cmd.extend(["--overseas", symbol])
                 if req.mode == "deep":
+                    if req.question:
+                        cmd.append("--question=" + req.question)
                     cmd.extend(["--debate-rounds", str(req.debate_rounds), "--risk-rounds", str(req.risk_rounds)])
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
@@ -137,7 +142,7 @@ def etf_router(outputs, jobs):
             if req.mode in ("daily", "deep", "evidence") and not ids:
                 raise ValueError("任务结束，但未返回研究记录编号。")
             message = "已生成"
-            if req.mode == "products":
+            if req.mode in ("products", "sync"):
                 message = process.stdout.strip()
             elif req.mode == "review":
                 notes = [line for line in process.stdout.splitlines() if not line.startswith("复盘记录 ")]
@@ -148,4 +153,6 @@ def etf_router(outputs, jobs):
                     "message": message}
         return jobs.submit_task(run)
 
+    if handlers is not None:
+        handlers["trading"] = start
     return router

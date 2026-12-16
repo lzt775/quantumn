@@ -15,7 +15,7 @@
 <body>
   <header class="workspace-bar">
     <a class="brand" href="/" aria-label="Quantumn 首页"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><strong>QUANTUMN</strong></a>
-    <nav aria-label="研究工作区"><a href="/">因子实验台</a><a href="/etf" aria-current="page">ETF 研究</a><a href="/rd">RD 实验室</a></nav>
+    <nav aria-label="研究工作区"><a href="/">因子实验台</a><a href="/etf" aria-current="page">ETF 研究</a><a href="/rd">RD 实验室</a><a href="/tools">工具中心</a></nav>
     <div class="environment"><span class="live-indicator"><span></span>本地研究环境</span></div>
   </header>
   <div class="app-shell">
@@ -27,6 +27,7 @@
             <option value="daily">收盘日报</option><option value="deep">深度归因</option>
             <option value="evidence">数据检查</option><option value="review">到期观点复盘</option>
             <option value="compare">策略与观点对照</option><option value="products">更新 ETF 季报资料</option>
+            <option value="sync">同步三只 ETF 收盘数据</option>
           </select></label>
           <p class="hint" id="mode-help"></p>
           <label id="ticker-field">研究标的<select id="ticker"></select></label>
@@ -60,6 +61,7 @@
     <main class="main-content" id="results">
       <div class="page-content">
         <div class="page-heading"><div><h1>ETF 研究工作台</h1><p>按标的查阅历史报告，核对行情、基金季报与研究观点。</p></div></div>
+        <p class="hint" id="data-status" role="status"></p>
         <div class="reading">
           <section class="panel library">
             <div class="section-head"><h2>历史报告</h2><button class="ghost-button" id="refresh">刷新</button></div>

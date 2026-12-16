@@ -12,7 +12,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
-FORK = Path(os.getenv("TRADINGAGENTS_CN_ROOT", ROOT.parent / "TradingAgents-CN"))
+FORK = Path(os.getenv("TRADINGAGENTS_CN_ROOT", ROOT / "engines/trading"))
 
 
 class ModelEndpoint(BaseHTTPRequestHandler):

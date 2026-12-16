@@ -279,7 +279,16 @@ def feed_result(bundle, args):
             continue
         if symbol and key.split("/")[-1] != symbol:
             continue
-        data[key] = value[-20:] if isinstance(value, list) else value
+        data[key] = value if feed in ("funddata", "tencent") or not isinstance(value, list) else value[-20:]
+    if feed == "funddata" and bundle.get("ticker"):
+        ticker = bundle["ticker"]
+        for name, key in (("tracking_index", "csindex/" + INDEX[ticker]), ("nav", "eastmoney/nav/" + ticker)):
+            if symbol and key.split("/")[-1] != symbol:
+                continue
+            rows = {r["date"]: r for r in data.get(key, [])}
+            rows.update({r["date"]: r for r in bundle.get(name, [])})
+            if rows:
+                data[key] = [rows[d] for d in sorted(rows)]
     news = []
     for row in bundle.get("news", []):
         source = row.get("source", "").lower()
