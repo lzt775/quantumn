@@ -55,6 +55,8 @@ class ModelEndpoint(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
+        if hasattr(self.server, "analyst_answer"):
+            answer["choices"][0]["message"]["content"] = self.server.analyst_answer
         self.wfile.write(json.dumps(answer).encode())
 
     def log_message(self, *args):

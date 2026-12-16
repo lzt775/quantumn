@@ -450,11 +450,26 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             return dict(brief, trading_proposal=proposal["idea"])
 
         def supplement_round(brief):
+            from quantumn.orchestration.delegation import analyst_spec, delegate
             record = meta["research_rounds"][-1]
             prior = batch_source["research_rounds"][0] if batch_source and brief["round"] == 1 else None
+            brief["tools"] = dict(catalog, ask_analyst=analyst_spec(brief.get("funds")))
+            if prior and prior.get("delegations"):
+                record["delegations"] = list(prior["delegations"])
+
+            def lookup(queries):
+                return query_tools(queries, catalog, round_record=record, **tool_inputs)
+
+            def run_team(request, execute, observe):
+                meta["stage"] = "Trading 定向补查 · " + request["assigned_analyst"]
+                save()
+                return trading_team(trading_python, fork, partner, request, execute, observe)
 
             def execute_queries(queries):
-                return query_tools(queries, catalog, round_record=record, **tool_inputs)
+                if not any(q["tool"] == "ask_analyst" for q in queries):
+                    return lookup(queries)
+                return [dict(request=q, result=delegate(q, brief, record, run_team, lookup, evidence_digest, save))
+                        if q["tool"] == "ask_analyst" else lookup([q])[0] for q in queries]
 
             meta["stage"] = "RD 根据 Trading 分析选择查数工具"
             save()

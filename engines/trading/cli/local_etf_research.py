@@ -821,7 +821,9 @@ def main():
             bundle = dict(ticker=request.get("ticker") or request["market"], as_of=request["cutoff"],
                           news=[], research={k:v for k,v in request.items() if k != "tools"})
             try:
-                result = analyze(bundle, "deep", complete, quant_tools=toolkit)
+                assigned = request.get("assigned_analyst")
+                result = analyze(bundle, "deep", complete, quant_tools=toolkit,
+                                 rebuild_analysts=[assigned] if assigned else ())
             except Exception as exc:
                 reason = type(exc).__name__
                 if isinstance(exc, (RoleReplyError, ManagerAbstained)):

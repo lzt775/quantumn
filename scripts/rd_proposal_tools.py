@@ -89,6 +89,8 @@ def citation(row):
 
 def compact_result(result):
     """One representation for the Trading handoff, RD planner and hypothesis author."""
+    if result.get("kind") == "analyst_opinion":
+        return result
     if result.get("summarized") or "receipt_page" in result or "row_page" in result:
         return result
     data = result.get("result", result)
@@ -265,6 +267,9 @@ def choose_rd_queries(context, backend, observe):
         '证据充分时返回 {"queries":[],"evidence_ids":["所用编号"],"reason":"哪些事实支持进入实验"}，'
         "无可跟进线索也可以返回空数组。证据列表仅列出部分查询记录。")
     available = context.get("tools", {})
+    if "ask_analyst" in available:
+        instruction += ("已有回执存在矛盾或异常需要专业解释时，可用 ask_analyst 指定 role 与 question，"
+                        "用 evidence_ids 传入需要复核的原始回执编号。能直接查数时自行查数。意见不能替代原始回执。")
     if "read_evidence" in available:
         instruction += " 用 read_evidence 按 evidence_id 查原文，逐日字段按 series 和 fields 取行，用 next_row_offset 继续。"
     if "lookup_filing" in available:
@@ -324,7 +329,7 @@ def auction_query(query, catalog):
 
 def usable_receipt(entry):
     """A diagnostic or a page of a receipt cannot substantiate a new market observation."""
-    if entry["request"]["tool"] == "read_evidence":
+    if entry["request"]["tool"] in ("read_evidence", "ask_analyst"):
         return False
     result = entry.get("result")
     if not isinstance(result, dict) or not result:
@@ -364,6 +369,8 @@ def collect_evidence(brief, choose, execute, *, search_log=None, on_batch=None, 
                       for fact in d.get("facts", []) if fact["id"].partition(":")[0] in shared_ids}
     seen = {request_key(auction_query(entry["request"], available), fund) for entry in audit}
     for batch in range(completed_batches + 1, 7):
+        shared_ids = [row["evidence_id"] for row in brief.get("observations", [])
+                      if row.get("evidence_id") and usable_receipt(row)]
         if search_log is not None:
             search_log["planning_batches"] = batch
         context = dict(brief, prior_tool_results=prompt_evidence(audit)) if audit else brief
