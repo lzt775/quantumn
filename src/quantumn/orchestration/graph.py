@@ -32,23 +32,26 @@ def graph(root, req, submit, progress):
         todo, notes = state["pending"].copy(), state["findings"].copy()
         if not rows:
             notes.append(f"{symbol} {TOOLS[key].title}未获得可用数据，详见渠道记录")
-        if key == "holdings" and rows and state["plan"]["drill"]:
+        parent = "holdings" if "holdings" in state["plan"]["tools"] else "weights"
+        if key == parent and rows and state["plan"]["drill"]:
             latest = max(row["date"] for row in rows)
+            field = "weight_pct" if key == "weights" else "占净值比例"
             candidates = sorted((r for r in rows if r["date"] == latest),
-                                key=lambda r: float(r.get("占净值比例") or 0), reverse=True)
+                                key=lambda r: float(r.get(field) or 0), reverse=True)
             targets = set()
             follow = state["plan"]["follow"]
             for row in candidates:
                 if len(targets) >= state["plan"]["drill"]:
                     break
-                code = str(row["股票代码"]).zfill(6)
+                code = row["symbol"][2:] if key == "weights" else str(row["股票代码"]).zfill(6)
                 if not code.isdigit() or code=="000000" or not code.startswith(("60","68","00","30")):
                     continue
                 target = resolve(("SH" if code.startswith("6") else "SZ")+code)
                 if target not in targets:
                     targets.add(target)
                     todo.extend((tool,target) for tool in follow)
-            notes.append(f"按 {latest} 持仓权重选取 {len(targets)} 只沪深股票。季度末不代表公告日，仅用于回溯调查。")
+            basis = "指数权重" if key == "weights" else "持仓权重"
+            notes.append(f"按 {latest} {basis}选取 {len(targets)} 只沪深股票。数据日期不代表公告日，仅用于回溯调查。")
         if key=="daily" and any(r.get("basis_warning") for r in rows):
             notes.append(f"{symbol} 场内价格存在跳变，暂不计算不复权区间涨跌幅。")
         elif key in ("daily","local","nav","qfq","hfq","us_daily") and len(rows)>1:

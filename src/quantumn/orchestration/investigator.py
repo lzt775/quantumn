@@ -74,7 +74,7 @@ class Workspace:
 
     def register(self, key, packet):
         self.receipts[key] = packet
-        if packet["tool"] in ("members","holdings"):
+        if packet["tool"] in ("members","holdings","weights"):
             for row in packet["rows"]:
                 code = str(row.get("股票代码",""))
                 if code.isdigit():

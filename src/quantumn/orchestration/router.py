@@ -112,7 +112,12 @@ def plan(req):
     }
     keys = list(dict.fromkeys(req.tools or [k for k,v in choices.items() if re.search(v,q,re.I)]))
     if not req.tools:
-        if not index:
+        if (index or (fund and re.search("指数|跟踪|成分", q))) and "权重" in q:
+            keys = [k for k in keys if k != "members"]
+            keys.append("weights")
+        if not index or "weights" in keys:
+            if re.search("客户|供应商|上游|下游|产业链", q):
+                keys.append("counterparties")
             if re.search("行业|产业链|同行",q):
                 keys.append("industry")
             if re.search("主营|业务构成|产业链|产品收入",q):
@@ -144,15 +149,16 @@ def plan(req):
     if any(k not in TOOLS for k in keys):
         raise ValueError("不支持的工具")
     follow = []
-    if fund:
-        follow = [k for k in keys if k in ("news","industry","business","income","balance","cashflow")]
+    if fund or (index and "weights" in keys):
+        follow = [k for k in keys if k in ("news","industry","business","counterparties","income","balance","cashflow")]
         if follow:
-            keys = list(dict.fromkeys("holdings" if k in follow else k for k in keys))
+            parent = "weights" if "weights" in keys and "holdings" not in keys else "holdings"
+            keys = list(dict.fromkeys(parent if k in follow else k for k in keys))
         elif mode=="analysis" and not req.tools:
             follow = ["news"]
     steps = [TOOLS[k].title for k in keys]
     if follow and req.depth:
-        steps.append(f"前 {req.depth} 只沪深持仓 · " + "、".join(TOOLS[k].title for k in follow))
+        steps.append(f"前 {req.depth} 只沪深股票 · " + "、".join(TOOLS[k].title for k in follow))
     return dict(**base, engine="tools", tools=keys, steps=steps, follow=follow,
                 drill=req.depth if follow else 0,
                 note="程序查数和统计，不调用模型。仅展示可核对的观察，不判断因果。")

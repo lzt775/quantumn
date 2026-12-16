@@ -21,6 +21,8 @@ class Tool:
 
 
 TOOLS = {
+    "weights": Tool("指数权重快照", "SH000300", ("csindex","weight_archive"), "中证公开文件及逐期归档，仅列区间内已有快照。支持 CSI950125 等指数或已映射 ETF。日期为权重日，无法证明当日可见。"),
+    "counterparties": Tool("主要客户与供应商", "SH600900", ("ths",), "按报告期筛选，销售与采购分别统计。名称照录，未匹配证券代码，不代表报告期末已公开。"),
     "daily": Tool("日线行情", "SH600519", ("tencent", "eastmoney"), "在线不复权；自动模式按交易日补缺。"),
     "us_daily": Tool("美股日线","NVDA",("sina",),"美元、不复权、美国交易日。不能把同日美国收盘价用于 A 股开盘决策。"),
     "industry": Tool("公司行业归属","SH688012",("cninfo",),"按截止日为每套分类标准保留最近一条变更。日期为变更日，不保证当时已披露或该标准仍在维护。"),
@@ -68,13 +70,19 @@ def normalize(value, *, us=False):
 
 
 def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
-    symbol = normalize(symbol,us=tool=="us_daily")
+    if tool == "weights" and re.fullmatch(r"CSI[0-9]{6}", symbol.strip().upper()):
+        symbol = symbol.strip().upper()
+    else:
+        symbol = normalize(symbol,us=tool=="us_daily")
     spec = TOOLS.get(tool)
     if not spec or (source != "auto" and source not in spec.sources):
         raise ValueError("工具或数据渠道不匹配")
     start, end = (date.fromisoformat(d).isoformat() for d in (start, end))
     if start > end:
         raise ValueError("开始日期不能晚于截止日")
+    if tool == "weights":
+        from quantumn.data.relationships import weight_history
+        return weight_history(root, symbol, start, end, source, spec.note, refresh)
     if tool == "members" and symbol not in POOLS:
         raise ValueError("本地成分库支持 " + "、".join(POOLS))
     if tool == "shares":
@@ -88,7 +96,7 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
         raise ValueError("请使用沪深上市基金代码")
     if tool=="premium":
         return premium(root,symbol,start,end,refresh)
-    if tool in ("disclosures", "income", "balance", "cashflow", "news","industry","business") and not symbol.startswith(
+    if tool in ("disclosures", "income", "balance", "cashflow", "news","industry","business","counterparties") and not symbol.startswith(
             ("SH60", "SH68", "SZ00", "SZ30")):
         raise ValueError("请使用沪深 A 股代码")
     warnings, attempts, records = [], [], []
@@ -147,7 +155,7 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
                         if row["date"]<=right:
                             latest[row["分类标准编码"]] = row
                     raw = list(latest.values())
-                if tool in ("us_daily","business","cn_cpi","cn_ppi","cn_pmi") and raw:
+                if tool in ("us_daily","business","counterparties","cn_cpi","cn_ppi","cn_pmi") and raw:
                     first,last = min(r["date"] for r in raw),max(r["date"] for r in raw)
                     attempt["returned_range"] = [first,last]
                     outside = right < first or left > last
@@ -239,6 +247,11 @@ def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
             if abs(row["close"]/prev["close"]-1)>0.30:
                 row["basis_warning"] = True
                 warnings.append(f"{row['date']} 相邻收盘价变化超过 30%，请核对拆分或缺日，区间分析可查复权日线。")
+    if tool == "counterparties" and records:
+        extra["identity_counts"] = {kind: sum(r["identity"] == kind for r in records)
+                                    for kind in ("列明名称", "匿名", "待核对")}
+        if not extra["identity_counts"]["列明名称"]:
+            warnings.append("该区间没有可明确识别的交易对手名称，仅供分析集中度。")
     if tool=="flows" and any(r["net_subscriptions"] is None for r in records):
         warnings.append("部分日期仅有规模，不含申赎明细。")
     missing = sorted(expected.difference(r["date"] for r in records))

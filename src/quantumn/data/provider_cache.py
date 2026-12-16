@@ -9,7 +9,7 @@ import subprocess
 from .etf_sessions import SHANGHAI
 
 # These adapters return full series, independent of the requested date range.
-FULL = {"cn_cpi", "cn_ppi", "cn_pmi", "business", "us_daily", "industry",
+FULL = {"counterparties", "cn_cpi", "cn_ppi", "cn_pmi", "business", "us_daily", "industry",
         "income", "balance", "cashflow", "flows"}
 CACHEABLE = FULL | {"treasury", "holdings", "disclosures", "daily", "qfq", "hfq", "nav", "news","minutes"}
 
@@ -18,7 +18,7 @@ def cache_key(tool, symbol, start, end, source):
     if tool.startswith("cn_") or tool=="treasury":
         symbol = "*"
     window = [] if tool in FULL else [start[:4]] if tool in ("treasury","holdings") else [start,end]
-    return json.dumps([1,source,tool,symbol,*window])
+    return json.dumps([2 if tool == "counterparties" else 1,source,tool,symbol,*window])
 
 
 def retrieve(root, tool, symbol, start, end, source, load, attempt, refresh=False):

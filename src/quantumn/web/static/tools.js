@@ -3,8 +3,9 @@ const form = document.querySelector('form');
 const names = {archive:'本地事件档案',fed:'美联储',treasury:'美国财政部',sse:'上交所',qlib:'本地 Qlib', tencent:'腾讯财经', eastmoney:'东方财富', sina:'新浪财经', cninfo:'巨潮资讯'};
 const statuses = {success:'查询成功',partial:'覆盖不完整',outside_coverage:'超出覆盖',no_match:'无匹配记录',
   unavailable:'渠道异常',permission_denied:'无权限',rate_limited:'渠道限流'};
-Object.assign(names,{szse:'深交所',wscn:'华尔街见闻',paired:'收盘与净值配对'});
-const fields = {symbol:'证券代码',date:'日期',time:'时间',open:'开盘',high:'最高',low:'最低',close:'收盘',
+Object.assign(names,{csindex:'中证指数',weight_archive:'权重归档',ths:'同花顺',szse:'深交所',wscn:'华尔街见闻',paired:'收盘与净值配对'});
+const fields = {index_code:'指数代码',weight_pct:'权重（%）',name:'成分名称',relation:'关系',reported_name:'来源名称',
+  identity:'名称识别',amount_text:'销售或采购额（元）',ratio_pct:'占比（%）',symbol:'证券代码',date:'日期',time:'时间',open:'开盘',high:'最高',low:'最低',close:'收盘',
   premium_pct:'折溢价率（%）',nav_source:'净值来源',
   currency:'币种',reference_month:'统计月份',cpi_yoy_pct:'CPI 同比（%）',cpi_mom_pct:'CPI 环比（%）',
   ppi_yoy_pct:'PPI 同比（%）',ppi_index:'PPI 指数',manufacturing_pmi:'制造业 PMI',nonmanufacturing_pmi:'非制造业 PMI',
@@ -114,6 +115,8 @@ form.onsubmit=async e=>{
     $('status').textContent=statuses[result.status]||result.status;
     $('info').textContent=result.count+' 条记录  ·  '+result.window.join(' 至 ')+'  ·  获取于 '+result.obtained_at+'\n'+result.note;
     $('alerts').textContent=result.warnings.join('\n');
+    if(result.quality) $('info').textContent += result.quality.map(q=>'\n'+q.date+' · '+q.count+' 只成分 · 权重合计 '+q.total_pct+'%').join('');
+    if(result.identity_counts) $('info').textContent += '\n'+Object.entries(result.identity_counts).map(([k,n])=>k+' '+n+' 条').join(' · ');
     const mismatches = Object.entries(result.close_discrepancies||{});
     if(mismatches.length){
       const details=document.createElement('details');

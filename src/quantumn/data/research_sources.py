@@ -139,6 +139,9 @@ def fund_announcements(code, start, end):
 
 
 def fetch(root, tool, symbol, start, end, source):
+    if tool == "counterparties":
+        from .relationships import counterparties
+        return counterparties(symbol)
     if tool.startswith("cn_"):
         from .macro import china_series
         return list(china_series(tool))
