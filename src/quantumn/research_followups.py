@@ -455,7 +455,13 @@ def next_lead(entries, available, fund, role):
         data = result.get("result", result)
         candidates = []
         if name == "market_query" and not day:
+            if role and entry.get("roles") and role not in entry["roles"]:
+                continue
             for hint in result.get("followups", []):
+                if role=="sector" and hint["tool"] not in ("industry","business","counterparties"):
+                    continue
+                if role in ("financials","fundamentals_analyst_v2") and hint["tool"] not in ("disclosures","income","balance","cashflow"):
+                    continue
                 params = dict(dataset=hint["tool"], symbol=hint["symbol"])
                 params.update({k:args[k] for k in ("start","end") if args.get(k)})
                 candidates.append(("market_query", params, hint["reason"]))

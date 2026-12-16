@@ -70,7 +70,9 @@ def delegate(query, brief, record, run_team, lookup, digest, save):
         refs = [q["evidence_id"] for q in task["queries"]]
         if status in ("facts_only", "unavailable"):
             return dict(gap="分析师未形成补查意见，已保留工具记录", status=status, receipt_ids=refs)
-        return dict(kind="analyst_opinion", role=role, report=report, status=status, receipt_ids=refs)
+        return dict(kind="analyst_opinion", role=role, report=report, status=status, receipt_ids=refs,
+                    assessment=delivery.get("assessment"), pending=delivery.get("pending",[]),
+                    handoffs=delivery.get("handoffs",[]))
     except RuntimeError as exc:
         task.update(status="failed", error=str(exc))
         return {"gap":str(exc)}

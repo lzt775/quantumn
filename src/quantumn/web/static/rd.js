@@ -786,6 +786,23 @@ function renderProgress(run, live) {
         state.dataset.status = status;
         title.append(node("h3", roleNames[role] || role), state);
         d.replaceChildren(title);
+        const assessment = delivery?.assessment;
+        if (assessment) {
+          const descriptions = {
+            linked:"已关联 " + assessment.sources.length + " 份有数据的原始回执，仍需核对解释",
+            coverage_only:"引用只反映查询缺口，不能据此确认市场事实",
+            page_only:"只引用了分页记录，需核对原始回执",
+            unlinked:"未关联原始回执，按角色意见阅读",
+            facts_only:"仅有工具返回，尚无独立研判",
+            unavailable:"未形成有效意见，请查看未完成原因",
+            abstained:"研究经理主动弃权，未提交候选",
+          };
+          if (descriptions[assessment.state]) d.append(node("p", descriptions[assessment.state], "role-output-types"));
+          if (assessment.repeated_with?.length) {
+            const peers = assessment.repeated_with.map(r=>roleNames[r] || r).join("、");
+            d.append(node("p", "有小节与"+peers+"正文相同，核对时请勿重复计入。", "role-output-types"));
+          }
+        }
         const sections = delivery?.sections || [];
         if (sections.length) {
           const totals = new Map();

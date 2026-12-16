@@ -175,6 +175,10 @@ def planner_prompt(context, limit):
         per_role = room // len(statuses)
         for role, delivery in deliveries.items():
             summary = statuses[role]
+            if delivery.get("assessment"):
+                summary["assessment"] = delivery["assessment"]["state"]
+                if delivery["assessment"].get("repeated_with"):
+                    summary["repeated_with"] = delivery["assessment"]["repeated_with"]
             summary["fact_count"] = len(delivery.get("facts", []))
             summary["pending_count"] = len(delivery.get("pending", []))
             for field, values in (
@@ -278,7 +282,10 @@ def hypothesis_handoff(brief, rd_queries):
         context["receipt_index"][prefix] = [entry["evidence_id"] for entry in records]
     packet = planner_prompt(context, 24000)
     return ("\n根据经理提案、角色意见和已核对的证据提出可检验假设，说明采纳或修订了什么，引用证据编号。"
-            "按角色已交付的小节使用证据。complete 表示角色完成职责，observation 是观察，hypothesis 和移交给 RD 的 handoffs 仍待检验。"
+            "complete 只表示完成交稿。assessment 中 linked 仅说明可追溯，必须核对实际内容。"
+            "repeated_with 标记重复小节，不能按发言人数累加证据强度。"
+            "coverage_only 只说明查询缺口，unlinked 为未关联原始证据，page_only 需回查原始回执。"
+            "observation 是观察，hypothesis 和移交给 RD 的 handoffs 仍待检验。"
             "partial 保留通过核验的小节，facts_only 的历史记录可能含观察，请查看 sections。"
             "优先核对 rd_search.relied_on 指向的原始证据及未解决事项。列清哪些变量在决策时可得、哪些只作为训练标签，"
             "按实际输入提出预测方向、对照和证伪条件。候选的分组表现需等训练或回测后评价。"
@@ -292,6 +299,8 @@ def choose_rd_queries(context, backend, observe):
         '你是 RD 研究员。用目录中的工具核对 Trading 提案。只返回 {"queries":[{"tool":"工具名","arguments":{}}]}。'
         "从已交付的观察、经理提案与各角色 handoffs 选择当前需要验证的主张，确定对应的标的、训练时段和字段。"
         "先核对已有回执的字段和实际日期覆盖；要比较分组时用同一日的配对数据。只用目录中的工具和参数。"
+        "经理提案与角色意见是待检验主张。优先检查提案引用的原始数据、反方证据及角色未解决的交接项。"
+        "查询无结果只限制对应解释，不能用它证明事件不存在或候选有效。"
         "已有可用回执可按编号引用，确有缺口才查询，每批最多四项。"
         '证据充分时返回 {"queries":[],"evidence_ids":["所用编号"],"reason":"哪些事实支持进入实验"}，'
         "无可跟进线索也可以返回空数组。证据列表仅列出部分查询记录。")

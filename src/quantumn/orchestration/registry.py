@@ -9,7 +9,7 @@ class Specialist:
     trading: str
     fund_order: int
     stock_order: int | None
-    deep: bool = False
+    deep: bool = True
 
 
 SPECIALISTS = (
@@ -19,10 +19,10 @@ SPECIALISTS = (
                "news_analyst_v2", 2, 2, True),
     Specialist("filings", "核对持仓、净值、公司财务及公告。分清报告期、公告日和修订日。",
                "financials", 5, 1, True),
-    Specialist("index", "核对成分与样本覆盖。","index", 3, 3),
-    Specialist("sector", "核对行业对照与持仓暴露。","sector", 4, 4),
-    Specialist("sentiment", "核对情绪及市场广度。","sentiment", 6, 5),
-    Specialist("fund", "核对基金产品、净值与跟踪偏差。","etf_analyst_v2", 0, None),
+    Specialist("index", "区分跟踪指数、宽基与研究股票池，按共同日期比较，说明样本覆盖。","index", 3, 3),
+    Specialist("sector", "沿持仓或成分下钻到行业、主营及客户供应商。区分匿名披露和已核实的主体关系。","sector", 4, 4),
+    Specialist("sentiment", "用上涨家数、分母、市场广度或其他明确代理检验市场情绪，说明代表性限制。","sentiment", 6, 5),
+    Specialist("fund", "核对基金价格和净值、份额与申赎。只比较同日同口径数据。","etf_analyst_v2", 0, None),
 )
 
 
@@ -35,4 +35,5 @@ def analysts(fund, deep=True):
 
 
 def deep_specialists():
-    return {s.name:s.task for s in SPECIALISTS if s.deep}
+    from .professional import guidance
+    return {s.name:s.task + guidance(s.trading, joint=False, datasets_only=True) for s in SPECIALISTS if s.deep}

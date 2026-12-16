@@ -101,8 +101,10 @@ def build_planner(tools, instructions, model_factory=build_model, saver=None):
     team = [dict(name=k,description=v,system_prompt=instructions+"\n"+v,
                  tools=tools,model=model_factory(k)) for k,v in deep_specialists().items()]
     return create_deep_agent(model=model_factory("planner"),tools=tools,backend=StateBackend(),
-        system_prompt=instructions+"\n先用 write_todos 规划调查。独立问题可以并行调用 task 分派专业调查。"
-        "按回执查证分歧，发现缺口先补查，最后区分已证实事实、推测和待验证问题。",
+        system_prompt=instructions+"\n先用 write_todos 规划调查。按问题选择专家。独立问题可以并行调用 task。"
+        "每项委派注明标的、日期、要核对的争议和已有回执，不重复委派同一调查。"
+        "要求专家交回结论、原始回执编号、反例和未查明事项。先核对来源与时间再采纳结论。"
+        "发生分歧时按同日口径复查，最后区分已证实事实、推测和待验证问题。",
         subagents=team,checkpointer=saver,middleware=[TodoListMiddleware()])
 
 

@@ -116,7 +116,7 @@ def packet_for_role(context):
     packet["upstream"] = {k:clip(v, size) for k,v in context.get("upstream", {}).items()}
     if context.get("upstream_deliveries"):
         packet["upstream_deliveries"] = {
-            role: dict(status=d["status"], pending=d["pending"][-2:], handoffs=d.get("handoffs", []),
+            role: dict(status=d["status"], assessment=d.get("assessment",{}), pending=d["pending"][-2:], handoffs=d.get("handoffs", []),
                        sections=[{"kind":s["kind"], "text":clip(s["text"], 450),
                                   "evidence_ids":s["evidence_ids"]} for s in d["sections"][-3:]],
                        facts=d["facts"][:2])
@@ -149,14 +149,16 @@ def packet_for_role(context):
             index.setdefault(tool, []).append(key)
     packet["receipt_ids_by_tool"] = index
     for entry in reversed(context.get("evidence", [])):
-        if room == 0 and entry["tool"] != "read_evidence":
+        requested = entry["tool"] in ("read_evidence","market_page","market_original")
+        if room == 0 and not requested and entry["tool"] != "market_query":
             continue
         key = entry["id"]
         summary = shared.get(key, {})
         result = entry.get("result", {})
+        structured = requested or entry["tool"] == "market_query"
         item = dict(id=key, request=summary.get("request", entry["tool"]), coverage=summary.get("coverage", {}),
-                    result=result if entry["tool"] == "read_evidence" else clip(result, min(room, size)))
-        if entry["tool"] == "read_evidence" or len(dump(item)) <= room:
+                    shared=entry.get("shared",False), result=result if structured else clip(result, min(room, size)))
+        if structured or len(dump(item)) <= room:
             selected.append(item)
             room = max(0, room - len(dump(item)))
     packet["recent_role_queries"] = selected
@@ -193,7 +195,7 @@ def join_continuation(draft, text):
 
 def receipt_retry_messages(role, packet, feature_timing=""):
     """Recover an analyst's first section from one attributable observation."""
-    recent = packet["recent_role_queries"]
+    recent = [item for item in packet["recent_role_queries"] if not item.get("shared")]
     if not recent:
         return None
     own_ids = {r["id"] for r in recent}
@@ -332,7 +334,8 @@ def _quant_reply(endpoint, headers, model, options, system, role, evidence, spec
             "\n按本角色职责用中文简明交稿，允许短句、列表和公式。证据不足时说明查询范围或缺口。")
         if manager:
             system_text += ('交稿仅返回JSON。提出假设用 {"decision":"propose","hypothesis":"可计算假设",'
-                            '"control":"可执行对照","falsifier":"证伪条件"}，'
+                            '"control":"可执行对照","falsifier":"证伪条件","evidence_ids":["实际的E-编号"]}，'
+                            '仅引用支持提案的原始回执。保留关键争议，证据不足请明确指出。'
                             '依据不足用 {"decision":"abstain","reason":"理由"}。')
             if gap_ticker:
                 system_text += (f"本实验只调整 {gap_ticker} 高开日的机动仓。hypothesis 写出标的、"
@@ -458,6 +461,11 @@ def _quant_reply(endpoint, headers, model, options, system, role, evidence, spec
                         continue
                     reason = "交稿"
                     proposal = f"假设：{data['hypothesis']}\n对照：{data['control']}\n证伪条件：{data['falsifier']}"
+                    ids = data.get("evidence_ids")
+                    if isinstance(ids,list):
+                        ids = list(dict.fromkeys(k.strip().strip("[]") for k in ids if isinstance(k,str) and k.strip()))
+                        if ids:
+                            proposal += "\n依据：" + " ".join(f"[{k}]" for k in ids)
                     if gap_ticker:
                         proposal += f"\n实验固定对照：{gap_ticker} 按相同时点、底仓与费用比较原组合及逢高开减仓账户。"
                     return proposal
