@@ -12,9 +12,51 @@ function typeset(tex, display, original) {
   return box;
 }
 
+// A task can contain a primary equation, auxiliary definitions and parameter notes.
+// Each expression has its own delimiters. Escaped dollars denote fields inside TeX.
+function formulaParts(source) {
+  const parts = [];
+  const math = /\$\$((?:\\.|(?!\$\$)[^\\])+?)\$\$|\\\[([\s\S]*?)\\\]|\\\(([\s\S]*?)\\\)|\$(?![\s$])((?:\\.|[^$\\\n])+?)(?<!\s)\$(?![\w$])/g;
+  function note(raw) {
+    const clean = raw.replace(/^[\s,，;；]+|[\s,，;；]+$/g,"");
+    if(!clean)return;
+    for(const t of clean.split(/[,，;；]\s*(?=(?:[A-Za-z_]\w*|窗口)\s*=|其中|[\u4e00-\u9fff])/)){
+      const pair=t.trim().match(/^([\w]+|窗口)\s*=\s*([-+.\d]+|True|False)$/i);
+      if(pair)parts.push({type:"param",key:pair[1],value:pair[2]});
+      else if(t.trim())parts.push({type:"note",value:t.trim()});
+    }
+  }
+  let cursor=0;
+  for(const m of source.matchAll(math)){
+    note(source.slice(cursor,m.index));
+    parts.push({type:"math",value:(m[1]||m[2]||m[3]||m[4]).trim()});
+    cursor=m.index+m[0].length;
+  }
+  if(!cursor)return [{type:"math",value:source.trim()}];
+  note(source.slice(cursor));
+  return parts;
+}
+
 function factorFormula(source) {
-  const tex = source.trim().replace(/^\$\$([\s\S]+)\$\$$|^\\\[([\s\S]+)\\\]$/, "$1$2");
-  return typeset(tex, true, source);
+  const group=node("div",undefined,"formula-stack");
+  const params=node("div",undefined,"formula-params");
+  const labels={window:"窗口",window_short:"短窗口",window_long:"长窗口",min_periods:"最少样本"};
+  for(const part of formulaParts(source)){
+    if(part.type==="math"){
+      const tex=part.value.replace(/\\?\$([a-zA-Z][a-zA-Z0-9_]*)/g,(_,name)=>"\\mathrm{"+name.replaceAll("_","\\_")+"}");
+      group.append(typeset(tex,true,part.value));
+    }else if(part.type==="param"){
+      const chip=node("span",labels[part.key]||part.key);
+      chip.append(node("b",part.value));
+      params.append(chip);
+    }else{
+      const note=reportParagraph(part.value);
+      note.className="formula-note";
+      group.append(note);
+    }
+  }
+  if(params.children.length)group.append(params);
+  return group;
 }
 
 // Expressions in older reports mix Qlib fields ($high) and prose with real TeX.

@@ -70,37 +70,94 @@ function roleStatus(run, round, role) {
   return ["queued","running","paused"].includes(run.status) && !round.proposal ? "等待交稿" : "无交稿记录";
 }
 
-function roleReading(text) {
-  const box = node("div", undefined, "role-reading");
-  // Preserve the author's words and math. Split at prose boundaries, never inside a formula.
-  const paragraphs = text.split(/\n\s*\n/);
-  for (const paragraph of paragraphs) {
-    if (!paragraph.trim()) continue;
-    const pieces = paragraph.split(/(?<=。)\s*(?=(?:关键局限|局限|其[一二三四五]|因此|反证|证据|观察信号))|(?<=[；：])\s*(?=其[一二三四五])/);
-    for (const piece of pieces) {
-      const plain = piece.trim().replace(/\*\*([^*]+)\*\*/g, "$1");
-      const heading = plain.match(/^(结论|依据|证据|关键局限|局限|反证|证据不足|观察信号|证伪条件|建议|风险提示)[：:]/);
-      if (heading) box.append(node("h4", heading[1]));
-      const body = (heading ? plain.slice(heading[0].length) : plain).trim();
-      if (!body) continue;
-      if (/^[-*]\s+/m.test(body)) {
-        const [intro, ...items] = body.split(/(?:^|\n)[-*]\s+/);
-        if (intro.trim()) box.append(reportParagraph(intro));
-        const list = node("ul");
-        for (const item of items) {
-          const li = node("li");
-          li.append(reportText(item.trim()));
-          list.append(li);
-        }
-        box.append(list);
-        continue;
-      }
-      const p = reportParagraph(body);
-      if (heading?.[1] === "结论") p.classList.add("stated-conclusion");
-      if (/^其[一二三四五][，、]/.test(plain)) p.classList.add("stated-point");
-      box.append(p);
-    }
+// Split only explicit headings and enumeration markers, preserving the model's assertions.
+function analysisGroups(source){
+  const text=source.replace(/\*\*([^*]+)\*\*/g,"$1").replace(/^(?:观察|意见|假设)[：:]\s*/,"");
+  const headings=/(?:^|[\n。；]\s*)(结论|主要判断|信号全部在[^。\n：]{1,24}可得|信号|规则|目标变量|理由|对照|对照组|证伪条件|失效条件|依据|引用事实|证据|局限|关键局限|风险提示|证据不足|反证|观察信号|建议|下一步|实验固定对照)[：:]\s*/g;
+  const groups=[];
+  let cursor=0,label="";
+  function push(end){
+    const value=text.slice(cursor,end).trim();
+    if(value)groups.push({label,value});
   }
+  for(const match of text.matchAll(headings)){
+    push(match.index+(/^[。；]/.test(match[0])?1:0));
+    label=match[1];cursor=match.index+match[0].length;
+  }
+  push(text.length);
+  return groups;
+}
+
+function analysisItems(text){
+  const marker=/(?:^|(?<=[：:；;。\n，、])\s*)(?:[①②③④⑤⑥⑦⑧⑨⑩]|[（(][a-zA-Z0-9一二三四五六七八九十]{1,2}[）)]|其[一二三四五六七八九十][，、]|[-*]\s+)/g;
+  const marks=[...text.matchAll(marker)];
+  if(marks.length<2)return {items:[],tail:text};
+  const intro=text.slice(0,marks[0].index).trim();
+  const items=marks.map((m,i)=>text.slice(m.index+m[0].length,marks[i+1]?.index).trim().replace(/[，；、;]$/,""));
+  const [last,...after]=items.pop().split(/(?<=。)\s*(?=\S)/);
+  items.push(last);
+  return {intro,items,tail:after.join("")};
+}
+
+function analysisBody(text){
+  const box=node("div",undefined,"analysis-body");
+  const {intro,items,tail}=analysisItems(text);
+  if(items.length){
+    if(intro)box.append(reportParagraph(intro));
+    const list=node("ol");
+    items.forEach(part=>{
+      const li=node("li");li.append(reportText(part));list.append(li);
+    });
+    box.append(list);
+  }
+  for(const paragraph of tail.split(/\n+|(?<=。)\s*(?=\S)/)){
+    if(paragraph.trim())box.append(reportParagraph(paragraph.trim()));
+  }
+  return box;
+}
+
+function roleReading(text,selection){
+  const box=node("div",undefined,"role-reading");
+  const groups=analysisGroups(text);
+  const lead=groups.find(g=>["规则","结论","主要判断"].includes(g.label))||groups[0];
+  if(!lead)return box;
+  const main=node("section",undefined,"analysis-lead");
+  if(lead.label)main.append(node("h5",lead.label));
+  const parts=lead.value.split(/(?<=。)\s*(?=\S)/);
+  if(!lead.label && parts.length>1){
+    main.append(reportParagraph(parts.shift()));
+    groups.splice(groups.indexOf(lead)+1,0,{label:"分析说明",value:parts.join("")});
+  }else main.append(analysisBody(lead.value));
+  box.append(main);
+  const rest=groups.filter(g=>g!==lead);
+  const reason=rest.find(g=>g.label==="理由");
+  if(reason){
+    const why=node("section",undefined,"analysis-reason");
+    why.append(node("h5",reason.label),analysisBody(reason.value));box.append(why);
+    rest.splice(rest.indexOf(reason),1);
+  }
+  if(!rest.length)return box;
+  const panels=[];
+  const nav=node("nav",undefined,"reading-switch");nav.setAttribute("aria-label","分析分段");
+  const labels={对照:"对照方案",证伪条件:"证伪条件",目标变量:"预测目标"};
+  for(const [i,g] of rest.entries()){
+    const title=g.label.startsWith("信号全部在")?"信号":labels[g.label]||g.label||"范围";
+    const panel=analysisBody(g.value);
+    if(g.label.startsWith("信号全部在"))panel.prepend(node("h5",g.label));
+    const button=node("button",title);button.type="button";button.onclick=()=>select(i);
+    nav.append(button);panels.push(panel);
+  }
+  function select(index){
+    if(selection)selection.dataset.reading=String(index);
+    panels.forEach((p,i)=>{
+      p.hidden=i!==index;
+      nav.children[i].setAttribute("aria-pressed",String(i===index));
+    });
+  }
+  if(panels.length>1)box.append(nav);
+  else box.append(node("h5",nav.textContent));
+  box.append(...panels);
+  select(Math.min(Number(selection?.dataset.reading)||0,panels.length-1));
   return box;
 }
 
@@ -130,11 +187,13 @@ function linkRoleReceipts(element, queries, openQuery) {
   for (const text of targets) {
     const result = document.createDocumentFragment();
     let offset = 0;
-    for (const match of text.data.matchAll(/E-[a-zA-Z0-9]+(?::[a-zA-Z0-9_]+)?/g)) {
-      const id = match[0].split(":")[0], index = ids.get(id);
+    for (const match of text.data.matchAll(/\[(E-[a-zA-Z0-9]+(?::[a-zA-Z0-9_]+)?)\]|E-[a-zA-Z0-9]+(?::[a-zA-Z0-9_]+)?/g)) {
+      const id = (match[1]||match[0]).split(":")[0], index = ids.get(id);
       if (index === undefined) continue;
-      const b = node("button", match[0], "receipt-citation");
-      b.type = "button"; b.title = "查看这条回执及原文";
+      const b = node("button", String(index+1), "receipt-citation");
+      b.type="button";
+      b.title=match[0]+" · "+(toolNames[queries[index].request?.tool] || queries[index].request?.tool || "查看原文");
+      b.setAttribute("aria-label","查看证据 "+b.title);
       b.onclick = () => openQuery(index);
       result.append(text.data.slice(offset, match.index), b);
       offset = match.index + match[0].length;
@@ -170,22 +229,33 @@ function showRoleDelivery(container, delivery, queries, openQuery, originalQuest
         content.append(node("p", s.question, "role-followup"));
       }
       const text = (s.text || "").replace(/^(?:观察|意见|假设)[：:]\s*/, "");
-      const firstLine = text.indexOf("\n");
-      const lead = reportParagraph(firstLine < 0 ? text : text.slice(0, firstLine));
-      lead.className = "role-lead";
-      content.append(lead);
-      if (firstLine >= 0) content.append(roleReading(text.slice(firstLine).trim()));
+      if(container.dataset.readingKey!==container.dataset.key+":"+i){
+        container.dataset.readingKey=container.dataset.key+":"+i;
+        delete container.dataset.reading;
+      }
+      content.append(roleReading(text,container));
       linkRoleReceipts(content, queries, openQuery);
       const sources = node("div", undefined, "evidence-actions");
+      const usedTools=new Map();
       for (const id of new Set((s.evidence_ids || []).map(id => id.split(":")[0]))) {
         const index = queries.findIndex(q => q.evidence_id === id);
         if (index < 0) continue;
         const tool = queries[index].request?.tool;
         const link = node("button", (toolNames[tool] || tool || id) + " ↗");
         link.type = "button"; link.title = id; link.onclick = () => openQuery(index);
-        sources.append(link);
+        if(!usedTools.has(tool))usedTools.set(tool,[]);
+        usedTools.get(tool).push({link,index});
       }
-      content.append(sources);
+      for(const [tool,items] of usedTools){
+        if(items.length===1)sources.append(items[0].link);
+        else{
+          const group=fold(sources,(toolNames[tool]||tool||"证据")+" · "+items.length);
+          for(const {link,index} of items){
+            link.textContent="证据 "+(index+1)+" ↗";group.append(link);
+          }
+        }
+      }
+      if(sources.childElementCount)content.append(sources);
     }
     picker.onchange = () => show(Number(picker.value));
     container.append(bar, content);
@@ -529,27 +599,55 @@ const auctionFactors = {
 
 function addRoundFactors(section, tasks, run, round, expanded) {
   if (!tasks.length) return;
-  section.append(node("h4", "候选因子 · " + tasks.length));
-  const grid = node("div", undefined, "rd-factor-list");
-  for (const task of tasks) {
-    const wording = run.protocol_type === "opening_gap" && Object.hasOwn(auctionFactors, task.name) ? auctionFactors[task.name] : null;
-    const card = node("details", undefined, "rd-factor");
-    card.dataset.key = round + ":" + task.name;
-    card.open = expanded.has(card.dataset.key);
-    const heading = node("summary");
-    heading.append(node("strong", wording?.[0] || task.name));
-    if (wording) heading.append(node("span", wording[1]));
-    card.append(heading);
-    if (wording && roundNote(run, round)) {
-      card.append(node("p", wording[2], "rd-formula"), node("p", wording[3]));
-    } else {
-      if (task.formula) card.append(factorFormula(task.formula));
-      if (task.description) card.append(reportParagraph(task.description));
-    }
-    grid.append(card);
+  const labels={amt_ratio_20:"成交额比率",amt_decay_20:"成交额衰减",gap_z_20:"缺口标准化",
+    gap_vol_z_20:"波动率调整缺口",gap_breakout_1:"前高突破幅度"};
+  const view=node("section",undefined,"factor-reader");
+  const head=node("header"),count=node("small");
+  head.append(node("h4","候选因子"),count);
+  const nav=node("nav",undefined,"factor-switch"),body=node("article");
+  nav.setAttribute("aria-label","第 "+round+" 轮候选因子");
+  const state=el("research-progress");
+  const key="factor"+round;
+  function choose(index){
+    state.dataset[key]=String(index);
+    for(const [i,button] of [...nav.children].entries())button.setAttribute("aria-pressed",String(i===index));
+    count.textContent=(index+1)+" / "+tasks.length;
+    const task=tasks[index];
+    const wording=run.protocol_type==="opening_gap" && Object.hasOwn(auctionFactors,task.name)?auctionFactors[task.name]:null;
+    const title=node("div",undefined,"factor-identity");
+    const name=labels[task.name]||wording?.[0];
+    title.append(node("h3",name||task.name));
+    if(name)title.append(node("code",task.name));
+    const description=(task.description||"").replace(/^\[[A-Za-z /_-]+\]\s*/,"");
+    const sentences=description.split(/(?<=。)\s*/).filter(Boolean);
+    body.replaceChildren(title);
+    if(sentences.length)body.append(reportParagraph(sentences.shift()));
+    if(task.formula)body.append(factorFormula(task.formula));
+    else if(wording)body.append(node("p",wording[2],"rd-formula"));
+    if(sentences.length){
+      const list=node("ul",undefined,"factor-points");
+      for(const text of sentences){
+        const point=node("li");
+        point.append(reportText(text));list.append(point);
+      }
+      body.append(list);
+    }else if(wording)body.append(node("p",wording[3]));
+    const raw=fold(body,"因子定义原文");
+    raw.dataset.key=round+":definition:"+task.name;
+    raw.open=expanded.has(raw.dataset.key);
+    raw.append(node("pre",[task.formula,task.description].filter(Boolean).join("\n\n")));
   }
-  section.append(grid);
+  tasks.forEach((task,i)=>{
+    const label=labels[task.name]||task.name;
+    const button=node("button",label);
+    button.title=task.name;button.type="button";
+    button.onclick=()=>choose(i);
+    nav.append(button);
+  });
+  view.append(head,nav,body);section.append(view);
+  choose(Math.min(Number(state.dataset[key])||0,tasks.length-1));
 }
+
 function renderMemory(body, run, expanded) {
   const journal=run.research_memory||[], history=run.history_evidence||[];
   const labels={pending:"待验证",plan_only:"仅参考设计",accepted:"RD 采纳",rejected:"RD 未采纳",no_result:"无有效评测"};
@@ -625,9 +723,11 @@ function renderProgress(run, live) {
     run.workers, run.progress?.factors, run.training_effective, run.history_evidence, run.research_memory, events, records, run.progress?.accounts, run.archived_auction_check?.summary]);
   if (panel.dataset.signature === signature) return;
   const sameRun = panel.dataset.run === run.id;
+  if(!sameRun)for(const key of Object.keys(panel.dataset))if(/^factor\d+$/.test(key))delete panel.dataset[key];
   const expanded = new Set(sameRun ? Array.from(root.querySelectorAll("details[open]"), d => d.dataset.key) : []);
   const previousRoles = new Map(sameRun ? Array.from(root.querySelectorAll(".role-view"), v => [v.dataset.round, v.dataset.role]) : []);
   const previousSections = new Map(sameRun ? Array.from(root.querySelectorAll(".role-document[data-section]"), v => [v.dataset.key, Number(v.dataset.section)]) : []);
+  const readings = new Map(sameRun?Array.from(root.querySelectorAll("[data-reading-key]"),d=>[d.dataset.readingKey,d.dataset.reading]):[]);
   const previousChart = sameRun ? root.querySelector(".chart-choice")?.value : null;
   panel.dataset.run = run.id;
 
@@ -770,8 +870,10 @@ function renderProgress(run, live) {
           for (const s of sections) totals.set(s.kind, (totals.get(s.kind) || 0) + 1);
           const summary = [...totals].map(([kind, n]) => (sectionKinds[kind] || "已交小节") + " " + n + " 节");
           if (status === "已交稿" && delivery.pending?.length) summary.push("待查问题 " + delivery.pending.length + " 个");
-          d.append(node("p", summary.join("　·　"), "role-output-types"));
+          if(sections.length>1)title.title=summary.join(" · ");
         }
+        const readingKey=d.dataset.key+":"+(previousSections.get(d.dataset.key)||0);
+        if(readings.has(readingKey)){d.dataset.readingKey=readingKey;d.dataset.reading=readings.get(readingKey)}
         if (delivery) showRoleDelivery(d, delivery, queries, openQuery, run.question, previousSections.get(d.dataset.key));
         if (status === "未运行") d.append(node("p", "流程在上游角色停止，此角色尚未执行。"));
         if (report && !delivery?.sections?.length && (status === "主动弃权" || status === "已交稿" || !delivery?.facts?.length)) {
@@ -810,7 +912,7 @@ function renderProgress(run, live) {
             const others = fold(coverage, "同轮其他查询 · " + otherRows.childElementCount + " 条");
             others.append(otherRows);
           }
-          (d.querySelector(".role-output-types") || title).after(coverage);
+          d.append(coverage);
         }
         if (team.earlier_reports?.[role]) {
           const prior = fold(d, "查看复核前原文");
