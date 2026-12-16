@@ -21,6 +21,10 @@ class Tool:
 
 TOOLS = {
     "daily": Tool("日线行情", "SH600519", ("tencent", "eastmoney"), "在线不复权；自动模式按交易日补缺。"),
+    "shares": Tool("上交所每日 ETF 份额","SH510300",("sse",),"原值为万份，换算为份后可能有舍入差。按交易日缓存全市场快照。份额变化可能包含拆分，不能直接当作净申购。"),
+    "flows": Tool("基金报告期申赎","SH510300",("eastmoney",),"按期间截止日筛选，单位为份。空值表示未披露，净申购为申购减赎回。无公告时点，仅供回溯。"),
+    "qfq": Tool("前复权日线","SH600519",("tencent","eastmoney"),"按来源当前前复权口径回溯，不代表历史当时可见的成交价。"),
+    "hfq": Tool("后复权日线","SZ000001",("tencent","eastmoney"),"按来源后复权口径，不能直接作为成交价格。"),
     "local": Tool("本地日线", "SZ000001", ("qlib",), "Qlib 快照原始字段，价格可能归一化，不能直接与不复权价拼接。"),
     "minutes": Tool("五分钟行情", "SH510300", ("sina",), "近期最多 5000 根，按上海时间筛选。"),
     "members": Tool("历史指数成分", "SH000300", ("qlib",), "按截止日取成分。支持沪深 300、中证 500、800 和 1000。"),
@@ -48,7 +52,7 @@ def normalize(value):
     return code
 
 
-def query(root, tool, symbol, start, end, source="auto"):
+def query(root, tool, symbol, start, end, source="auto", *, refresh=False):
     symbol = normalize(symbol)
     spec = TOOLS.get(tool)
     if not spec or (source != "auto" and source not in spec.sources):
@@ -58,14 +62,18 @@ def query(root, tool, symbol, start, end, source="auto"):
         raise ValueError("开始日期不能晚于截止日")
     if tool == "members" and symbol not in POOLS:
         raise ValueError("本地成分库支持 " + "、".join(POOLS))
-    if tool in ("nav", "holdings", "fund_announcements") and not symbol.startswith(("SH5", "SZ15", "SZ16", "SZ18")):
+    if tool == "shares" and not symbol.startswith("SH5"):
+        raise ValueError("该每日份额渠道仅覆盖上交所 ETF，深市基金可查报告期申赎")
+    if tool in ("qfq","hfq") and symbol.startswith(("SH000","SZ399")):
+        raise ValueError("指数请查询原始日线")
+    if tool in ("nav", "holdings", "fund_announcements","flows") and not symbol.startswith(("SH5", "SZ15", "SZ16", "SZ18")):
         raise ValueError("请使用沪深上市基金代码")
     if tool in ("disclosures", "income", "balance", "cashflow", "news") and not symbol.startswith(
             ("SH60", "SH68", "SZ00", "SZ30")):
         raise ValueError("请使用沪深 A 股代码")
     warnings, attempts, records = [], [], []
     expected = set()
-    if tool in ("local", "daily", "minutes", "nav"):
+    if tool in ("local", "daily", "minutes", "nav","qfq","hfq","shares"):
         try:
             days = calendar(root, "day_future")
             expected = {d for d in days if start <= d <= end}
@@ -78,12 +86,22 @@ def query(root, tool, symbol, start, end, source="auto"):
         windows = [(max(start, f"{y}-01-01"), min(end, f"{y}-12-31"))
                    for y in range(int(start[:4]), int(end[:4]) + 1)]
     outside = False
+    adjusted = tool in ("qfq","hfq")
     for provider in spec.sources if source == "auto" else (source,):
         for left, right in windows:
             attempt = dict(source=provider, window=[left, right])
             attempts.append(attempt)
             try:
-                raw = fetch(root, tool, symbol, left, right, provider)
+                if tool == "shares":
+                    from quantumn.data.fund_capital import daily_shares
+                    raw,errors = daily_shares(root,symbol,sorted(expected),refresh)
+                    if errors:
+                        attempt["errors"] = errors
+                else:
+                    raw = fetch(root, tool, symbol, left, right, provider)
+                if raw and tool == "flows":
+                    attempt["returned_range"] = [min(r["date"] for r in raw),max(r["date"] for r in raw)]
+                    outside = right < attempt["returned_range"][0]
                 if provider == "qlib":
                     days = calendar(root)
                     attempt["available"] = [days[0], days[-1]]
@@ -95,10 +113,17 @@ def query(root, tool, symbol, start, end, source="auto"):
                     if left < first:
                         warnings.append("渠道仅返回近期样本，起始日覆盖不足")
                 rows = [r for r in raw if tool == "members" or left <= r["date"] <= right]
+                if tool in ("daily","qfq","hfq"):
+                    basis = "raw" if tool=="daily" else tool
+                    rows = [dict(r,adjustment=basis) for r in rows]
                 if tool == "daily":
                     seen = {r["date"] for r in records}
                     rows = [r for r in rows if r["date"] not in seen]
-                records.extend(dict(r, provider=provider) for r in rows)
+                if adjusted:
+                    if len(rows)>len(records):
+                        records = [dict(r,provider=provider) for r in rows]
+                else:
+                    records.extend(dict(r, provider=provider) for r in rows)
                 attempt.update(count=len(rows), status="success" if rows else "no_match")
             except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.TimeoutExpired) as exc:
                 status = "unavailable"
@@ -106,9 +131,16 @@ def query(root, tool, symbol, start, end, source="auto"):
                     status = {403:"permission_denied", 401:"permission_denied", 429:"rate_limited"}.get(
                         exc.response.status_code, status)
                 attempt.update(status=status, error=str(exc)[:240])
-        if records and (tool != "daily" or not expected.difference(r["date"] for r in records)):
+        if records and (tool not in ("daily","qfq","hfq") or not expected.difference(r["date"] for r in records)):
             break
     records.sort(key=lambda r: (r["date"], r.get("time", "")))
+    if tool=="daily" and symbol.startswith(("SH5","SZ15","SZ16","SZ18")):
+        for prev, row in zip(records,records[1:]):
+            if abs(row["close"]/prev["close"]-1)>0.30:
+                row["basis_warning"] = True
+                warnings.append(f"{row['date']} 相邻收盘价变化超过 30%，请核对拆分或缺日，区间分析可查复权日线。")
+    if tool=="flows" and any(r["net_subscriptions"] is None for r in records):
+        warnings.append("部分日期仅有规模，不含申赎明细。")
     missing = sorted(expected.difference(r["date"] for r in records))
     errors = [a for a in attempts if "error" in a]
     if missing:
@@ -135,6 +167,7 @@ def main():
     for arg in ("symbol", "start", "end"):
         parser.add_argument(arg)
     parser.add_argument("--source", default="auto")
+    parser.add_argument("--refresh",action="store_true",help="重新获取上交所份额快照")
     args = parser.parse_args()
     result = query(load_config(ROOT / "configs/research.toml").data_dir, **vars(args))
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))

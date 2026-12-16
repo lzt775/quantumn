@@ -82,9 +82,9 @@ def create_app(base_config: Path = Path("configs/research.toml")) -> FastAPI:
         return dict(tools=catalog(), components=list(components()))
 
     @app.get("/api/tools/{tool}")
-    def run_tool(tool: str, symbol: str, start: str, end: str, source: str = "auto") -> dict:
+    def run_tool(tool: str, symbol: str, start: str, end: str, source: str = "auto", refresh: bool = False) -> dict:
         try:
-            return query(store.config.data_dir, tool, symbol, start, end, source)
+            return query(store.config.data_dir, tool, symbol, start, end, source, refresh=refresh)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
 

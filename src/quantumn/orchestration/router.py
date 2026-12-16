@@ -85,6 +85,15 @@ def plan(req):
         "cashflow":"现金流|财报",
     }
     keys = list(dict.fromkeys(req.tools or [k for k,v in choices.items() if re.search(v,q,re.I)]))
+    if not req.tools:
+        if "前复权" in q or "后复权" in q:
+            keys = [k for k in keys if k!="daily"]
+            keys.extend(k for word,k in (("前复权","qfq"),("后复权","hfq")) if word in q)
+        if fund:
+            if re.search("申购|赎回|申赎|规模|份额",q):
+                keys.append("flows")
+            if symbol.startswith("SH") and "份额" in q:
+                keys.append("shares")
     if mode == "analysis" and not req.tools:
         keys = list(dict.fromkeys(["daily", *keys, *(
             ["holdings","nav"] if fund else ["members"] if symbol in POOLS else [] if index else ["disclosures","news"])]))

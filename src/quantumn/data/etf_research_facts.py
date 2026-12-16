@@ -192,6 +192,19 @@ def lookup(bundle, topic, query):
                     daily = [r for r in daily if str(r["trade_date"]).replace("-", "") == target.replace("-", "")]
             result = {"quarterly_product": periods[-1] if periods else None, "fund_share": daily,
                       "coverage": "季报金额为元、份额为份。total_share_change 是全季总份额变化，split_change 仅为拆分调整；net_subscriptions 为全季申购减赎回。每日份额仅列实际取得的记录；每日净申购、费率及申赎状态缺证据时留空。"}
+            if (bundle.get("online_enabled") and not period_query and
+                    any(word in query for word in ("份额","申购","赎回","申赎"))):
+                from quantumn.data.etf_sessions import CALENDAR
+                from quantumn.data.fund_capital import daily_shares
+                dates = [d for d in CALENDAR.read_text().split()
+                         if bundle["start"] <= d < bundle["as_of"][:10] and (not match or d == target)]
+                try:
+                    rows, failures = daily_shares(CALENDAR.parents[1],"SH"+bundle["ticker"],dates)
+                    result.update(exchange_shares=rows,missing_share_dates=sorted(set(dates)-{r["date"] for r in rows}),
+                                  share_errors=failures)
+                except (OSError,ValueError) as exc:
+                    result["share_error"] = type(exc).__name__
+                result["coverage"] += " exchange_shares 为上交所历史日终份额，单位为份，限截止日之前；取得时间另列，非盘中实时数据。"
             wants_quote = any(word in query for word in ("行情", "收盘", "成交", "指数", "净值"))
             if not match or period_query or target < bundle["start"] or not wants_quote:
                 return result

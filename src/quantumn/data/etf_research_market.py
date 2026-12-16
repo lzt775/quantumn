@@ -12,15 +12,18 @@ from quantumn.data.etf_research import SHANGHAI
 PUBLISHED = {"950125": "2024-07-26", "000688": "2020-07-23", "931079": "2019-04-25"}
 
 
-def market_history(symbol, start, day, provider):
+def market_history(symbol, start, day, provider, adjustment=""):
+    if adjustment not in ("","qfq","hfq"):
+        raise ValueError("未知复权口径")
     if provider == "tencent":
         response = requests.get("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
-                                params={"param": f"{symbol},day,{start},{day},640,"}, timeout=(5, 15))
+                                params={"param": f"{symbol},day,{start},{day},640,{adjustment}"}, timeout=(5, 15))
         response.raise_for_status()
-        records = response.json()["data"][symbol]["day"]
+        records = response.json()["data"][symbol][adjustment+"day"]
     elif provider == "eastmoney":
         response = requests.get("https://push2his.eastmoney.com/api/qt/stock/kline/get", params={
-            "secid": {"sh": "1.", "sz": "0."}[symbol[:2].lower()] + symbol[2:], "klt": 101, "fqt": 0, "beg": start.replace("-", ""),
+            "secid": {"sh": "1.", "sz": "0."}[symbol[:2].lower()] + symbol[2:], "klt": 101,
+            "fqt": {"":0,"qfq":1,"hfq":2}[adjustment], "beg": start.replace("-", ""),
             "end": day.replace("-", ""), "fields1": "f1,f2,f3", "fields2": "f51,f52,f53,f54,f55"},
             timeout=(5, 15))
         response.raise_for_status()

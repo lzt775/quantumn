@@ -1,11 +1,13 @@
 const $ = id => document.getElementById(id);
 const form = document.querySelector('form');
-const names = {qlib:'本地 Qlib', tencent:'腾讯财经', eastmoney:'东方财富', sina:'新浪财经', cninfo:'巨潮资讯'};
+const names = {sse:'上交所',qlib:'本地 Qlib', tencent:'腾讯财经', eastmoney:'东方财富', sina:'新浪财经', cninfo:'巨潮资讯'};
 const statuses = {success:'查询成功',partial:'覆盖不完整',outside_coverage:'超出覆盖',no_match:'无匹配记录',
   unavailable:'渠道异常',permission_denied:'无权限',rate_limited:'渠道限流'};
 const fields = {symbol:'证券代码',date:'日期',time:'时间',open:'开盘',high:'最高',low:'最低',close:'收盘',
   volume:'成交量',amount:'成交额',unit_nav:'单位净值',source:'来源',provider:'渠道',since:'纳入日期',
-  title:'标题',published_date:'公告日',url:'原文'};
+  subscriptions:'申购（份）',redemptions:'赎回（份）',net_subscriptions:'净申购（份）',closing_shares:'期末总份额（份）',
+  assets_cny:'净资产（元）',raw_10k:'来源原值（万份）',adjustment:'复权口径',obtained_at:'快照取得时间',
+  basis_warning:'价格跳变',title:'标题',published_date:'公告日',url:'原文'};
 let tools, result, page;
 const size = 30;
 function setup() {
@@ -13,7 +15,9 @@ function setup() {
   $('source').replaceChildren(new Option('自动选择','auto'), ...t.sources.map(s=>new Option(names[s],s)));
   $('symbol').value = t.example;
   $('from').hidden = t.id==='members';
-  $('hint').textContent = t.note;
+  $('refresh-field').hidden = t.id!=='shares';
+  $('refresh').checked = false;
+  $('hint').textContent = t.note+(t.id==='shares'?' 首次按日下载，长区间可能需要数分钟。':'');
 }
 function table() {
   const target = document.querySelector('table');
@@ -29,7 +33,10 @@ function table() {
       if(typeof v==='string' && /^https?:\/\//.test(v)) {
         const link = td.appendChild(document.createElement('a'));
         link.href=v; link.target='_blank'; link.rel='noopener noreferrer'; link.textContent='打开来源 ↗';
-      } else td.textContent=k==='provider'?names[v]:v??'—';
+      } else if(k==='adjustment') td.textContent=({raw:'不复权',qfq:'前复权',hfq:'后复权'})[v];
+      else if(['subscriptions','redemptions','net_subscriptions','closing_shares','assets_cny'].includes(k))
+        td.textContent=v==null?'—':v.toLocaleString('zh-CN',{maximumFractionDigits:2});
+      else td.textContent=k==='provider'?names[v]:v??'—';
       td.title = v??'';
     }
   }
@@ -39,11 +46,11 @@ function table() {
   $('next').disabled=(page+1)*size>=result.count;
 }
 function chart() {
-  const rows=result.rows, key=result.tool==='nav'?'unit_nav':'close';
+  const rows=result.rows, key=['shares','flows'].includes(result.tool)?'closing_shares':result.tool==='nav'?'unit_nav':'close';
   $('visual').hidden=rows.length<2 || !rows.every(r=>Number.isFinite(r[key]));
   if($('visual').hidden) return;
   const svg=document.querySelector('#visual svg');
-  const data=rows.map(r=>r[key]), low=Math.min(...data), high=Math.max(...data);
+  const data=rows.map(r=>key==='closing_shares'?r[key]/1e8:r[key]), low=Math.min(...data), high=Math.max(...data);
   const x=i=>i*722/(data.length-1)+65, y=v=>168-(v-low)/(high-low||1)*146;
   svg.replaceChildren();
   function draw(type,attrs) {
@@ -67,7 +74,7 @@ function chart() {
     const loc=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
     focus(Math.min(rows.length-1,Math.max(0,Math.round((loc.x-65)*(rows.length-1)/722))));
   };
-  $('metric').textContent=fields[key]+'走势';
+  $('metric').textContent=key==='closing_shares'?'基金总份额（亿份）':fields[key]+'走势';
   $('range').replaceChildren(...[rows[0],rows.at(-1)].map(r=>Object.assign(document.createElement('span'),{textContent:r.date})));
 }
 function raw(show){
@@ -84,6 +91,7 @@ form.onsubmit=async e=>{
   const t=tools.find(v=>v.id===$('tool').value);
   const end=$('end').value;
   const params=new URLSearchParams({symbol:$('symbol').value,source:$('source').value,start:t.id==='members'?end:$('start').value,end});
+  if(t.id==='shares' && $('refresh').checked) params.set('refresh','true');
   $('title').textContent=t.title+' · '+params.get('symbol');
   $('results').hidden=true;
   $('status').textContent='查询中…';

@@ -45,12 +45,12 @@ def constituents(root, symbol, end):
             for code, begin, stop in map(str.split, path.read_text().splitlines()) if begin <= day <= stop]
 
 
-def online_bars(symbol, start, end, source):
+def online_bars(symbol, start, end, source, adjustment=""):
     # Keep each request within Tencent's 640-bar response size.
     first, last = date.fromisoformat(start), date.fromisoformat(end)
     while first <= last:
         stop = min(first + timedelta(days=599), last)
-        yield from market_history(symbol.lower(), first.isoformat(), stop.isoformat(), source)
+        yield from market_history(symbol.lower(), first.isoformat(), stop.isoformat(), source, adjustment)
         first = stop + timedelta(days=1)
 
 
@@ -115,8 +115,11 @@ def fetch(root, tool, symbol, start, end, source):
         return constituents(root, symbol, end)
     if source == "qlib":
         return local_bars(root, symbol, start, end)
-    if tool == "daily":
-        return list(online_bars(symbol, start, end, source))
+    if tool in ("daily","qfq","hfq"):
+        return list(online_bars(symbol,start,end,source,"" if tool=="daily" else tool))
+    if tool == "flows":
+        from .fund_capital import flows
+        return flows(symbol[2:])
     if tool == "minutes":
         return list(minutes(symbol))
     if tool == "nav":

@@ -46,12 +46,14 @@ def graph(root, req, submit, progress):
                 if ("news", target) not in todo:
                     todo.append(("news", target))
             notes.append(f"按 {latest} 披露持仓的权重选择沪深股票查新闻。季度末不代表公告日，仅用于回溯调查。")
-        if key in ("daily","local","nav") and len(rows)>1:
+        if key=="daily" and any(r.get("basis_warning") for r in rows):
+            notes.append(f"{symbol} 场内价格存在跳变，暂不计算不复权区间涨跌幅。")
+        elif key in ("daily","local","nav","qfq","hfq") and len(rows)>1:
             field = "unit_nav" if key=="nav" else "close"
             first,last = rows[0],rows[-1]
             if first[field] > 0:
                 change = last[field]/first[field]-1
-                notes.append(f"{symbol} {TOOLS[key].title} · {first['date']} 至 {last['date']} 变化 {change:+.2%}，未计分红和费用")
+                notes.append(f"{symbol} {TOOLS[key].title} · {first['date']} 至 {last['date']} 变化 {change:+.2%}，未计交易费用")
         return dict(pending=todo,findings=notes)
 
     builder = StateGraph(State)
