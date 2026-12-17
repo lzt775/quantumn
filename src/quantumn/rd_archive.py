@@ -59,7 +59,10 @@ def export_round(folder, meta, number):
     lab = folder/"workspaces"/row.get("workspace","")/"factor_lab.json"
     if lab.is_file():
         info = json.loads(lab.read_bytes())
-        report.update(selected_model=info.get("winner"), strategies=info.get("strategies"))
+        report.update(selected_model=info.get("winner"), strategies=info.get("strategies"),study=info.get("study"))
+    check = folder/"formula_checks"/f"{number}.json"
+    if check.is_file():
+        report["formula_checks"]=json.loads(check.read_bytes())
     if frozen.get("round")==number:
         report["frozen_evaluation"] = frozen
     report["archived_at"] = datetime.now(timezone.utc).isoformat()

@@ -21,6 +21,8 @@ class QlibFBWorkspace(FBWorkspace):
         training = json.loads(os.getenv("RD_FACTOR_TRAINING", "{}"))
         if training:
             self.inject_files(**{"rd_tabular.py": Path(__file__).with_name("rd_tabular.py").read_text(encoding="utf-8")})
+            if training.get("study"):
+                self.inject_files(**{"rd_study.py": Path(__file__).with_name("rd_study.py").read_text(encoding="utf-8")})
         provider = os.environ.get("RD_QLIB_PROVIDER")
         if provider:
             for name, code in list(self.file_dict.items()):
@@ -71,7 +73,7 @@ class QlibFBWorkspace(FBWorkspace):
         qtde.prepare()
 
         if os.getenv("RD_ETF_PROTOCOL"):
-            for artifact in ("validation_predictions.parquet", "factor_lab.json", "validation_recorder.json","strategy_choice.json"):
+            for artifact in ("validation_predictions.parquet", "factor_lab.json", "validation_recorder.json","strategy_choice.json","study.json"):
                 (self.workspace_path / artifact).unlink(missing_ok=True)
             # Each prediction belongs to one recorder. Stop immediately on failure so old metrics cannot be reused.
             run_env = {"PYTHONPATH": "./", **run_env, "etf_exp_name": "etf_" + uuid4().hex}

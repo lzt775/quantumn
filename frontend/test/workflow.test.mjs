@@ -279,6 +279,71 @@ test('factor diagnostics and model comparison stay in their own stage and round'
   assert.equal(lab().querySelectorAll('figure').length, 3)
 })
 
+test('shows the selection folds, regime and formula check separately', async (t) => {
+  const run = data()
+  const trial = { name: 'ridge', params: { alpha: 0.1 }, chosen: true, errors: [1, 2, 3], rmse: 2 }
+  const base = { names: [], scope: 'base', errors: [3, 3, 3], rmse: 3 }
+  const selected = { ...base, names: ['price'], rmse: 2 }
+  run.progress.checks = { 1: [{ name: 'price', passed: true, mismatches: 0, expression: 'ret(close,5)' }] }
+  run.progress.labs = [
+    {
+      round: 1,
+      workspace: 'study',
+      factors: [],
+      models: [{ name: 'blend', metrics: {}, series: [] }],
+      winner: 'blend',
+      study: {
+        quality: [],
+        base_count: 20,
+        winner: 'blend',
+        combinations: [base, selected],
+        selected,
+        unavailable_dates: [],
+        trials: [trial],
+        folds: [{ start: '2025-01-01', end: '2025-02-01' }],
+        losses: { blend: 1 },
+        regime: { threshold: 0.01, high: 'ridge', low: 'group' },
+      },
+    },
+  ]
+  const { d } = await fixture(t, run)
+  assert.match(d.querySelector('.stage-content').textContent, /复算一致/)
+  d.querySelectorAll('.wf-track button')[4].click()
+  await tick()
+  const panel = d.querySelector('.study-view')
+  assert.equal(panel.querySelectorAll('.lab-bar').length, 2)
+  for (const [i, pattern] of [
+    [1, /alpha = 0.1/],
+    [2, /STD5/],
+    [3, /2025-01-01/],
+  ]) {
+    panel.querySelectorAll('nav button')[i].click()
+    await tick()
+    assert.match(panel.textContent, pattern)
+  }
+})
+test('manager recovery shows the specific action without starting it', async (t) => {
+  const { d, posted } = await fixture(t, {
+    ...data('team'),
+    status: 'failed',
+    can_stop: false,
+    can_recheck_manager: true,
+  })
+  assert.equal(d.querySelector('.continue button').textContent, '从经理复核继续')
+  assert.equal(d.querySelector('.continue input'), null)
+  assert.deepEqual(posted, [])
+})
+test('finished investigation can restart design without rechecking the manager', async (t) => {
+  const { d, posted } = await fixture(t, {
+    ...data('progress'),
+    status: 'cancelled',
+    can_stop: false,
+    can_resume_design: true,
+  })
+  assert.equal(d.querySelector('.continue button').textContent, '从假设生成继续')
+  assert.equal(d.querySelector('.continue input'), null)
+  assert.deepEqual(posted, [])
+})
 test('bare proposal formula renders inside report prose', async (t) => {
   const run = data()
   run.progress.events.push({

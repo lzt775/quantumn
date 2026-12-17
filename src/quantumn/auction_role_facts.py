@@ -121,7 +121,7 @@ def receipt_observations(receipt_id, record):
 
 FACT_REF = re.compile(r"\[(E-[a-fA-F0-9]+:(?:before_pct|after_pct|down_then_up_days|matched_examples|event\d+))\]")
 MEASURE = r"[+＋\-−]?\d+(?:\.\d+)?\s*(?:%|％|bps?(?![a-z])|个?基点)"
-STAT_LABEL = r"中位数?|均值|平均(?:收益率?)?"
+STAT_LABEL = r"中位数?|均值|平均(?:收益率?)?|(?<![a-z_])(?:mean|median)(?:_pct)?(?![a-z_])"
 STAT_VALUE = r"\s*(?:约等于|约为|约|为|是|达到|高达|低至|达|[:：=])?\s*"
 AVERAGE = re.compile(rf"({STAT_LABEL}){STAT_VALUE}({MEASURE})", re.I)
 STAT_PAIR = re.compile(rf"({STAT_LABEL})\s*[/、与和]\s*({STAT_LABEL})\s*(?:分别)?{STAT_VALUE}"
@@ -201,8 +201,14 @@ def verify_segment(claim, scope, sentence, segments):
     fact = segments[key]
     # In a comparison, a number explicitly attributed to the full high-open
     # population is a reference value. Check it against that population.
-    reference = re.search(r"(?:高于|低于|大于|小于|优于|弱于|[<>≥≤])\s*((?:全体|全部)高开日(?:的)?\s*(?:毛收益(?:率)?)?\s*(?:中位数?|均值|平均(?:收益率?)?)\s*(?:为|约为|约|[:：=])?\s*" + MEASURE + ")", claim, re.I)
+    reference = re.search(r"(?:高于|低于|大于|小于|优于|弱于|[<>≥≤])\s*((?:全体|全部|全样本)高开日(?:的)?\s*"
+                          r"(?:(?:before|after)_pct\s*)?(?:毛收益(?:率)?)?\s*(?:" + STAT_LABEL + ")" +
+                          STAT_VALUE + MEASURE + ")", claim, re.I)
     population = sentence
+    # Compare the full-sample reference in parentheses without assigning it to the proposed subgroup.
+    comparator = re.search(r"(?:对|与|相比于|相较于)(全样本|全体高开日|全部高开日)(?:同口径)?[（(]", claim)
+    if comparator and not re.search(MEASURE+"|"+DOWN_COUNT.pattern,claim[:comparator.start()],re.I):
+        population=claim[comparator.start(1):]
     if reference and len(re.findall(MEASURE, claim, re.I)) == 1 and not re.search(r"验证期|评估期|样本外", sentence):
         population = reference[1]
     if OTHER_POPULATION.search(population):
@@ -217,7 +223,7 @@ def verify_segment(claim, scope, sentence, segments):
     for match in averages:
         label, measure = match.groups()
         number = re.match(r"[+-]?\d+(?:\.\d+)?", measure.translate(str.maketrans("＋−", "+-")))[0]
-        expected = fact["median_pct" if label.startswith("中位") else "mean_pct"]
+        expected = fact["median_pct" if label.lower().startswith(("中位","median")) else "mean_pct"]
         if expected is None:
             return None, f"[{key}] 未提供{label}"
         value = Decimal(number)
@@ -250,6 +256,12 @@ def report_conflicts(text, facts, *, matched=None):
         if not clause.strip():
             continue
         if segments:
+            populations = {v["high_opens"] for v in segments.values()}
+            if (len(populations)==1 and not OTHER_POPULATION.search(clause)
+                    and not re.search(r"若|假设|例如|最近|抽取|其中|部分|这组|反例|前\d+|后\d+|先跌后涨",clause)):
+                for count in re.findall(r"(?<![\d.])(\d+)\s*个高开(?:交易)?日(?:中|里|的|内|共|[，。；\s]|$)",clause):
+                    if int(count) not in populations:
+                        issues.append(f"高开日样本数 {count} 与全期回执 {next(iter(populations))} 不符，若为子样本请标明筛选条件")
             for assertion in re.split(r"[，,；;]", clause):
                 if (re.search(r"\$?gap\b.{0,20}(?:错位一日|错位一天|属于|包含|对应|代表|实际是|是).{0,8}"
                               r"(?:次日|明日|下一交易日|T\s*\+\s*1)|\$?gap\b.{0,12}整体错位一[日天]",

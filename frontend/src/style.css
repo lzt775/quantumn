@@ -1,3 +1,21 @@
+.study-view {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.study-bars {
+  max-height: 330px;
+  overflow: auto;
+  padding-right: 8px;
+}
+.study-bars .lab-bar {
+  grid-template-columns: minmax(90px, 36%) 1fr 65px;
+  overflow-wrap: anywhere;
+}
+.factor-lab code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .rd-review,
 .rd-verdicts {
   display: grid;

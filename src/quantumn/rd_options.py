@@ -33,10 +33,13 @@ class ResearchOptions(BaseModel):
     retain_pct: float = Field(50, ge=0, le=100)
     tuning: EstimatorTuning = Field(default_factory=EstimatorTuning)
     sizing: Literal["fixed","compare","rd"] = "fixed"
+    study: bool = False
     compare: list[Literal["group", "linear", "ridge", "elastic", "logistic", "forest", "lightgbm"]] = Field(default_factory=list, max_length=7)
 
     @model_validator(mode="after")
     def compatible(self):
+        if self.study and (not self.compare or self.direction!="factor"):
+            raise ValueError("组合研究需要仅因子方向和至少两种训练器")
         if self.sizing != "fixed" and self.direction != "factor":
             raise ValueError("仓位规则研究仅适用于因子方向")
         if self.compare and (self.direction != "factor" or self.trainer not in self.compare or

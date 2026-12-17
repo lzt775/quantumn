@@ -32,7 +32,8 @@ class ProgressStorage:
         if name == "hypothesis generation":
             kind, value = "proposal", dict(action=obj.action, text=str(obj.hypothesis), reason=str(obj.reason))
         elif name == "experiment generation":
-            kind, value = "tasks", [dict(name=t.name, description=t.description,
+            kind, value = "tasks", [dict(name=t.name, description=t.description.split("\n登记表达式：")[0] if getattr(t,"expression",None) else t.description,
+                                         **({"expression":t.expression} if getattr(t,"expression",None) else {}),
                                          formula=getattr(t, "factor_formulation", None)) for t in obj]
         elif name == "feedback":
             kind, value = "review", dict(decision=bool(obj.decision), reason=str(obj.reason),

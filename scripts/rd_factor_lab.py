@@ -41,6 +41,8 @@ def publish(plan, label, evaluate, selected=None, metrics=None):
     report = dict(round=int(os.environ.get("RD_LAB_ROUND", "1")), factors=[], models=[])
     if Path("strategy_choice.json").exists():
         report["strategies"] = json.loads(Path("strategy_choice.json").read_bytes())
+    if Path("study.json").exists():
+        report["study"] = json.loads(Path("study.json").read_bytes())
     path = Path("combined_factors_df.parquet")
     if path.exists():
         data = pd.read_parquet(path)["feature"].xs("SH"+plan["ticker"], level="instrument").sort_index()
@@ -48,6 +50,15 @@ def publish(plan, label, evaluate, selected=None, metrics=None):
         start, end = plan["periods"]["train"]
         target = label.loc[start:end]
         report["factors"] = diagnose(data.reindex(target.index), target)
+        valid=data.reindex(label.loc[slice(*plan["periods"]["valid"])].index)
+        for item in report["factors"]:
+            item["validation_missing"]=int((~np.isfinite(valid[item["name"]])).sum())
+            item["validation_total"]=len(valid)
+        if "study" in report:
+            names=report["study"]["selected"]["names"]
+            missing=~np.isfinite(valid[names]).all(axis=1)
+            report["study"]["unavailable_dates"]=list(valid.index[missing])
+            report["study"]["valid_total"]=len(valid)
     output = Path("factor_lab.json")
     def save():
         tmp = output.with_suffix(".tmp")
@@ -71,12 +82,12 @@ def publish(plan, label, evaluate, selected=None, metrics=None):
         raise ValueError("模型验证标签与账户收益日期或口径不一致")
     errors = data.sub(actual, axis=0).pow(2).mean()
     if comparison:
-        report["winner"] = errors.idxmin()
+        report["winner"] = report.get("study",{}).get("winner") or errors.idxmin()
         if selected is not None and (not selected.index.equals(data.index) or
                                      not np.allclose(selected, data[report["winner"]], atol=1e-8)):
             raise ValueError("模型对照选出的验证预测与实际账户输入不一致")
     for name, pred in data.items():
-        if comparison and name not in {"ridge","linear","elastic","forest","logistic","group","lightgbm"}:
+        if comparison and name not in {"ridge","linear","elastic","forest","logistic","group","lightgbm","blend","regime"}:
             raise ValueError("未知对照训练器")
         account = metrics if metrics is not None and (not comparison or report["winner"]==name) else evaluate(name, pred)
         report["models"].append(dict(name=name, n=len(pred), rmse_bp=number(10000*np.sqrt(errors[name])),

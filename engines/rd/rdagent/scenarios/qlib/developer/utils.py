@@ -156,6 +156,10 @@ def process_factor_data(exp_or_list: List[QlibFactorExperiment] | QlibFactorExpe
 
         message_and_df_list = multiprocessing_wrapper(execute_calls, n=RD_AGENT_SETTINGS.multi_proc_n)
         for message, df in message_and_df_list:
+            if df is not None and hasattr(exp,"checked_columns"):
+                df=df.loc[:,df.columns.isin(exp.checked_columns)]
+                if not len(df.columns):
+                    continue
             error_message = _process_message_and_df(source_name, message, df, factor_dfs, error_message)
 
     # Combine all successful factor data

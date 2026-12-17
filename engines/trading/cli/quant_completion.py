@@ -274,7 +274,10 @@ def quant_turn(endpoint, headers, model, options, system, context, specs=(), una
     for number in range(resume.get("number", 1), 4):
         focus = ""
         if context.get("conflicts"):
-            focus = ("请修订 draft。逐项用证据纠正 conflicts 中的原句，以及依赖原句的结论和追问。"
+            focus = ("直接交付替换 draft 的最终正文。不要写纠错说明、引述旧稿、罗列原错误或回答审稿人。"
+                     "逐项用证据纠正 conflicts 中的原句，以及依赖原句的结论和追问。"
+                     "每项收益或下跌日数直接附字段引用，前段用 [实际回执编号:before_pct]，后段用 [实际回执编号:after_pct]，"
+                     "分为独立句子。没有明确时段和证据的数字删去。"
                      "比较日期与数值时按回执中的观测日配对；有 same_day_product_quotes 时可直接核对来源编号。"
                      "保留原稿中有依据的内容与交接事项，按当前角色要求交付完整修订稿。")
         if sectioned:

@@ -27,6 +27,9 @@ def freeze_candidate(experiments, folder, python):
         shutil.copyfile(artifacts/name, frozen/name)
     if (ws/"rd_tabular.py").exists():
         shutil.copyfile(ws/"rd_tabular.py", frozen/"rd_tabular.py")
+    for name in ("rd_study.py","study.json"):
+        if (ws/name).exists():
+            shutil.copyfile(ws/name,frozen/name)
     ref = ws/"combined_factors_df.parquet"
     if ref.exists():
         shutil.copyfile(ref, frozen/"development_factors.parquet")
@@ -39,7 +42,9 @@ def freeze_candidate(experiments, folder, python):
         for parent in getattr(node, "based_experiments", []):
             collect(parent)
         verdicts = node.prop_dev_feedback if node.prop_dev_feedback is not None else []
-        for item, verdict in zip(node.sub_workspace_list, verdicts):
+        for i,(item, verdict) in enumerate(zip(node.sub_workspace_list, verdicts)):
+            if hasattr(node,"checked_columns") and node.sub_tasks[i].factor_name not in node.checked_columns:
+                continue
             if item and verdict:
                 code = item.file_dict["factor.py"]
                 implementations[hashlib.sha256(code.encode()).hexdigest()] = code

@@ -45,6 +45,7 @@ export function initial(day?: string) {
     direction: 'bandit',
     validation: 'holdout',
     compare: [] as string[],
+    study: false,
     sizing: 'fixed',
     refit_days: 20,
     window_days: 120,
@@ -92,12 +93,14 @@ export function trainingPlan(d: Draft, plan: Data) {
     plan.scope?.ticker && (plan.opening_gap || direction === 'factor') && d.sizing !== 'fixed'
       ? { sizing: d.sizing }
       : {}
-  if (plan.opening_gap) return { direction: 'factor', trainer: chosen, compare, ...sizing }
+  const study = d.study && compare.length >= 2 ? { study: true } : {}
+  if (plan.opening_gap) return { direction: 'factor', trainer: chosen, compare, ...sizing, ...study }
   const split = chosen === 'official' ? 'holdout' : validation
   return {
     direction,
     trainer: chosen,
     ...sizing,
+    ...study,
     compare,
     validation: split,
     ...(split !== 'holdout' ? { refit_days, ...(split === 'expanding' ? {} : { window_days }) } : {}),
@@ -240,9 +243,7 @@ function Settings({
             {canCompare && (
               <fieldset className="lab-choice">
                 <legend>同一组因子 · 多训练器对照</legend>
-                <p>
-                  勾选至少两种，共用相同时间窗口。按验证期预测误差最小选模型，同时核对各自的扣费收益。清空恢复单模型。
-                </p>
+                <p>勾选至少两种，共用相同时间窗口。默认按验证期预测误差选模型，清空恢复单模型。</p>
                 <div>
                   {Object.keys(trainers)
                     .slice(2)
@@ -263,6 +264,22 @@ function Settings({
                     ))}
                 </div>
                 {d.compare.length === 1 && <small>请再选择一种训练器</small>}
+                {d.compare.length >= 2 && (
+                  <>
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={d.study}
+                        onChange={(e) => set({ ...d, study: e.target.checked })}
+                      />
+                      多因子组合研究 · 逐日复算、三折调参与模型融合
+                    </label>
+                    <small>
+                      开启后只用训练期内部样本选因子和模型。最多比较 5
+                      个新增因子的所有组合，再看验证期表现。训练耗时会增加。
+                    </small>
+                  </>
+                )}
               </fieldset>
             )}
             {canCompare && (

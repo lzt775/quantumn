@@ -1,4 +1,6 @@
 from abc import abstractmethod
+import os
+import json
 from typing import Tuple
 
 from rdagent.core.experiment import Experiment
@@ -58,9 +60,22 @@ class LLMHypothesisGen(HypothesisGen):
         if plan and plan.get("research_evidence"):
             user_prompt += "\n\nResearch evidence and analyst handoffs for this trial:\n" + plan["research_evidence"]
 
+        study = os.getenv("RD_STUDY")=="1"
+        if study:
+            user_prompt+="\n此阶段只输出假设。按系统要求输出单层 JSON，每项为字符串，计算式放入 hypothesis 正文。"
         resp = APIBackend().build_messages_and_create_chat_completion(
-            user_prompt, system_prompt, json_mode=json_flag, json_target_type=dict[str, str]
+            user_prompt, system_prompt, json_mode=json_flag,
+            json_target_type=dict[str,str | list[dict]] if study else dict[str,str]
         )
+        if study:
+            payload=json.loads(resp)
+            # Keep optional structured factor suggestions for the experiment designer.
+            if isinstance(payload.get("factors"),list):
+                suggestions=payload.pop("factors")
+                payload["hypothesis"]=(payload.get("hypothesis") or "")+"\n候选因子建议\n"+json.dumps(suggestions,ensure_ascii=False)
+            if not all(isinstance(v,str) for v in payload.values()):
+                raise ValueError("假设字段需要文本，仅 factors 支持额外的候选列表")
+            resp=json.dumps(payload,ensure_ascii=False)
 
         hypothesis = self.convert_response(resp)
 

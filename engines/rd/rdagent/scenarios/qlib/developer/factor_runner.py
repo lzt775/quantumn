@@ -101,6 +101,11 @@ class QlibFactorRunner(CachedRunner[QlibFactorExperiment]):
             # Process the new factors data
             logger.info(f"New factor processing ...")
             new_factors = process_factor_data(exp)
+            if os.getenv("RD_STUDY")=="1" and not new_factors.empty:
+                from quantumn.rd_check import check_experiment
+                new_factors = check_experiment(exp,new_factors)
+                if new_factors.empty:
+                    raise FactorEmptyError("候选均未通过表达式复算，详见逐日核对记录")
 
             if new_factors.empty:
                 raise FactorEmptyError("Factors failed to run on the full sample, this round of experiment failed.")
@@ -112,7 +117,9 @@ class QlibFactorRunner(CachedRunner[QlibFactorExperiment]):
                     raise FactorEmptyError(
                         "The factors generated in this round are highly similar to the previous factors. Please change the direction for creating new factors."
                     )
-                combined_factors = pd.concat([SOTA_factor, new_factors], axis=1).dropna()
+                combined_factors = pd.concat([SOTA_factor, new_factors], axis=1)
+                if os.getenv("RD_STUDY")!="1":
+                    combined_factors=combined_factors.dropna()
             else:
                 combined_factors = new_factors
 

@@ -104,7 +104,7 @@ def trading_team(python, fork, credentials, brief, execute, observe=None):
 
 
 def team_context(team):
-    context = {"roles": team["research_audit"]["roles"], "reports": team["reports"],
+    context = {"roles": team["research_audit"]["roles"], "reports": {k:v.partition("\n待处理：")[0] for k,v in team["reports"].items()},
                "tool_limits": team["research_audit"]["tool_limits"]}
     if team.get("role_deliveries"):
         context["role_deliveries"] = team["role_deliveries"]

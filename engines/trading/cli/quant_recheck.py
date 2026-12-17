@@ -26,6 +26,14 @@ def restore_source(seed, valid_roles):
     for role, text in reports.items():
         if not isinstance(text,str):
             raise ValueError("来源角色正文格式无效")
+        delivery=seed.get("role_deliveries",{}).get(role,{})
+        if delivery.get("status")=="partial":
+            # Diagnostic text may quote rejected claims. Validate the retained sections alone.
+            sections=[s["text"] for s in delivery.get("sections",[]) if s.get("text")]
+            text="部分完成\n"+"\n".join(sections) if sections else ""
+        if delivery.get("status")=="unavailable":
+            excluded[role]="来源角色未交付有效意见"
+            continue
         if text.startswith(("模型未交","该角色的解释仍待核实")) or not re.search(r"[\u3400-\u9fff]{2}", text):
             excluded[role] = "来源缺席、占位或已退回核验"
         elif "role_analysis..." in text:

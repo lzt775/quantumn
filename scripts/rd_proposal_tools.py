@@ -528,6 +528,18 @@ def read_rows(args, entry, receipt, round_record):
         raise ValueError("起始日期须早于或等于截止日期")
     available = {field for row in rows for field in row}
     fields = args.get("fields")
+    aliases = {}
+    if isinstance(fields,list) and all(isinstance(k,str) for k in fields):
+        for key in fields:
+            if key in available:
+                continue
+            bare=key.removeprefix("$")
+            actual=("$"+bare if "$"+bare in available else bare)
+            if entry["request"]["tool"]=="auction_segments":
+                actual={"entryprice":"entry","exitprice":"close","gap":"gap_pct"}.get(bare,actual)
+            if actual in available:
+                aliases[key]=actual
+        fields=list(dict.fromkeys(aliases.get(key,key) for key in fields))
     if fields is not None and (not isinstance(fields, list) or not fields or
                                any(not isinstance(f, str) or f not in available for f in fields)):
         raise ValueError("请从实际字段中选择：" + "、".join(sorted(available)))
@@ -545,6 +557,10 @@ def read_rows(args, entry, receipt, round_record):
     stop = offset + len(page)
     result = dict(evidence_id=receipt, source_tool=entry["request"]["tool"], series=name, row_page=page,
                   total_rows=len(selected), row_offset=offset, next_row_offset=stop if stop < len(selected) else None)
+    if aliases:
+        result["resolved_fields"]=aliases
+        if "gap_pct" in aliases.values():
+            result["note"]="gap_pct 是百分点数值，除以 100 才是竞价缺口小数。保留回执原字段和单位。"
     if entry["request"]["tool"] == "training_bars" and entry["result"].get("feature_timing"):
         result["feature_timing"] = entry["result"]["feature_timing"]
         if any(PRIOR_BAR_FIELDS.intersection(row) for row in page):
@@ -641,6 +657,8 @@ def query_tools(requests, catalog, *, provider, python, database, tickers, symbo
                 if not isinstance(args, dict):
                     raise ValueError("行情查询参数应为对象")
                 fields = args.get("fields", spec["fields"] if name == "auction_outcomes" else None)
+                if isinstance(fields,list) and all(isinstance(f,str) for f in fields):
+                    fields=list(dict.fromkeys(f.removeprefix("$") for f in fields))
                 start = date.fromisoformat(args.get("start", lower)).isoformat()
                 end = date.fromisoformat(args.get("end", upper)).isoformat()
                 if not isinstance(fields, list) or not fields or not all(f in spec["fields"] for f in fields):

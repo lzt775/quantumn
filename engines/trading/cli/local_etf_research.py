@@ -255,7 +255,8 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
                 checked = record_query(role, "auction_segments", {}, "preflight")["result"]
                 for day in checked.get("summary", {}).get("matched_examples", {}):
                     record_query(role, "auction_segments", {"day":day}, "preflight")
-        upstream = json.dumps({p: reports[p] for p in parents}, ensure_ascii=False)
+        upstream_reports = {p:reports[p].partition("\n待处理：")[0] if quant_tools else reports[p] for p in parents}
+        upstream = json.dumps(upstream_reports, ensure_ascii=False)
         from quantumn.tools.session import preview
         def visible_result(value):
             if quant_tools:
@@ -367,7 +368,8 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
             fact_rules = ("核验表优先于角色陈述。分清未查询、查询失败、来源无记录。只评价本角色可验证的问题。"
                           "证据有更新时明确更正上游错误，再讨论候选有无交易增益。")
             if feature_timing:
-                fact_rules += "\n" + feature_timing
+                fact_rules += ("\n" + feature_timing + "每个统计句都写出时段、样本和对应字段编号，前后段分句。"
+                               "区分全期样本与筛选子组，不要复述其他角色的错误数字。事实、解释、假设分段。")
             fact_rules += ("按研究问题选择回执。报告数据缺口前，先核对本轮回执索引、覆盖范围和已核验事实，"
                            "说明缺少的标的、时段或字段。交叉比较或比值要求标的、字段口径、原始观测日均可对齐；"
                            "优先采用来源已发布的同日值。快照行日期可代表决策日，请按 observed_on/source_feature_date "
@@ -405,7 +407,7 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
                             memory={k:bundle["research"][k] for k in ("memory_rule","prior_research",
                                     "previous_hypothesis","previous_feedback","previous_handoffs")
                                     if bundle["research"].get(k)},
-                            scope=bundle["ticker"], upstream={p:reports[p] for p in parents}, discussion=list(discussion or ()),
+                            scope=bundle["ticker"], upstream=upstream_reports, discussion=list(discussion or ()),
                             upstream_deliveries={p:role_deliveries[p] for p in parents if p in role_deliveries},
                             feature_timing=feature_timing,
                             gap_ticker=(quant_tools.funds[0] if len(quant_tools.funds) == 1
@@ -425,6 +427,8 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
                 return updated
 
             def revise(prompt, draft, issues):
+                prompt += ("只交修订后的本节，不解释修改过程，不复述原稿错误。保留能核对的事实、反例与来源。"
+                           "缺少时段的统计补全时段与字段编号；无法确认的数字直接删去，保留局限。")
                 fix_history = []
                 resume = {}
                 while True:
@@ -471,6 +475,15 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
                     if not isinstance(body, str) or (remaining := issues_for(body)):
                         details = remaining if isinstance(body, str) else ["修订未交付正文"]
                         review_entry.update(rejected_revision=body, unresolved=details)
+                        if isinstance(body,str) and role!="research_manager_v2":
+                            # Only keep self-contained cited observations; never promote a damaged decision.
+                            kept = [p.strip() for p in re.split(r"\n\s*\n",body)
+                                    if re.match(r"^\s*(?:观察|事实|依据|证据)[：:]",p)
+                                    and citations(p) and not issues_for(p)]
+                            if kept and not issues_for("\n\n".join(kept)):
+                                delivery(role)["sections"].append(dict(question=question,kind="observation",
+                                    text="\n\n".join(kept), evidence_ids=citations("\n\n".join(kept))))
+                                review_entry["retained_paragraphs"]=len(kept)
                         quant_tools.emit("fact_review", role=role, review=review_entry)
                         raise RoleReplyError("本节未通过核验：" + "；".join(details))
                     body, next_question = split_next_question(body)
@@ -698,7 +711,7 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
         log, group, label = (risk_turns, [manager, brief], "risk_debate_state") if risk else (
             turns, analysts, "investment_debate_state")
         review(role, state, group, log)
-        log.append({"role": role, "round": len(log) // (3 if risk else 2) + 1, "text": reports[role]})
+        log.append({"role": role, "round": len(log) // (3 if risk else 2) + 1, "text": reports[role].partition("\n待处理：")[0]})
         current = {"latest_speaker": speaker} if risk else {"current_response": speaker}
         return {label: {"count": len(log), **current}}
 

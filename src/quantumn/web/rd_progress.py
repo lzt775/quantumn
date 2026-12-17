@@ -55,6 +55,7 @@ def account_series(workspace):
 
 
 def snapshot(folder):
+    checks = {p.stem:json.loads(p.read_bytes()) for p in (folder/"formula_checks").glob("*.json")}
     labs = []
     for path in sorted((folder / "workspaces").glob("*/factor_lab.json")):
         report = json.loads(path.read_bytes())
@@ -104,7 +105,7 @@ def snapshot(folder):
         accounts[frozen.name] = account_series(frozen)
         phases[frozen.name] = "frozen"
     return dict(events=sorted(events, key=lambda e: e["at"]), factors=sorted(factors,key=lambda e:e["at"]),
-                labs=labs, ledgers=account_details(folder, accounts, phases),
+                checks=checks,labs=labs, ledgers=account_details(folder, accounts, phases),
                 recorders=sorted(recorders, key=lambda r: r["start"]),
                 account_phases=phases,
                 accounts={k:v for k,v in accounts.items() if v})

@@ -1,6 +1,7 @@
 """Selectable factor estimators for Qlib DatasetH, including purged walk-forward refits."""
 import numpy as np
 import pandas as pd
+from pathlib import Path
 from qlib.model.base import Model
 from qlib.data.dataset.handler import DataHandlerLP
 from sklearn.dummy import DummyRegressor
@@ -11,7 +12,7 @@ from sklearn.preprocessing import StandardScaler
 
 
 class FactorEstimator(Model):
-    def __init__(self, method, validation="holdout", refit_days=20, window_days=120, horizon=1, tuning=None, compare=None):
+    def __init__(self, method, validation="holdout", refit_days=20, window_days=120, horizon=1, tuning=None, compare=None,study=False):
         self.method = method
         self.validation = validation
         self.refit_days = refit_days
@@ -19,16 +20,20 @@ class FactorEstimator(Model):
         self.horizon = horizon
         self.tuning = tuning or {}
         self.compare = compare
+        self.study = study
 
     @staticmethod
     def _features(frame):
         return frame.replace([np.inf, -np.inf], np.nan).fillna(0).to_numpy(dtype=float)
 
     def _fit(self, rows):
+        if getattr(self,"required",None):
+            rows=rows.loc[np.isfinite(rows["feature"][self.required]).all(axis=1)]
         rows = rows.loc[np.isfinite(rows["label"].iloc[:, 0])]
         if rows.empty:
             raise ValueError("The training window contains no available return labels")
-        x, y = self._features(rows["feature"]), rows["label"].iloc[:, 0].to_numpy()
+        f=rows["feature"]
+        x, y = self._features(f[getattr(self,"columns",f.columns)]), rows["label"].iloc[:, 0].to_numpy()
         if self.method == "group":
             # Choose one feature on training data only, then estimate returns in five training quantiles.
             xy = pd.DataFrame(x)
@@ -60,6 +65,7 @@ class FactorEstimator(Model):
         self.model = make_pipeline(StandardScaler(), model).fit(x, y)
 
     def _score(self, frame):
+        frame=frame[getattr(self,"columns",frame.columns)]
         x = self._features(frame)
         if self.method == "group":
             values = np.take(self.means, np.searchsorted(self.edges, x[:, self.col]))
@@ -67,7 +73,10 @@ class FactorEstimator(Model):
             values = self.model.predict_proba(x) @ self.class_means
         else:
             values = self.model.predict(x)
-        return pd.Series(values, index=frame.index)
+        result=pd.Series(values, index=frame.index)
+        if getattr(self,"required",None):
+            result=result.where(np.isfinite(frame[self.required]).all(axis=1),0.)
+        return result
 
     def fit(self, dataset, **kwargs):
         train = dataset.prepare("train", col_set=["feature", "label"], data_key=DataHandlerLP.DK_L)
@@ -81,6 +90,14 @@ class FactorEstimator(Model):
         if not np.isfinite(label).all():
             raise ValueError("验证期缺少收益标签，无法在同一批样本上比较")
         scores = pd.DataFrame({"actual": label})
+        if self.study:
+            from rd_study import design
+            path=Path("combined_factors_df.parquet")
+            new=list(pd.read_parquet(path)["feature"].columns) if path.exists() else []
+            design(self,train,new)
+            forecast=self._members(dataset,"valid",valid["feature"])
+            pd.concat([scores,forecast],axis=1).to_parquet("validation_predictions.parquet")
+            return
         candidates = {}
         for name in self.compare:
             model = FactorEstimator(name, validation=self.validation, refit_days=self.refit_days,
@@ -101,11 +118,23 @@ class FactorEstimator(Model):
 
     def predict(self, dataset, segment="test"):
         features = dataset.prepare(segment, col_set="feature", data_key=DataHandlerLP.DK_I)
+        if getattr(self,"members",None):
+            return self._members(dataset,segment,features)[self.winner]
         if self.validation == "holdout" or segment != "test":
             return self._score(features)
         # Filter by session before each fit. The last label requires the open H+1 days later.
         rows = pd.concat(dataset.prepare(["train", "valid", "test"], col_set=["feature", "label"], data_key=DataHandlerLP.DK_L))
         return self._walk(rows,features)
+
+    def _members(self,dataset,segment,features):
+        from rd_study import blend
+        if self.validation=="holdout":
+            preds={name:m._score(features) for name,m in self.members.items()}
+        else:
+            parts=["train","valid"] if segment=="valid" else ["train","valid",segment]
+            rows=pd.concat(dataset.prepare(parts,col_set=["feature","label"],data_key=DataHandlerLP.DK_L))
+            preds={name:m._walk(rows,features) for name,m in self.members.items()}
+        return blend(self,pd.DataFrame(preds),features)
 
     def _walk(self, rows, features):
         # During development the scoring segment is an alias for validation.

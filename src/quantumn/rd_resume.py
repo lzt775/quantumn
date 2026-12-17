@@ -8,6 +8,29 @@ import psutil
 STEPS = ("0_direct_exp_gen", "1_coding", "2_running", "3_feedback", "4_record")
 
 
+def manager_checkpoint(meta):
+    rounds = meta.get("research_rounds") or []
+    if (meta.get("status")!="failed" or meta.get("review_period")!="valid"
+            or meta.get("protocol_type")!="opening_gap" or len(rounds)!=1
+            or not str(meta.get("error","")).startswith("Trading 研究图中断：研究经理未交付有效提案")):
+        return False
+    row=rounds[0]
+    team=row.get("trading_team",{})
+    return bool(team.get("earlier_reports",{}).get("research_manager_v2") and
+                row.get("trading_queries") and not row.get("rd_queries"))
+
+
+def design_checkpoint(folder,meta):
+    rows=meta.get("research_rounds") or []
+    if (meta.get("status") not in ("failed","cancelled") or meta.get("protocol_type")!="opening_gap"
+            or meta.get("planner")!="native" or len(rows)!=1):
+        return False
+    row=rows[0]
+    return bool(row.get("research_signature") and row.get("rd_search",{}).get("stop")
+                and row.get("rd_queries") and row.get("proposal") and
+                not any((folder/"trace/__session__/0"/stage).exists() for stage in STEPS))
+
+
 def signed_header(path):
     # Never deserialize a worker checkpoint in the server. The worker verifies the full MAC.
     with path.open("rb") as stream:
@@ -71,6 +94,10 @@ def carry_stage(source, destination, saved, previous, meta):
         if events.is_dir():
             shutil.copytree(events,destination/"factor_events"/str(number))
     for number in range(1,index+2):
+        check=source/"formula_checks"/f"{number}.json"
+        if check.is_file() and (number<=index or stage in STEPS[2:]):
+            (destination/"formula_checks").mkdir(exist_ok=True)
+            shutil.copy2(check,destination/"formula_checks"/check.name)
         rules=source/f"policies_{number}.json"
         if rules.is_file():
             shutil.copy2(rules,destination/rules.name)

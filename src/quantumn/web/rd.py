@@ -20,7 +20,7 @@ import psutil
 from quantumn.runtime import ROOT, interpreter
 from quantumn.rd_options import ResearchOptions
 from quantumn.rd_history import RUN_ID, checkpoint
-from quantumn.rd_resume import partial_checkpoint, runner_exited
+from quantumn.rd_resume import partial_checkpoint, runner_exited, manager_checkpoint, design_checkpoint
 from quantumn.research_followups import evidence_brief
 from quantumn.web.rd_progress import snapshot as research_progress
 from quantumn.web.rd_timeline import timeline
@@ -51,6 +51,8 @@ class ResearchRequest(BaseModel):
     resume_from: str | None = None
     resume_stage: Literal["0_direct_exp_gen","1_coding","2_running","3_feedback","4_record"] | None = None
     research_from: str | None = None
+    recheck_trading_from: str | None = None
+    design_from: str | None = None
     use_history: bool = False
     training: ResearchOptions = Field(default_factory=ResearchOptions)
     mode: Kind = "explore"
@@ -197,6 +199,8 @@ def rd_router(outputs, jobs, base_config, handlers=None):
             args = proc.cmdline()
             cwd = Path(identity["cwd"])
             args = args[1:]
+            if args[:2] == ["-X","utf8"]:
+                args=args[2:]
             while args and args[0] in ("-u", "-B", "-O", "-OO"):
                 args = args[1:]
             if (cwd / args[0]).resolve() != (ROOT / "scripts" / LAUNCHERS[mode]).resolve():
@@ -300,6 +304,8 @@ def rd_router(outputs, jobs, base_config, handlers=None):
                 if (folder/"reviews"/f"{n}.json").is_file():
                     row["archive_url"] = f"/api/rd/runs/fin_quant/{rid}/reviews/{n}"
             result["timeline"] = timeline(folder, result)
+            result["can_recheck_manager"]=manager_checkpoint(result)
+            result["can_resume_design"]=design_checkpoint(folder,result)
             saved = partial_checkpoint(folder,result)
             if saved and not (result["can_stop"] or result["can_resume"]):
                 result["timeline"]["resume_stage"] = saved.name
@@ -322,6 +328,7 @@ def rd_router(outputs, jobs, base_config, handlers=None):
         proc, _ = control_state(item, folder, None)
         if proc is None:
             raise HTTPException(409, "该实验没有可中断的研究进程")
+        children=[]
         try:
             children = proc.children(recursive=True)
             proc.suspend()
@@ -343,7 +350,8 @@ def rd_router(outputs, jobs, base_config, handlers=None):
             if alive:
                 raise HTTPException(409, "仍有进程未退出，请核对任务状态")
         except psutil.Error as exc:
-            raise HTTPException(409, "进程状态已变化，请刷新实验") from exc
+            if not runner_exited(folder) or any(child.is_running() for child in children):
+                raise HTTPException(409, "进程状态已变化，请刷新实验") from exc
         persist_stop(folder)
         return {"status": "cancelled"}
 
@@ -379,6 +387,18 @@ def rd_router(outputs, jobs, base_config, handlers=None):
     def submit(req: ResearchRequest):
         if req.planner != "native" and req.mode != "fin_quant":
             raise HTTPException(422, "深度规划仅支持 fin_quant")
+        if req.recheck_trading_from or req.design_from:
+            key="design_from" if req.design_from else "recheck_trading_from"
+            previous=getattr(req,key)
+            if req.mode!="fin_quant" or req.model_fields_set-{"mode",key}:
+                raise HTTPException(422,"调查恢复沿用来源设置")
+            source=directory("fin_quant",previous)
+            original=read(source/"run.json",{})
+            available=design_checkpoint(source,original) if req.design_from else manager_checkpoint(original)
+            if not available or external_runner("fin_quant",source) or ("fin_quant",previous) in jobs.active_rd_jobs():
+                raise HTTPException(409,"来源实验未停止或没有可复用的调查记录")
+            req.factor_workers=original.get("workers",{}).get("factors",2)
+            req.analyst_workers=original.get("workers",{}).get("analysts",3)
         if req.research_from:
             if req.mode != "fin_quant" or req.model_fields_set - {"mode","research_from"}:
                 raise HTTPException(422, "恢复查数批次沿用原实验的设置与轮数")
@@ -388,7 +408,7 @@ def rd_router(outputs, jobs, base_config, handlers=None):
                 raise HTTPException(409, "来源实验仍在运行或没有可恢复的查数批次")
         if req.opening_gap and (req.mode != "fin_quant" or req.ticker != "588170"
                                 or req.market or req.symbols or req.training.direction != "factor"
-                                or req.training.model_dump(exclude_defaults=True).keys() - {"direction", "trainer", "tuning", "compare","sizing"}):
+                                or req.training.model_dump(exclude_defaults=True).keys() - {"direction", "trainer", "tuning", "compare","sizing","study"}):
             raise HTTPException(422, "竞价专项需要 588170 官方因子研究和固定评估区间")
         if (req.resume_from or req.use_history) and req.mode != "fin_quant":
             raise HTTPException(422, "续跑和历史经验用于官方 RD 研究")
@@ -459,6 +479,10 @@ def rd_router(outputs, jobs, base_config, handlers=None):
                     cmd.append("--opening-gap")
                 if req.research_from:
                     cmd.extend(["--research-from", req.research_from])
+                if req.recheck_trading_from:
+                    cmd.extend(["--recheck-trading-from",req.recheck_trading_from])
+                if req.design_from:
+                    cmd.extend(["--design-from",req.design_from])
                 if req.market:
                     cmd.extend(["--market", req.market])
                 if req.training.model_dump(exclude_defaults=True):

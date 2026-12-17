@@ -105,13 +105,17 @@ def source_version(repo, paths):
 
 def run(destination, rounds, question, config, strategy_mode="joint", trading_python=None, reports_db=None,
         ticker=None, market="csi300", symbols=None, training_options=None, resume_from=None, use_history=False, checkpoint_round=None,
-        opening_gap=False, research_from=None, recheck_trading_from=None, planner="native", resume_stage=None):
+        opening_gap=False, research_from=None, recheck_trading_from=None, planner="native", resume_stage=None, design_from=None):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     from quantumn.rd_options import ResearchOptions
     from quantumn.rd_history import (RUN_ID, checkpoint, checkpoint_memory, matching_history,
                                      remember_round, memory_prompt, MEMORY_RULE)
     previous = {}
-    from quantumn.rd_resume import partial_checkpoint, carry_stage, isolate_workspaces
+    if design_from:
+        if research_from or recheck_trading_from or resume_from or use_history:
+            raise ResumeError("设计阶段只接受一个来源")
+        research_from=design_from
+    from quantumn.rd_resume import partial_checkpoint, carry_stage, isolate_workspaces, manager_checkpoint,design_checkpoint
     from quantumn.rd_archive import summary, export_round
     if resume_stage and (not resume_from or checkpoint_round is None):
         raise ResumeError("阶段恢复需要来源实验和轮次")
@@ -124,12 +128,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             raise ResumeError("经理定点复核需单独指定原实验编号")
         source = destination.resolve().parent / recheck_trading_from
         recheck = json.loads((source / "run.json").read_bytes())
-        rounds_saved = recheck.get("research_rounds", [])
-        if (recheck.get("status") != "failed" or recheck.get("review_period") != "valid"
-                or recheck.get("protocol_type") != "opening_gap" or len(rounds_saved) != 1
-                or not recheck.get("error", "").startswith("Trading 研究图中断：研究经理未交付有效提案")
-                or not rounds_saved[0].get("trading_team", {}).get("earlier_reports", {}).get("research_manager_v2")
-                or not rounds_saved[0].get("trading_queries") or rounds_saved[0].get("rd_queries")):
+        if not manager_checkpoint(recheck):
             raise ResumeError("来源实验没有可与新增证据一起复核的经理初稿")
         ticker, question = recheck["ticker"], recheck["question"]
         training_options, rounds = recheck["training_requested"], recheck["rounds"]
@@ -141,9 +140,11 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         batch_source = json.loads((source / "run.json").read_bytes())
         saved_rounds = batch_source.get("research_rounds", [])
         if (batch_source.get("protocol_type") != "opening_gap" or len(saved_rounds) != 1
-                or not saved_rounds[0].get("research_signature") or saved_rounds[0].get("rd_search", {}).get("stop")
+                or not saved_rounds[0].get("research_signature") or bool(saved_rounds[0].get("rd_search", {}).get("stop")) != bool(design_from)
                 or not saved_rounds[0].get("rd_queries") or checkpoint(source)):
             raise ResumeError("来源实验没有可恢复的首轮竞价查数批次")
+        if design_from and not design_checkpoint(source,batch_source):
+            raise ResumeError("仅可从查数完成、假设未完成的首轮竞价实验恢复")
         ticker, question = batch_source["ticker"], batch_source["question"]
         training_options, rounds = batch_source["training_requested"], batch_source["rounds"]
         opening_gap = True
@@ -176,7 +177,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
     options = ResearchOptions.model_validate(training_options or {})
     options.check_scope("fin_quant", ticker)
     if opening_gap:
-        unsupported = options.model_dump(exclude_defaults=True).keys() - {"direction", "trainer", "tuning", "compare","sizing"}
+        unsupported = options.model_dump(exclude_defaults=True).keys() - {"direction", "trainer", "tuning", "compare","sizing","study"}
         if options.direction != "factor" or unsupported:
             raise ValueError("竞价实验固定使用因子分支和已登记的日内评估口径，训练器和超参数可选")
     config = config.resolve()
@@ -225,6 +226,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             training_question = re.sub(r"(?:既有)?\s*\d+\s*个评估段高开日", "评估段的高开日", question)
         os.environ["RD_ACTION_QUESTION"] = (training_question + "\n" + options.model_brief).strip()
         os.environ.pop("RD_FACTOR_TRAINING", None)
+        os.environ["RD_STUDY"]="1" if options.study else "0"
         os.environ.pop("RD_QLIB_SYMBOLS", None)
         fork = Path(os.getenv("TRADINGAGENTS_CN_ROOT", Path(__file__).resolve().parents[1] / "engines/trading"))
         meta["source_versions"] = {
@@ -336,6 +338,11 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                                      getattr(QUANT_PROP_SETTING, segment + "_end")]
                            for segment in ("train", "valid", "test")}
         instruction = training_question
+        if options.study:
+            from quantumn.rd_check import OPERATORS
+            instruction += ("\n提出 2 到 3 个互补且可逐日核对的因子。仅从训练期内部时序折选特征和参数，验证期只比较效果。"
+                            "假设阶段遵守当前输出格式，所有值均为字符串，把各因子的计算写入 hypothesis 正文，"
+                            "不要产生 factors 数组、嵌套对象或额外字段。下一阶段再单独登记公式。\n"+OPERATORS)
         if not ticker and (symbols or market != "csi300"):
             instruction += f"\nThe configured Qlib investment universe is {meta['market']}."
         if ticker:
@@ -375,7 +382,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             fields.extend(meta["extra_features"])
             instruction += "\nExtra daily_pv fields: " + json.dumps(meta["extra_features"])
             instruction += "\nTraining coverage (exclude fields with reason): " + json.dumps(meta["feature_coverage"],ensure_ascii=False)
-            if options.compare:
+            if options.compare and not options.study:
                 instruction += ("\nUse identical factors for every estimator. Select by lowest validation RMSE only. "
                                 "Account returns measure economic value separately. The final period is withheld.")
         if opening_gap:
@@ -433,7 +440,14 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             if opening_gap:
                 record["research_signature"] = research_signature(destination, brief, options.model_dump(),
                                                                    meta["source_versions"])
-            if prior and record["research_signature"] != prior["research_signature"]:
+            if prior and design_from:
+                original=dict(batch_source["research_context"],round=number,previous_hypothesis=None)
+                original.pop("trading_evidence",None)
+                if (research_signature(destination,original,options.model_dump(),batch_source["source_versions"])!=prior["research_signature"]
+                        or any(json.loads(json.dumps(brief[k]))!=original[k] for k in ("train","ticker","market","funds","cutoff","tools"))):
+                    raise ResumeError("原始训练输入、工具或配置不一致，无法复用历史调查")
+                meta["design_from"]=design_from
+            elif prior and record["research_signature"] != prior["research_signature"]:
                 raise ResumeError("行情快照、工具、代码或实验配置已改变，请新建研究")
             meta["research_rounds"].append(record)
             def execute_queries(queries):
@@ -534,6 +548,10 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             if prior and planner == "deepagents":
                 record["rd_search"]["actions"] = list(prior["rd_search"].get("actions",[]))
             record["rd_queries"] = list(prior["rd_queries"]) if prior else []
+            if prior and design_from:
+                record["rd_search"]=prior["rd_search"]
+                save()
+                return hypothesis_handoff(dict(brief,rd_search=record["rd_search"]),record["rd_queries"])
             if planner == "deepagents":
                 from quantumn.orchestration.supervisor import supervise
                 if __package__:
@@ -595,7 +613,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             meta["training_effective"] = training
             if training["trainer"] != "official":
                 params = {k:training[k] for k in ("validation", "refit_days", "window_days", "horizon")}
-                os.environ["RD_FACTOR_TRAINING"] = json.dumps(dict(method=training["trainer"], **params, compare=options.compare,
+                os.environ["RD_FACTOR_TRAINING"] = json.dumps(dict(method=training["trainer"], **params, compare=options.compare, study=options.study,
                                                                     tuning=options.tuning.model_dump(exclude_none=True)))
             instruction += "\nResearch protocol: " + json.dumps(training)
             if options.model_brief:
@@ -642,7 +660,11 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             if options.sizing != "fixed":
                 from quantumn.rd_policies import register
                 name = f"policies_{number}.json"
-                if not (resume_stage and number == inherited+1):
+                if design_from and number==1 and saved_rounds[0].get("sizing_rules"):
+                    rules=saved_rounds[0]["sizing_rules"]
+                    (destination/name).write_text(json.dumps(rules,ensure_ascii=False),encoding="utf8")
+                    packet+="\n本轮仓位对照方案（已登记）："+json.dumps(rules,ensure_ascii=False)
+                elif not (resume_stage and number == inherited+1):
                     meta["stage"] = "RD 预登记仓位规则"
                     save()
                     rules = register(options.sizing, opening_gap, instruction+"\n"+packet,
@@ -651,6 +673,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                     (destination/name).write_text(json.dumps(rules,ensure_ascii=False),encoding="utf8")
                     packet += "\n本轮仓位对照方案（已登记）：" + json.dumps(rules,ensure_ascii=False)
                 meta["research_rounds"][-1]["sizing_rules"] = json.loads((destination/name).read_bytes())
+                meta["stage"] = "运行官方研究循环"
                 save()
             if not resume_stage or number!=inherited+1:
                 loop.plan["user_instruction"] = instruction + "\n" + language_instruction
@@ -743,6 +766,7 @@ if __name__ == "__main__":
     parser.add_argument("--training-options", type=json.loads, default={})
     parser.add_argument("--resume-from")
     parser.add_argument("--research-from")
+    parser.add_argument("--design-from")
     parser.add_argument("--recheck-trading-from")
     parser.add_argument("--checkpoint-round", type=int)
     parser.add_argument("--resume-stage", choices=("0_direct_exp_gen","1_coding","2_running","3_feedback","4_record"))
@@ -760,4 +784,4 @@ if __name__ == "__main__":
         parser.error("--rounds must be positive")
     run(args.output_dir, args.rounds, args.question, args.config, args.strategy_mode, args.trading_python, args.reports_db,
         args.etf, args.market, args.symbols, args.training_options, args.resume_from, args.use_history, args.checkpoint_round,
-        args.opening_gap, args.research_from, args.recheck_trading_from,args.planner,args.resume_stage)
+        args.opening_gap, args.research_from, args.recheck_trading_from,args.planner,args.resume_stage,args.design_from)

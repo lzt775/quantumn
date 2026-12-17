@@ -152,13 +152,30 @@ class QlibFactorExperiment2Feedback(Experiment2Feedback):
             combined_result=combined_result,
         )
         usr_prompt += opening_gap_review(exp)
+        blockers=[]
         if os.getenv("RD_ETF_PROTOCOL"):
             report = exp.experiment_workspace.workspace_path / "factor_lab.json"
             if report.is_file():
                 lab = json.loads(report.read_bytes())
                 evidence = {key: [{k:v for k,v in item.items() if k != "series"} for item in lab[key]]
                             for key in ("factors","models")}
-                evidence["selected_by_validation_rmse"] = lab.get("winner")
+                study=lab.get("study")
+                if study:
+                    evidence["training_search"]=study
+                    evidence["selected_by_inner_rmse"]=lab.get("winner")
+                    if not study["selected"]["names"]:
+                        blockers.append("训练期内部对照未选择新增因子")
+                    if len(study.get("unavailable_dates",[])) > .2*study.get("valid_total",0):
+                        blockers.append("所选因子验证期联合覆盖不足80%")
+                    winner=next((x for x in lab["models"] if x["name"]==lab["winner"]),None)
+                    if winner and winner["metrics"].get("changed_days")==0:
+                        blockers.append("验证期未改变基线成交")
+                    if winner and (winner["metrics"].get("gain_pp") or 0)<=0:
+                        blockers.append("验证期没有正的扣费增益")
+                    evidence["blocking_reasons"]=blockers
+                    usr_prompt+="\n按训练期内三折选择，严禁把内部结果当成独立验证。validation_missing 是整个验证期缺值天数。区分信号和实际成交。"
+                else:
+                    evidence["selected_by_validation_rmse"] = lab.get("winner")
                 evidence["position_rules"] = lab.get("strategies")
                 usr_prompt += ("\n训练期因子统计和验证期训练器对照如下。先核对有效样本、分组稳定性和因子重复，"
                                "再比较模型预测误差与扣费账户增益。不能将低误差当成盈利证明，"
@@ -182,6 +199,9 @@ class QlibFactorExperiment2Feedback(Experiment2Feedback):
         new_hypothesis = response_json.get("New Hypothesis", "No new hypothesis provided")
         reason = response_json.get("Reasoning", "No reasoning provided")
         decision = convert2bool(response_json.get("Replace Best Result", "no"))
+        if blockers:
+            reason="程序核验未通过。"+"；".join(blockers)+"。\n模型意见："+str(reason)
+            decision=False
 
         return HypothesisFeedback(
             observations=observations,

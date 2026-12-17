@@ -1,4 +1,5 @@
 import json
+import os
 from typing import List, Tuple
 
 from rdagent.components.coder.factor_coder.factor import FactorExperiment, FactorTask
@@ -66,6 +67,11 @@ class QlibFactorHypothesis2Experiment(FactorHypothesis2Experiment):
             scenario = trace.scen.get_scenario_all_desc()
 
         experiment_output_format = T("scenarios.qlib.prompts:factor_experiment_output_format").r()
+        if os.getenv("RD_STUDY")=="1":
+            from quantumn.rd_check import GUIDE
+            experiment_output_format = experiment_output_format.replace('"variables": {',
+                '"expression": "registered calculation using allowed fields and operators", "variables": {')
+            experiment_output_format += "\n"+GUIDE
 
         if len(trace.hist) == 0:
             hypothesis_and_feedback = "No previous hypothesis and feedback available since it's the first round."
@@ -99,6 +105,10 @@ class QlibFactorHypothesis2Experiment(FactorHypothesis2Experiment):
             description = response_dict[factor_name]["description"]
             formulation = response_dict[factor_name]["formulation"]
             variables = response_dict[factor_name]["variables"]
+            expression = response_dict[factor_name].get("expression")
+            if os.getenv("RD_STUDY")=="1":
+                from quantumn.rd_check import OPERATORS
+                description += "\n登记表达式："+str(expression)+"\n"+OPERATORS+"\n代码使用 pandas.read_hdf，不引入 h5py。只实现登记的表达式。"
             tasks.append(
                 FactorTask(
                     factor_name=factor_name,
@@ -108,6 +118,7 @@ class QlibFactorHypothesis2Experiment(FactorHypothesis2Experiment):
                 )
             )
 
+            tasks[-1].expression = expression
         exp = QlibFactorExperiment(tasks, hypothesis=hypothesis)
         exp.based_experiments = [QlibFactorExperiment(sub_tasks=[])] + [
             t[0] for t in trace.hist if t[1] and isinstance(t[0], FactorExperiment)

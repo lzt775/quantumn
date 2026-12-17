@@ -4,6 +4,20 @@ from quantumn.auction_role_facts import render_report, report_conflicts, role_fa
 
 
 class AuctionRoleFactsTest(unittest.TestCase):
+    def test_segment_accepts_mixed_language_statistics_only_when_correct(self):
+        self.facts["E-aa:after_pct"]["mean_pct"]=.264
+        sentence="after_pct 中位数 +0.124%（mean +0.264%）。"
+        self.assertFalse(report_conflicts(sentence,self.facts))
+        self.assertFalse(report_conflicts(sentence.replace("中位数","median"),self.facts))
+        self.assertTrue(report_conflicts(sentence.replace("mean","median"),self.facts))
+        self.assertTrue(report_conflicts(sentence.replace("0.264","0.364"),self.facts))
+        self.assertFalse(report_conflicts("两日都低于全样本高开日 after_pct 中位数 +0.1239%。",self.facts))
+        self.assertTrue(report_conflicts("两日都低于全样本高开日 after_pct 中位数 -0.1239%。",self.facts))
+        contrast="触发子组 after_pct 均值/中位数/段内下跌日数对全样本同口径（均值 +0.2640%、中位数 +0.1239%、下跌 58/121，均为高开日约09:35至收盘毛收益）。"
+        self.assertFalse(report_conflicts(contrast,self.facts))
+        self.assertTrue(report_conflicts(contrast.replace("58/121","57/121"),self.facts))
+        self.assertTrue(report_conflicts(contrast.replace("均值/中位数","均值 +0.264%/中位数"),self.facts))
+
     def test_matching_examples_and_explicit_pair_denominator(self):
         facts = role_facts({"E-aa":dict(request=dict(tool="auction_segments"),result=dict(summary=dict(
             window=["2025-05-12","2026-08-21"],aligned=315, high_opens=121,down_then_up_days=30,

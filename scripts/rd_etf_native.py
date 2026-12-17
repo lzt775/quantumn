@@ -100,7 +100,13 @@ def account_metrics(plan, scores, dest, valid, publish=True):
     expected = [day for day in calendar.read_text().splitlines() if begin <= day <= end]
     if not expected or list(scores) != [ticker] or list(scores.index) != expected or not np.isfinite(scores[ticker]).all():
         raise ValueError(f"{ticker} 预测未完整对齐评估期 {begin} 至 {end}，请检查缺失日期和非有限分数")
-    base, rd = simulate(plan, dest, "validation", predictions=scores)
+    orders=scores.copy()
+    if Path("study.json").exists() and Path("combined_factors_df.parquet").exists():
+        names=json.loads(Path("study.json").read_bytes())["selected"]["names"]
+        candidate=pd.read_parquet("combined_factors_df.parquet")["feature"].xs("SH"+ticker,level="instrument")
+        candidate.index=pd.to_datetime(candidate.index).strftime("%Y-%m-%d")
+        orders.loc[~np.isfinite(candidate[names].reindex(scores.index)).all(axis=1),ticker]=np.nan
+    base, rd = simulate(plan, dest, "validation", predictions=orders)
     accounts = [pd.read_csv(dest / f"{key}_account.csv", index_col="date").equity for key in ("baseline","RD")]
     relative = (accounts[1] / accounts[0]).loc[plan["cutoff"]:]
     excess = relative.pct_change().dropna()

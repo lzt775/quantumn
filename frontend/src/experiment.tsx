@@ -24,16 +24,28 @@ function Resume({ run, go }: { run: Data; go: Go }) {
   const stage = run.timeline?.resume_stage,
     saved = run.checkpoint_round,
     batch = run.saved_query_batches && !saved
-  if (run.mode !== 'fin_quant' || run.can_stop || run.can_resume || (!stage && !saved && !batch)) return null
+  const manager = run.can_recheck_manager && !stage && !saved && !batch
+  const design = run.can_resume_design && !stage && !saved && !batch
+  if (
+    run.mode !== 'fin_quant' ||
+    run.can_stop ||
+    run.can_resume ||
+    (!stage && !saved && !batch && !manager && !design)
+  )
+    return null
   const point = recovery[stage]
   async function submit() {
     setBusy(true)
     setError('')
-    const source = stage
-      ? { resume_from: run.id, resume_stage: stage }
-      : batch
-        ? { research_from: run.id }
-        : { resume_from: run.id, rounds: n }
+    const source = design
+      ? { design_from: run.id }
+      : manager
+        ? { recheck_trading_from: run.id }
+        : stage
+          ? { resume_from: run.id, resume_stage: stage }
+          : batch
+            ? { research_from: run.id }
+            : { resume_from: run.id, rounds: n }
     try {
       const job = await api('/api/rd/jobs', { mode: 'fin_quant', ...source })
       go({ run: job.mode + '/' + job.run_id })
@@ -46,25 +58,30 @@ function Resume({ run, go }: { run: Data; go: Go }) {
     <div className="continue">
       <div>
         <b>
-          {stage
-            ? '第 ' + run.timeline.round + ' 轮 · 已保存' + point[0]
-            : batch
-              ? '已保存 ' + run.saved_query_batches + ' 批查数'
-              : '已归档 ' + saved + ' 轮'}
+          {design
+            ? '复用已完成的 Trading 调查、RD 回执和已登记仓位规则'
+            : manager
+              ? '沿用已查证据，重审经理提案、交易和风险意见'
+              : stage
+                ? '第 ' + run.timeline.round + ' 轮 · 已保存' + point[0]
+                : batch
+                  ? '已保存 ' + run.saved_query_batches + ' 批查数'
+                  : '已归档 ' + saved + ' 轮'}
         </b>
         <small>
           {point?.[2]} 在新实验中继续，保留原记录。
           {['3_feedback', '4_record'].includes(stage) ? '无需再次调用研究模型。' : '可能调用模型并产生费用。'}
         </small>
       </div>
-      {!stage && !batch && (
+      {!stage && !batch && !manager && !design && (
         <label className="flex">
           追加轮数
           <input type="number" min="1" value={n} onChange={(e) => count(Number(e.target.value))} />
         </label>
       )}
       <button className="primary" disabled={busy || !Number.isInteger(n) || n < 1} onClick={submit}>
-        {point?.[1] || (batch ? '继续查数' : '继续研究')}
+        {point?.[1] ||
+          (design ? '从假设生成继续' : manager ? '从经理复核继续' : batch ? '继续查数' : '继续研究')}
       </button>
       <ErrorBox error={error} />
     </div>
@@ -74,6 +91,8 @@ function Resume({ run, go }: { run: Data; go: Go }) {
 function Hypothesis({ tasks, proposal }: { tasks: Data[]; proposal?: Data }) {
   const [index, set] = useState(0)
   const task = tasks[index] || tasks[0]
+  const description = task?.description?.split('\n登记表达式：')[0]
+  const expression = task?.expression || task?.description?.match(/\n登记表达式：([^\n]+)/)?.[1]
   const names: Record<string, string> = {
     amt_ratio_20: '成交额比率',
     amt_decay_20: '成交额衰减',
@@ -102,11 +121,16 @@ function Hypothesis({ tasks, proposal }: { tasks: Data[]; proposal?: Data }) {
             {names[task.name] || task.name} {names[task.name] && <code>{task.name}</code>}
           </h3>
           <p>
-            <Inline text={task.description?.replace(/^\[[A-Za-z /_-]+\]\s*/, '').split('。')[0]} />
+            <Inline text={description?.replace(/^\[[A-Za-z /_-]+\]\s*/, '').split('。')[0]} />
           </p>
           {task.formula && <Formula source={task.formula} />}
+          {expression && (
+            <p>
+              逐日复算表达式　<code>{expression}</code>
+            </p>
+          )}
           <ul>
-            {task.description
+            {description
               ?.split('。')
               .slice(1)
               .filter(Boolean)
@@ -410,7 +434,9 @@ function Study({ run, live, go }: { run: Data; live: boolean; go: Go }) {
   const roles = rolesFor(round),
     status = n === current ? run.status : 'completed'
   const done = roles.filter((r) =>
-    ['已交稿', '主动弃权', '复核未通过', '部分完成', '仅有事实'].includes(roleState(team, r, status)),
+    ['已交稿', '主动弃权', '复核未通过', '部分通过', '部分完成', '仅有事实'].includes(
+      roleState(team, r, status),
+    ),
   ).length
   const trials: Data[] = run.progress?.events?.filter((x: Data) => x.round === n) || []
   const value = (kind: string) => trials.find((x) => x.kind === kind)?.value
@@ -518,6 +544,26 @@ function Study({ run, live, go }: { run: Data; live: boolean; go: Go }) {
         entries={(run.progress?.factors || []).filter((e: Data) => e.round === n)}
       />
       <div className="stage-content" data-view={selected} key={n}>
+        {selected === 'coding' && run.progress?.checks?.[n]?.length > 0 && (
+          <section className="factor-lab">
+            <h3>登记表达式与代码逐日核对</h3>
+            {run.progress.checks[n].map((check: Data) => (
+              <div key={check.name} className={check.passed ? 'note' : 'warning'}>
+                <b>
+                  {check.name} · {check.passed ? '复算一致' : '已排除'}
+                </b>
+                <p>
+                  <code>{check.expression}</code>
+                </p>
+                <small>
+                  {check.reason} {check.mismatches != null && '差异 ' + check.mismatches + ' 天'}
+                  {check.first && ' · 首次差异 ' + check.first}{' '}
+                  {check.valid && ' · 验证有效 ' + check.valid.valid + ' / ' + check.valid.total}
+                </small>
+              </div>
+            ))}
+          </section>
+        )}
         {(selected === 'coding' || selected === 'charts') && (
           <Lab run={run} round={n} coding={selected === 'coding'} key={selected} />
         )}

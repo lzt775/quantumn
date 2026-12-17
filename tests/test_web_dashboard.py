@@ -418,6 +418,23 @@ class WebDashboardTest(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("--checkpoint-round")+1],"1")
             self.assertNotEqual(job["run_id"],rid)
 
+    def test_manager_recheck_is_limited_to_interrupted_manager(self):
+        rid="20261217T081426Z_6d7d3291"
+        root=self.root/"outputs/rdagent_fin_quant"/rid
+        root.mkdir(parents=True)
+        data=dict(status="failed",protocol_type="opening_gap",review_period="valid",
+                  error="Trading 研究图中断：研究经理未交付有效提案：核验失败",
+                  research_rounds=[dict(trading_team=dict(earlier_reports={"research_manager_v2":"初稿"}),
+                                        trading_queries=[dict(result={})])])
+        (root/"run.json").write_text(json.dumps(data))
+        url="/api/rd/runs/fin_quant/"+rid
+        req=dict(mode="fin_quant",recheck_trading_from=rid)
+        self.assertTrue(self.client.get(url).json()["can_recheck_manager"])
+        self.assertEqual(self.client.post("/api/rd/jobs",json=dict(req,rounds=2)).status_code,422)
+        data["research_rounds"][0]["rd_queries"]=[dict(result={})]
+        (root/"run.json").write_text(json.dumps(data))
+        self.assertEqual(self.client.post("/api/rd/jobs",json=req).status_code,409)
+
     def test_review_export_and_late_resume(self):
         rid = "20261217T080000Z_abcddcba"
         root = self.root/"outputs/rdagent_fin_quant"/rid

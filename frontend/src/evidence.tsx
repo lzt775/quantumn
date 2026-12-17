@@ -437,7 +437,8 @@ export function roleState(t: Data, role: string, status: string) {
     unavailable: '未交稿',
     in_progress: '进行中',
   }
-  if (t.research_audit?.fact_reviews?.[role]?.some((r: Data) => r.unresolved?.length)) return '复核未通过'
+  if (t.research_audit?.fact_reviews?.[role]?.some((r: Data) => r.unresolved?.length))
+    return delivery?.status === 'partial' && delivery.sections?.length ? '部分通过' : '复核未通过'
   return (
     states[delivery?.status] ||
     (report
