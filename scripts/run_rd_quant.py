@@ -173,7 +173,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
     options = ResearchOptions.model_validate(training_options or {})
     options.check_scope("fin_quant", ticker)
     if opening_gap:
-        unsupported = options.model_dump(exclude_defaults=True).keys() - {"direction", "trainer", "tuning"}
+        unsupported = options.model_dump(exclude_defaults=True).keys() - {"direction", "trainer", "tuning", "compare"}
         if options.direction != "factor" or unsupported:
             raise ValueError("竞价实验固定使用因子分支和已登记的日内评估口径，训练器和超参数可选")
     config = config.resolve()
@@ -273,16 +273,20 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                 for name in ("provider","full","debug"):
                     shutil.copytree(parent / name, destination / name)
                 shutil.copyfile(parent / "etf_protocol.json", destination / "etf_protocol.json")
+                if (parent / "holdout_features.h5").is_file():
+                    shutil.copyfile(parent / "holdout_features.h5", destination / "holdout_features.h5")
                 if opening_gap:
                     shutil.copyfile(parent / "gap_sessions.json", destination / "gap_sessions.json")
-                    shutil.copyfile(parent / "holdout_features.h5", destination / "holdout_features.h5")
             else:
                 subprocess.run([exe, str(worker), str(destination), ticker], check=True)
             protocol = destination / "etf_protocol.json"
             inputs = json.loads(protocol.read_bytes())
             periods = inputs["periods"]
-            if opening_gap:
+            if inputs.get("evaluation_version") == 2:
                 meta["review_period"] = "valid"
+            meta["extra_features"] = inputs.get("extra_features", {})
+            if "validation_end" in inputs:
+                meta["validation_end"] = inputs["validation_end"]
             if "coverage" in inputs:
                 meta["period_coverage"] = inputs["coverage"]
             os.environ.update(RD_QLIB_PROVIDER=str(destination / "provider"), RD_QLIB_MARKET="all", RD_QLIB_PYTHON=exe,
@@ -364,6 +368,11 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         fields = ["open", "high", "low", "close", "volume", "factor"]
         if ticker:
             fields.append("amount")
+            fields.extend(meta["extra_features"])
+            instruction += "\nExtra daily_pv fields: " + json.dumps(meta["extra_features"])
+            if options.compare:
+                instruction += ("\nUse identical factors for every estimator. Select by lowest validation RMSE only. "
+                                "Account returns measure economic value separately. The final period is withheld.")
         if opening_gap:
             fields.extend(["gap", "auctionopen"])
         catalog = tool_catalog(symbol, fields, train)
@@ -581,7 +590,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             meta["training_effective"] = training
             if training["trainer"] != "official":
                 params = {k:training[k] for k in ("validation", "refit_days", "window_days", "horizon")}
-                os.environ["RD_FACTOR_TRAINING"] = json.dumps(dict(method=training["trainer"], **params,
+                os.environ["RD_FACTOR_TRAINING"] = json.dumps(dict(method=training["trainer"], **params, compare=options.compare,
                                                                     tuning=options.tuning.model_dump(exclude_none=True)))
             instruction += "\nResearch protocol: " + json.dumps(training)
             if options.model_brief:
@@ -658,7 +667,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                                   if k in result}
             meta["experiments"].append(row)
         new_rows = meta["experiments"][meta.get("inherited_rounds", 0):]
-        if opening_gap and any(row["metrics"] for row in new_rows):
+        if ticker and meta.get("review_period") == "valid" and any(row["metrics"] for row in new_rows):
             from rd_gap_freeze import freeze_candidate
             meta["stage"] = "冻结验证候选并独立评估后段账户"
             save()

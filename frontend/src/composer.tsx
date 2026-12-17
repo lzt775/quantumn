@@ -44,6 +44,13 @@ export function initial(day?: string) {
     trainer: 'official',
     direction: 'bandit',
     validation: 'holdout',
+    compare: [] as string[],
+    refit_days: 20,
+    window_days: 120,
+    train_pct: 60,
+    valid_pct: 20,
+    threshold_bp: 0,
+    retain_pct: 50,
     horizon: 1,
     analyst_workers: 3,
     factor_workers: 2,
@@ -53,7 +60,7 @@ export function initial(day?: string) {
 export type Draft = ReturnType<typeof initial>
 type Props = { draft: Draft; save: (d: Draft) => void; tools: Data[]; go: Go; market: Data }
 const quotes: Record<string, string> = { '588170': '科创半导体设备', '588060': '科创 50', '515050': '5G 通信' }
-const trainers = {
+export const trainers: Record<string, string> = {
   official: '默认方案',
   rd: 'RD 选择',
   group: '分组检验',
@@ -63,6 +70,33 @@ const trainers = {
   logistic: '逻辑回归',
   forest: '随机森林',
   lightgbm: 'LightGBM',
+}
+export function trainingPlan(d: Draft, plan: Data) {
+  const {
+    trainer,
+    direction,
+    validation,
+    horizon,
+    refit_days,
+    window_days,
+    train_pct,
+    valid_pct,
+    threshold_bp,
+    retain_pct,
+  } = d
+  const compare =
+    plan.scope?.ticker && (plan.opening_gap || direction === 'factor') && d.compare.length >= 2 ? d.compare : []
+  const chosen = compare[0] || (plan.opening_gap && trainer === 'official' ? 'ridge' : trainer)
+  if (plan.opening_gap) return { direction: 'factor', trainer: chosen, compare }
+  const split = compare.length || chosen === 'official' ? 'holdout' : validation
+  return {
+    direction,
+    trainer: chosen,
+    compare,
+    validation: split,
+    ...(split !== 'holdout' ? { refit_days, ...(split === 'expanding' ? {} : { window_days }) } : {}),
+    ...(plan.scope?.ticker ? { horizon, train_pct, valid_pct, threshold_bp, retain_pct } : {}),
+  }
 }
 function choices(list: Record<string, string>) {
   return Object.entries(list).map(([key, label]) => (
@@ -115,14 +149,15 @@ function Settings({
   plan?: Data
 }) {
   const [d, set] = useState(draft)
-  const field = (key: keyof Draft, label: string, type = 'number', max?: number) => (
+  const field = (key: keyof Draft, label: string, type = 'number', max?: number, min = 1) => (
     <label>
       {label}
       <input
         type={type}
         value={String(d[key])}
         required={type !== 'text'}
-        min={type === 'number' ? (key === 'depth' ? 0 : 1) : undefined}
+        min={type === 'number' ? (key === 'depth' ? 0 : min) : undefined}
+        step={['retain_pct', 'threshold_bp'].includes(key) ? 'any' : undefined}
         max={max}
         onChange={(e) => set({ ...d, [key]: type === 'number' ? Number(e.target.value) : e.target.value })}
       />
@@ -137,6 +172,8 @@ function Settings({
     </label>
   )
   const trial = d.mode === 'experiment' || plan?.engine === 'rd'
+  const canCompare = plan?.scope?.ticker && (plan.opening_gap || d.direction === 'factor')
+  const comparing = canCompare && d.compare.length > 0
   const tool = tools.find((t) => t.id === d.tools[0])
   return (
     <Modal close={close} title="研究设置">
@@ -160,7 +197,7 @@ function Settings({
         {trial && (
           <>
             <h3>实验配置</h3>
-            <p>训练与验证窗口由实验协议确定。并发数设为 1 即串行执行。</p>
+            <p>账户 ETF 选「仅因子」可对照多个训练器，并在冻结候选后独立评估后段。并发数设为 1 即串行执行。</p>
             <div className="fields">
               {select('planner', '补查方式', { native: 'RD 自主查数', deepagents: 'Deep Agents' })}
               {field('rounds', '探索轮数')}
@@ -177,8 +214,9 @@ function Settings({
                   random: '随机探索',
                 })
               )}
-              {select('trainer', '训练方式', trainers)}
-              {!plan?.opening_gap &&
+              {!comparing && select('trainer', '训练方式', trainers)}
+              {!comparing &&
+                !plan?.opening_gap &&
                 d.trainer !== 'official' &&
                 select('validation', '验证方式', {
                   holdout: '固定区间',
@@ -186,8 +224,58 @@ function Settings({
                   rolling: '滚动窗口',
                   rd: 'RD 选择',
                 })}
-              {plan?.scope?.ticker && !plan.opening_gap && field('horizon', '预测交易日', 'number', 60)}
+              {!comparing && !plan?.opening_gap && d.trainer !== 'official' && d.validation !== 'holdout' && (
+                <>
+                  {field('refit_days', '每隔多少交易日重训', 'number', 252)}
+                  {d.validation !== 'expanding' &&
+                    field('window_days', '滚动窗口（交易日）', 'number', 2520, 20)}
+                </>
+              )}
             </div>
+            {canCompare && (
+              <fieldset className="lab-choice">
+                <legend>同一组因子 · 多训练器对照</legend>
+                <p>
+                  勾选至少两种，固定训练窗口。按验证期预测误差最小选模型，同时核对各自的扣费收益。清空恢复单模型。
+                </p>
+                <div>
+                  {Object.keys(trainers)
+                    .slice(2)
+                    .map((k) => (
+                      <label key={k}>
+                        <input
+                          type="checkbox"
+                          checked={d.compare.includes(k)}
+                          onChange={(e) =>
+                            set({
+                              ...d,
+                              compare: e.target.checked ? [...d.compare, k] : d.compare.filter((x) => x !== k),
+                            })
+                          }
+                        />
+                        {trainers[k]}
+                      </label>
+                    ))}
+                </div>
+                {d.compare.length === 1 && <small>请再选择一种训练器</small>}
+              </fieldset>
+            )}
+            {plan?.scope?.ticker && !plan.opening_gap && (
+              <>
+                <h3>时间划分与机动仓</h3>
+                <div className="fields">
+                  {field('horizon', '预测交易日', 'number', 60)}
+                  {field('train_pct', '训练占比 %', 'number', 90, 10)}
+                  {field('valid_pct', '验证占比 %', 'number', 60, 5)}
+                  {field('threshold_bp', '减仓阈值（基点）', 'number', 10000, -10000)}
+                  {field('retain_pct', '触发后保留机动仓 %', 'number', 100, 0)}
+                </div>
+                <small>
+                  后段占比 {100 - d.train_pct - d.valid_pct}% · 预测收益低于阈值时调整机动仓，底仓保留。1 基点 =
+                  0.01%。
+                </small>
+              </>
+            )}
             <label className="check">
               <input
                 type="checkbox"
@@ -249,7 +337,16 @@ function Settings({
           </>
         )}
         <footer>
-          <button className="primary">应用设置</button>
+          <button
+            className="primary"
+            disabled={
+              trial &&
+              ((comparing && d.compare.length === 1) ||
+                !!(plan?.scope?.ticker && !plan.opening_gap && d.train_pct + d.valid_pct >= 100))
+            }
+          >
+            应用设置
+          </button>
         </footer>
       </form>
     </Modal>
@@ -289,18 +386,11 @@ export function Composer({ draft: d, save, tools, go, market }: Props) {
     try {
       const body: Data = payload(d, plan.engine)
       if (plan.engine === 'rd') {
-        const { trainer, direction, horizon, validation, analyst_workers, factor_workers } = d
+        const { analyst_workers, factor_workers } = d
         Object.assign(body, {
           analyst_workers,
           factor_workers,
-          training: plan.opening_gap
-            ? { direction: 'factor', trainer: trainer === 'official' ? 'ridge' : trainer }
-            : {
-                direction,
-                trainer,
-                validation: trainer === 'official' ? 'holdout' : validation,
-                ...(plan.scope.ticker ? { horizon } : {}),
-              },
+          training: trainingPlan(d, plan),
         })
       }
       const job = await api('/api/research/jobs', body)
@@ -354,7 +444,11 @@ export function Composer({ draft: d, save, tools, go, market }: Props) {
               </button>
               <small>
                 {plan?.engine === 'rd' || d.mode === 'experiment'
-                  ? d.rounds + ' 轮 · ' + trainers[d.trainer as keyof typeof trainers]
+                  ? d.rounds +
+                    ' 轮 · ' +
+                    (plan && trainingPlan(d, plan).compare.length
+                      ? d.compare.length + ' 种训练器对照'
+                      : trainers[plan ? trainingPlan(d, plan).trainer : d.trainer])
                   : d.start.slice(5) + ' 至 ' + d.end.slice(5)}
               </small>
             </div>

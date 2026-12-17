@@ -11,13 +11,14 @@ from sklearn.preprocessing import StandardScaler
 
 
 class FactorEstimator(Model):
-    def __init__(self, method, validation="holdout", refit_days=20, window_days=120, horizon=1, tuning=None):
+    def __init__(self, method, validation="holdout", refit_days=20, window_days=120, horizon=1, tuning=None, compare=None):
         self.method = method
         self.validation = validation
         self.refit_days = refit_days
         self.window_days = window_days
         self.horizon = horizon
         self.tuning = tuning or {}
+        self.compare = compare
 
     @staticmethod
     def _features(frame):
@@ -69,7 +70,29 @@ class FactorEstimator(Model):
         return pd.Series(values, index=frame.index)
 
     def fit(self, dataset, **kwargs):
-        self._fit(dataset.prepare("train", col_set=["feature", "label"], data_key=DataHandlerLP.DK_L))
+        train = dataset.prepare("train", col_set=["feature", "label"], data_key=DataHandlerLP.DK_L)
+        if not self.compare:
+            self._fit(train)
+            return
+        valid = dataset.prepare("valid", col_set=["feature", "label"], data_key=DataHandlerLP.DK_I)
+        if train.index.get_level_values("datetime").max() >= valid.index.get_level_values("datetime").min():
+            raise ValueError("训练与验证日期重叠")
+        label = valid["label"].iloc[:, 0]
+        if not np.isfinite(label).all():
+            raise ValueError("验证期缺少收益标签，无法在同一批样本上比较")
+        scores = pd.DataFrame({"actual": label})
+        candidates = {}
+        for name in self.compare:
+            model = FactorEstimator(name, horizon=self.horizon, tuning=self.tuning if name == self.method else {})
+            model._fit(train)
+            scores[name] = model._score(valid["feature"])
+            if not np.isfinite(scores[name]).all():
+                raise ValueError(f"{name} 预测缺失")
+            candidates[name] = model
+        errors = scores[self.compare].sub(label, axis=0).pow(2).mean()
+        winner = errors.idxmin()
+        self.__dict__.update(candidates[winner].__dict__)
+        scores.to_parquet("validation_predictions.parquet")
 
     def predict(self, dataset, segment="test"):
         features = dataset.prepare(segment, col_set="feature", data_key=DataHandlerLP.DK_I)
@@ -77,6 +100,8 @@ class FactorEstimator(Model):
             return self._score(features)
         # Filter by session before each fit. The last label requires the open H+1 days later.
         rows = pd.concat(dataset.prepare(["train", "valid", "test"], col_set=["feature", "label"], data_key=DataHandlerLP.DK_L))
+        # During development the scoring segment is an alias for validation.
+        rows = rows.loc[~rows.index.duplicated(keep="first")]
         dates = rows.index.get_level_values("datetime")
         days = dates.unique().sort_values()
         predict_dates = features.index.get_level_values("datetime")

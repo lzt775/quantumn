@@ -9,6 +9,7 @@ import pandas as pd
 
 from etf_explore_backtest import market_inputs, simulate
 from rebuild_etf_inputs import read_share_volume
+from rd_feature_set import peer_features, describe, event_features
 from quantumn.strategies.etf_research_window import account_sessions
 
 
@@ -30,7 +31,9 @@ def prepare(folder, ticker):
     fields = {f: q[f] * adj for f in ("open", "high", "low", "close")}
     shares = q.volume_lots * 100 if "volume_lots" in q else read_share_volume(ticker, q.index)
     fields.update(volume=shares / adj, factor=adj, amount=q.amount_cny)
-    frame = pd.DataFrame(fields).astype("float32")
+    frame = pd.DataFrame(fields).join(peer_features(level / 1000, ticker, auction=False)).astype("float32")
+    frame = frame.join(event_features(frame.index, auction=False).astype("float32"))
+    extra = describe(frame)
     if not frame.index.is_unique or not frame.index.is_monotonic_increasing or frame[["open","close"]].isna().any().any():
         raise ValueError("ETF 日线索引或开收盘价不完整")
     symbol = "SH" + ticker
@@ -43,13 +46,20 @@ def prepare(folder, ticker):
         np.r_[np.float32(0), frame[col].to_numpy()].astype("<f4").tofile(provider / f"features/{symbol.lower()}/{col}.day.bin")
     frame.columns = ["$" + c for c in frame]
     frame.index = pd.MultiIndex.from_arrays([pd.to_datetime(frame.index), [symbol] * len(frame)], names=["datetime","instrument"])
+    isolate = options.get("direction") == "factor"
+    if isolate:
+        frame.to_hdf(folder/"holdout_features.h5", key="data")
+        frame = frame.loc[:periods["valid"][1]]
     for name, data in (("full", frame), ("debug", frame.loc[:periods["train"][1]].tail(100))):
         target = folder / name
         target.mkdir()
         data.to_hdf(target / "daily_pv.h5", key="data")
-        (target / "README.md").write_text("One ETF; split-adjusted OHLC and share volume, actual daily amount in CNY. Index: datetime, instrument.", encoding="utf-8")
+        (target / "README.md").write_text("One ETF; split-adjusted OHLC and share volume, actual daily amount in CNY. Index: datetime, instrument. "+json.dumps(extra), encoding="utf-8")
     config = dict(ticker=ticker, periods=periods, cutoff=dates[b-1], end=dates[-1], candidates=[{"id":"RD"}],
                   horizon=horizon, threshold_bp=options.get("threshold_bp", 0), retain_pct=options.get("retain_pct", 50))
+    config["extra_features"] = extra
+    if isolate:
+        config.update(evaluation_version=2, validation_cutoff=dates[a-1], validation_end=dates[b-1])
     (folder / "etf_protocol.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
 
 
@@ -63,15 +73,25 @@ def evaluate():
     if len(recorders) != 1 or recorders[0].status != "FINISHED":
         raise ValueError("ETF 实验未产生唯一的已完成预测")
     scores = recorders[0].load_object("pred.pkl").iloc[:, 0].unstack("instrument")
+    valid = plan.get("evaluation_version") == 2
+    if valid:
+        Path("validation_recorder.json").write_text(json.dumps(dict(
+            experiment=recorders[0].experiment_id, recorder=recorders[0].id)), encoding="utf8")
+    account_metrics(plan, scores, Path("account_" + os.environ["etf_exp_name"]), valid)
+
+
+def account_metrics(plan, scores, dest, valid, publish=True):
+    scores = scores.copy()
     scores.columns = [str(c).upper().removeprefix("SH") for c in scores.columns]
     scores.index = pd.to_datetime(scores.index).strftime("%Y-%m-%d")
     ticker = plan["ticker"]
     calendar = Path(os.environ["RD_ETF_PROTOCOL"]).parent / "provider/calendars/day.txt"
-    begin, end = plan["periods"]["test"]
+    begin, end = plan["periods"]["valid" if valid else "test"]
+    if valid:
+        plan = dict(plan, cutoff=plan["validation_cutoff"], end=plan["validation_end"])
     expected = [day for day in calendar.read_text().splitlines() if begin <= day <= end]
     if not expected or list(scores) != [ticker] or list(scores.index) != expected or not np.isfinite(scores[ticker]).all():
         raise ValueError(f"{ticker} 预测未完整对齐评估期 {begin} 至 {end}，请检查缺失日期和非有限分数")
-    dest = Path("account_" + os.environ["etf_exp_name"])
     base, rd = simulate(plan, dest, "validation", predictions=scores)
     accounts = [pd.read_csv(dest / f"{key}_account.csv", index_col="date").equity for key in ("baseline","RD")]
     relative = (accounts[1] / accounts[0]).loc[plan["cutoff"]:]
@@ -84,8 +104,14 @@ def evaluate():
                "1day.excess_return_with_cost.max_drawdown":float((relative/relative.cummax()-1).min()),
                "portfolio_net_pct":rd["net_pct"], "baseline_net_pct":base["net_pct"], "gain_pp":rd["gain_pp"],
                "max_drawdown_pct":rd["max_drawdown_pct"], "triggers":rd["triggers"][ticker], "cost_cny":rd["cost_cny"]}
-    pd.Series(metrics).to_csv("qlib_res.csv")
-    pd.concat(accounts, axis=1, keys=["baseline","candidate"]).to_parquet("ret.parquet")
+    if publish:
+        from rd_factor_lab import publish as publish_lab
+        def compare(name, pred):
+            return account_metrics(plan, pred.to_frame(ticker), dest / name, True, publish=False)
+        publish_lab(plan, label, compare, scores[ticker], metrics)
+        pd.Series(metrics).to_csv("qlib_res.csv")
+        pd.concat(accounts, axis=1, keys=["baseline","candidate"]).to_parquet("ret.parquet")
+    return metrics
 
 
 if __name__ == "__main__":

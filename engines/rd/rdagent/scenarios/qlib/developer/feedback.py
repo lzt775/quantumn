@@ -152,6 +152,17 @@ class QlibFactorExperiment2Feedback(Experiment2Feedback):
             combined_result=combined_result,
         )
         usr_prompt += opening_gap_review(exp)
+        if os.getenv("RD_ETF_PROTOCOL"):
+            report = exp.experiment_workspace.workspace_path / "factor_lab.json"
+            if report.is_file():
+                lab = json.loads(report.read_bytes())
+                evidence = {key: [{k:v for k,v in item.items() if k != "series"} for item in lab[key]]
+                            for key in ("factors","models")}
+                evidence["selected_by_validation_rmse"] = lab.get("winner")
+                usr_prompt += ("\n训练期因子统计和验证期训练器对照如下。先核对有效样本、分组稳定性和因子重复，"
+                               "再比较模型预测误差与扣费账户增益。不能将低误差当成盈利证明，"
+                               "不能事后按收益更换模型。指出下一轮可验证的改进。\n" +
+                               json.dumps(evidence, ensure_ascii=False))
 
         # Call the APIBackend to generate the response for hypothesis feedback
         response = APIBackend().build_messages_and_create_chat_completion(

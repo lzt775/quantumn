@@ -237,6 +237,43 @@ test('shared receipt, field citation, RD drilldown and return to role', async (t
   assert.match(d.querySelector('.trace-list').textContent, /来源超时/)
 })
 
+test('factor diagnostics and model comparison stay in their own stage and round', async (t) => {
+  const run = data()
+  const series = [1, 2].map((value) => ({
+    date: '2026-01-0' + value,
+    value,
+    prediction: value,
+    actual: 0,
+    error: value,
+  }))
+  const model = { n: 2, rmse_bp: 1, hit: 50, metrics: { gain_pp: 0.3 }, series }
+  run.progress.labs = [
+    {
+      round: 1,
+      workspace: 'one',
+      winner: 'ridge',
+      factors: [{ name: 'history', valid: 2, total: 2, unique: 2, groups: [{ n: 2, mean_pct: -1 }], series }],
+      models: [
+        { ...model, name: 'ridge' },
+        { ...model, name: 'forest' },
+      ],
+    },
+    { round: 2, workspace: 'two', factors: [{ name: 'hidden' }], models: [] },
+  ]
+  const { d } = await fixture(t, run)
+  const lab = () => d.querySelector('.factor-lab')
+  assert.match(lab().textContent, /history/)
+  assert.doesNotMatch(lab().textContent, /hidden/)
+  assert.equal(lab().querySelectorAll('.lab-bar').length, 1)
+  d.querySelectorAll('.wf-track button')[4].click()
+  await tick()
+  assert.match(lab().textContent, /岭回归 · 入选/)
+  lab().querySelectorAll('.trace-filter button')[1].click()
+  await tick()
+  assert.equal(lab().querySelector('[aria-pressed=true]').textContent, '随机森林')
+  assert.equal(lab().querySelectorAll('figure').length, 3)
+})
+
 test('seven stages, manual selection, citations, follow and settings', async (t) => {
   const { d, update } = await fixture(t, data())
   const view = () => d.querySelector('.stage-content').dataset.view
@@ -303,6 +340,33 @@ test('interrupted run, recovery button and return to list do not trigger jobs', 
   assert.ok(d.querySelector('.records'))
   assert.deepEqual(posted, [])
 })
+test('auction comparison needs at least two methods and submits the selected methods', async (t) => {
+  const { d, w } = await fixture(t, data(), '')
+  d.querySelector('.examples button:last-child').click()
+  await new Promise((resolve) => setTimeout(resolve, 390))
+  d.querySelector('.composer button[type=button]').click()
+  await tick()
+  const methods = d.querySelectorAll('.lab-choice input')
+  assert.equal(methods.length, 7)
+  methods[2].click()
+  await tick()
+  assert.equal(d.querySelector('dialog footer button').disabled, true)
+  methods[5].click()
+  await tick()
+  d.querySelector('dialog footer button').click()
+  await new Promise((resolve) => setTimeout(resolve, 390))
+  assert.match(d.querySelector('.composer').textContent, /2 种训练器对照/)
+  let sent
+  const fetch = w.fetch
+  w.fetch = async (url, options) => {
+    if (url === '/api/research/jobs') sent = JSON.parse(options.body)
+    return fetch(url, options)
+  }
+  d.querySelector('.composer button.primary').click()
+  await tick()
+  assert.deepEqual(sent.training, { direction: 'factor', trainer: 'ridge', compare: ['ridge', 'forest'] })
+})
+
 test('home, settings, tools, history and deep link work through React', async (t) => {
   const { d, posted } = await fixture(t, data(), '')
   assert.equal(d.querySelectorAll('#root main').length, 1)

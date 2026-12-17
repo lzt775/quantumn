@@ -10,6 +10,7 @@ import pandas as pd
 
 from track_588170_gap import advance, minute_prices, read
 from rd_gap_history import TIMES, historical_bars
+from rd_feature_set import peer_features, describe, event_features
 from track_etf_forward import ARCHIVE, CODES, PROJECT, ROOT, history
 from quantumn.strategies.etf_allocation import weights
 from quantumn.strategies.etf_forward_v1 import close_location_scores
@@ -106,6 +107,9 @@ def prepare(folder):
     data["gap"] = data.auctionopen / data.close - 1
     data = data.loc[quote.index[1:]].astype("float32")
     assert np.isfinite(data.to_numpy()).all()
+    data = data.join(peer_features(closes * mult, c, auction=True).astype("float32"))
+    data = data.join(event_features(data.index, auction=True).astype("float32"))
+    extra = describe(data)
     def account(day):
         row = start.loc[day]
         return dict(cash=row.cash, shares=[int(row["shares_"+code]) for code in CODES], equity=row.equity)
@@ -172,7 +176,8 @@ def prepare(folder):
         path=folder/name
         path.mkdir()
         frame.to_hdf(path/"daily_pv.h5",key="data")
-        (path/"README.md").write_text(DESCRIPTION,encoding="utf-8")
+        (path/"README.md").write_text(DESCRIPTION+" "+json.dumps(extra),encoding="utf-8")
+    protocol["extra_features"] = extra
     for name,obj in (("etf_protocol",protocol),("gap_sessions",sessions)):
         (folder/(name+".json")).write_text(json.dumps(obj,allow_nan=False),encoding="utf-8")
 
@@ -193,6 +198,10 @@ def evaluate():
     scores.index=pd.to_datetime(scores.index).strftime("%Y-%m-%d")
     phase = "valid" if protocol.get("evaluation_version") == 2 else "test"
     ledger, metrics = account_ledger(protocol, sessions, scores, phase)
+    from rd_factor_lab import publish
+    label = pd.Series({day:s["current"]["quotes"]["588170"]["close"]/s["second"]-1
+                       for day,s in sessions.items() if day <= protocol["periods"]["valid"][1]})
+    publish(protocol, label, lambda name, pred: account_ledger(protocol, sessions, pred, "valid")[1], scores, metrics)
     ledger.to_csv("auction_daily.csv")
     pd.Series(metrics).to_csv("qlib_res.csv")
     ledger[["baseline","model"]].to_parquet("ret.parquet")

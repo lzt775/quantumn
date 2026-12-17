@@ -46,12 +46,15 @@ def auction(workspace, protocol, phase):
     return dict(kind="auction", initial=[opening]*3, days=days)
 
 
-def daily(workspace, protocol):
+def daily(workspace, protocol, phase="test"):
     candidates = sorted(workspace.glob("account_*/RD_account.csv"))
     if len(candidates)!=1:
         raise ValueError("未找到唯一一组账户文件")
     parent = candidates[0].parent
-    start,end = protocol["periods"]["test"]
+    start,end = protocol["periods"]["valid" if phase=="valid" else "test"]
+    if phase=="valid":
+        end = protocol["validation_end"]
+        protocol = dict(protocol, cutoff=protocol["validation_cutoff"])
     initial,accounts,trades = [],[],[]
     for key in ("baseline","RD"):
         rows = list(read_rows(parent/(key+"_account.csv")))
@@ -98,7 +101,7 @@ def account_details(folder, accounts, phases):
         workspace = folder/name if name=="frozen_evaluation" else folder/"workspaces"/name
         try:
             data = (auction(workspace,protocol,phase) if (workspace/"auction_daily.csv").is_file()
-                    else daily(workspace,protocol))
+                    else daily(workspace,protocol,phase))
             if any(v<=0 for v in data["initial"]):
                 raise ValueError("期初权益非正")
             result[name] = dict(data,phase=phase)

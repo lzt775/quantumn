@@ -122,8 +122,10 @@ def _candidate(meta, entry, cutoff):
     """Select only what could be used at the new training boundary."""
     periods = meta.get("periods") or {}
     train_end = _bound(periods,"train")
-    review = "valid" if meta.get("protocol_type")=="opening_gap" and meta.get("review_period")=="valid" else "test"
+    review = "valid" if meta.get("review_period")=="valid" else "test"
     observed = _bound(periods,review)
+    if review == "valid":
+        observed = meta.get("validation_end") or observed
     if cutoff and (not train_end or train_end>cutoff):
         return None
     if cutoff and (entry["outcome"]=="pending" or not observed or observed>cutoff or observed<=train_end):
@@ -167,7 +169,7 @@ def matching_history(destination, ticker, market, horizon, *, cutoff=None, quest
             item.update(run_id=folder.name,round=entry["round"])
             if item["outcome"]!="plan_only":
                 item["training"] = {k:settings.get(k) for k in
-                                    ("trainer","validation","horizon","retain_pct","threshold_bp","tuning")}
+                                    ("trainer","validation","horizon","retain_pct","threshold_bp","tuning","compare")}
             basis = item["hypothesis"]+" "+" ".join(t["name"] for t in item["tasks"])
             related = _terms(basis)
             overlap = len(terms & related)/max(1,len(terms | related))

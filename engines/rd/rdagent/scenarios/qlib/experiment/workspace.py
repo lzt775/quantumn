@@ -71,12 +71,16 @@ class QlibFBWorkspace(FBWorkspace):
         qtde.prepare()
 
         if os.getenv("RD_ETF_PROTOCOL"):
+            for artifact in ("validation_predictions.parquet", "factor_lab.json", "validation_recorder.json"):
+                (self.workspace_path / artifact).unlink(missing_ok=True)
             # Each prediction belongs to one recorder. Stop immediately on failure so old metrics cannot be reused.
             run_env = {"PYTHONPATH": "./", **run_env, "etf_exp_name": "etf_" + uuid4().hex}
-            if os.getenv("RD_OPENING_GAP") == "1":
-                protocol = json.loads(Path(os.environ["RD_ETF_PROTOCOL"]).read_bytes())
-                if protocol.get("evaluation_version") == 2:
-                    run_env["test_start"], run_env["test_end"] = protocol["periods"]["valid"]
+            protocol = json.loads(Path(os.environ["RD_ETF_PROTOCOL"]).read_bytes())
+            if protocol.get("evaluation_version") == 2:
+                run_env["test_start"], run_env["test_end"] = protocol["periods"]["valid"]
+            if os.getenv("QUANTUMN_FACTOR_EVENTS"):
+                run_env["RD_LAB_ROUND"] = Path(os.environ["QUANTUMN_FACTOR_EVENTS"]).name
+            run_env["RD_LAB_TRAINER"] = json.loads(os.getenv("RD_FACTOR_TRAINING","{}")).get("method","official")
             if "batch_size" in run_env:
                 # Qlib drops the final incomplete batch in both training and validation.
                 run_env["batch_size"] = str(min(16, int(run_env["batch_size"])))

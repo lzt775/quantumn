@@ -55,6 +55,11 @@ def account_series(workspace):
 
 
 def snapshot(folder):
+    labs = []
+    for path in sorted((folder / "workspaces").glob("*/factor_lab.json")):
+        report = json.loads(path.read_bytes())
+        if report["factors"] or report["models"]:
+            labs.append(dict(report, workspace=path.parent.name))
     factors = []
     for path in (folder / "factor_events").glob("*/*.json"):
         try:
@@ -95,11 +100,11 @@ def snapshot(folder):
         except (OSError, ValueError):
             continue
     frozen = folder / "frozen_evaluation"
-    if (frozen / "auction_daily.csv").is_file():
+    if (frozen / "auction_daily.csv").is_file() or (frozen/"account_final/RD_account.csv").is_file():
         accounts[frozen.name] = account_series(frozen)
         phases[frozen.name] = "frozen"
     return dict(events=sorted(events, key=lambda e: e["at"]), factors=sorted(factors,key=lambda e:e["at"]),
-                ledgers=account_details(folder, accounts, phases),
+                labs=labs, ledgers=account_details(folder, accounts, phases),
                 recorders=sorted(recorders, key=lambda r: r["start"]),
                 account_phases=phases,
                 accounts={k:v for k,v in accounts.items() if v})

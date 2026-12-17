@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Lab } from './lab'
 import { Session, type Config } from './session'
 import { duration, navigation, nextSelection } from './navigation'
 import { Workflow } from './workflow'
@@ -223,6 +224,28 @@ function Setup({ run }: { run: Data }) {
           : run.training_reason}
       </p>
       <h4>实际配置</h4>
+      {run.review_period === 'valid' && (
+        <p>
+          各轮只评审验证期。{run.validation_end && '含收益结算至 ' + run.validation_end + '。'}
+          后段用于冻结后的独立评估。
+        </p>
+      )}
+      {Object.keys(run.extra_features || {}).length > 0 && (
+        <>
+          <h4>可供因子使用的额外数据</h4>
+          <Table
+            rows={Object.keys(run.extra_features).map((key) => ({
+              字段: '$' + key,
+              说明: key.startsWith('peer')
+                ? key.slice(4) + ' 最近完整交易日复权收盘价'
+                : key === 'uscpievent'
+                  ? '美国 CPI 公布事件数'
+                  : '美联储利率决议事件数',
+            }))}
+          />
+          <small>事件按公开时间回建，仅部分覆盖。0 表示归档未匹配，不能推断当天没有事件。</small>
+        </>
+      )}
       <Table rows={Object.entries(training).map(([k, v]) => ({ 参数: k, 取值: v }))} />
       <p>
         并发上限　分析师 {run.workers?.analysts ?? '—'}　因子 {run.workers?.factors ?? '—'}
@@ -255,7 +278,23 @@ function Study({ run, live, go }: { run: Data; live: boolean; go: Go }) {
   const tasks: Data[] = value('tasks') || []
   const experiment = run.experiments?.[n - 1]
   const review = value('review') || experiment
-  const performance = useMemo(() => performanceData(run), [run])
+  const performance = useMemo(() => {
+    const p = run.progress
+    if (!p?.labs?.length) return performanceData(run)
+    const workspaces = new Set(p.labs.filter((l: Data) => l.round === n).map((l: Data) => l.workspace))
+    if (run.frozen_evaluation?.round === n) workspaces.add('frozen_evaluation')
+    const subset = (items: Data = {}) =>
+      Object.fromEntries(Object.entries(items).filter(([key]) => workspaces.has(key)))
+    return performanceData({
+      ...run,
+      progress: {
+        ...p,
+        ledgers: subset(p.ledgers),
+        accounts: subset(p.accounts),
+        recorders: (p.recorders || []).filter((r: Data) => workspaces.has(r.workspace)),
+      },
+    })
+  }, [run, n])
   const roundIds = Array.from(
     new Set<number>([
       current,
@@ -339,6 +378,9 @@ function Study({ run, live, go }: { run: Data; live: boolean; go: Go }) {
         entries={(run.progress?.factors || []).filter((e: Data) => e.round === n)}
       />
       <div className="stage-content" data-view={selected} key={n}>
+        {(selected === 'coding' || selected === 'charts') && (
+          <Lab run={run} round={n} coding={selected === 'coding'} key={selected} />
+        )}
         {selected === 'team' && (
           <Team
             round={round}

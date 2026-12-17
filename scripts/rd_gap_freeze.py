@@ -16,7 +16,7 @@ def freeze_candidate(experiments, folder, python):
     available = [(i, exp, feedback) for i, (exp, feedback) in enumerate(experiments, 1)
                  if exp.result is not None and (exp.experiment_workspace.workspace_path/"validation_recorder.json").is_file()]
     if not available:
-        raise ValueError("竞价实验已有开发指标，但找不到已完成的验证段模型记录，无法冻结候选")
+        raise ValueError("已有开发指标，但找不到已完成的验证段模型记录，无法冻结候选")
     number, exp, feedback = next((row for row in reversed(available) if row[2].decision), available[-1])
     ws = exp.experiment_workspace.workspace_path
     frozen = folder/"frozen_evaluation"
@@ -132,9 +132,15 @@ def evaluate_frozen(folder):
     dataset = init_instance_by_config(config)
     model = pickle.loads((frozen/"params.pkl").read_bytes())
     scores = model.predict(dataset)
+    protocol = json.loads((folder/"etf_protocol.json").read_bytes())
+    if "validation_cutoff" in protocol:
+        from rd_etf_native import account_metrics
+        os.environ["RD_ETF_PROTOCOL"] = str(folder/"etf_protocol.json")
+        result = account_metrics(protocol, scores.unstack("instrument"), frozen/"account_final", False)
+        (frozen/"results.json").write_text(pd.Series(result).to_json(), encoding="utf8")
+        return
     scores = scores.xs(SYMBOL, level="instrument")
     scores.index = pd.to_datetime(scores.index).strftime("%Y-%m-%d")
-    protocol = json.loads((folder/"etf_protocol.json").read_bytes())
     sessions = json.loads((folder/"gap_sessions.json").read_bytes())
     ledger, _ = account_ledger(protocol, sessions, scores, "test")
     trades = []

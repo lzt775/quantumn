@@ -1,3 +1,80 @@
+.lab-choice,
+.factor-lab {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+  background: white;
+}
+.lab-choice legend {
+  font-weight: 650;
+}
+.lab-choice > div,
+.lab-stats {
+  display: flex;
+  gap: 10px 18px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.lab-choice > div label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.lab-choice input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--brand);
+}
+.factor-lab {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.factor-lab .trace-filter,
+.lab-stats {
+  margin: 0;
+}
+.lab-stats div {
+  flex: 1;
+  min-width: 96px;
+  display: grid;
+  padding: 12px;
+  background: var(--soft);
+  border-radius: 8px;
+}
+.lab-stats b {
+  font-size: 19px;
+  color: var(--ink);
+}
+.lab-bar {
+  display: grid;
+  grid-template-columns: 104px 1fr 78px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.lab-bar b {
+  text-align: right;
+}
+.lab-bar div {
+  height: 14px;
+  background: linear-gradient(90deg, var(--soft) 49.7%, var(--muted) 50%, var(--soft) 50.3%);
+  position: relative;
+}
+.lab-bar i {
+  position: absolute;
+  height: 100%;
+  border-radius: 2px;
+}
+.lab-curves {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 12px;
+}
 .trace-summary,
 .trace-filter,
 .trace-relations {
