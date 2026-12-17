@@ -130,8 +130,7 @@ def prepare(folder):
         raise ValueError(f"日线未完整覆盖训练区间 {train_start} 至 {train_end}")
     missing = {d for d in train_days if len(by_day[d]) != len(TIMES)}
     if missing:
-        extra = historical_bars(train_days, PROJECT / "outputs/rdagent_inputs/auction_history")
-        for bar in extra:
+        for bar in historical_bars(train_days, PROJECT / "outputs/rdagent_inputs/auction_history"):
             day, time = bar["day"].split(" ")
             if day in missing:
                 by_day[day][time] = bar

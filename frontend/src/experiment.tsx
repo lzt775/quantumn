@@ -347,7 +347,12 @@ function Setup({ run }: { run: Data }) {
           后段用于冻结后的独立评估。
         </p>
       )}
-      {Object.keys(run.extra_features || {}).length > 0 && (
+      {Array.isArray(run.extra_features) && (
+        <p className="warning">
+          这轮的特征目录被分钟行情覆盖，新增字段没有正常传给研究团队。请以实际工具回执和因子源码为准。
+        </p>
+      )}
+      {!Array.isArray(run.extra_features) && Object.keys(run.extra_features || {}).length > 0 && (
         <>
           <h4>可供因子使用的额外数据</h4>
           <Table
