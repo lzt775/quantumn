@@ -83,9 +83,14 @@ class FactorEstimator(Model):
         scores = pd.DataFrame({"actual": label})
         candidates = {}
         for name in self.compare:
-            model = FactorEstimator(name, horizon=self.horizon, tuning=self.tuning if name == self.method else {})
-            model._fit(train)
-            scores[name] = model._score(valid["feature"])
+            model = FactorEstimator(name, validation=self.validation, refit_days=self.refit_days,
+                                    window_days=self.window_days, horizon=self.horizon,
+                                    tuning=self.tuning if name == self.method else {})
+            if self.validation == "holdout":
+                model._fit(train)
+                scores[name] = model._score(valid["feature"])
+            else:
+                scores[name] = model._walk(pd.concat([train,valid]),valid["feature"])
             if not np.isfinite(scores[name]).all():
                 raise ValueError(f"{name} 预测缺失")
             candidates[name] = model
@@ -100,6 +105,9 @@ class FactorEstimator(Model):
             return self._score(features)
         # Filter by session before each fit. The last label requires the open H+1 days later.
         rows = pd.concat(dataset.prepare(["train", "valid", "test"], col_set=["feature", "label"], data_key=DataHandlerLP.DK_L))
+        return self._walk(rows,features)
+
+    def _walk(self, rows, features):
         # During development the scoring segment is an alias for validation.
         rows = rows.loc[~rows.index.duplicated(keep="first")]
         dates = rows.index.get_level_values("datetime")

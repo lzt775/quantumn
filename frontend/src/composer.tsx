@@ -45,6 +45,7 @@ export function initial(day?: string) {
     direction: 'bandit',
     validation: 'holdout',
     compare: [] as string[],
+    sizing: 'fixed',
     refit_days: 20,
     window_days: 120,
     train_pct: 60,
@@ -87,11 +88,16 @@ export function trainingPlan(d: Draft, plan: Data) {
   const compare =
     plan.scope?.ticker && (plan.opening_gap || direction === 'factor') && d.compare.length >= 2 ? d.compare : []
   const chosen = compare[0] || (plan.opening_gap && trainer === 'official' ? 'ridge' : trainer)
-  if (plan.opening_gap) return { direction: 'factor', trainer: chosen, compare }
-  const split = compare.length || chosen === 'official' ? 'holdout' : validation
+  const sizing =
+    plan.scope?.ticker && (plan.opening_gap || direction === 'factor') && d.sizing !== 'fixed'
+      ? { sizing: d.sizing }
+      : {}
+  if (plan.opening_gap) return { direction: 'factor', trainer: chosen, compare, ...sizing }
+  const split = chosen === 'official' ? 'holdout' : validation
   return {
     direction,
     trainer: chosen,
+    ...sizing,
     compare,
     validation: split,
     ...(split !== 'holdout' ? { refit_days, ...(split === 'expanding' ? {} : { window_days }) } : {}),
@@ -215,16 +221,15 @@ function Settings({
                 })
               )}
               {!comparing && select('trainer', '训练方式', trainers)}
-              {!comparing &&
-                !plan?.opening_gap &&
-                d.trainer !== 'official' &&
+              {!plan?.opening_gap &&
+                (comparing || d.trainer !== 'official') &&
                 select('validation', '验证方式', {
                   holdout: '固定区间',
                   expanding: '扩展窗口',
                   rolling: '滚动窗口',
                   rd: 'RD 选择',
                 })}
-              {!comparing && !plan?.opening_gap && d.trainer !== 'official' && d.validation !== 'holdout' && (
+              {!plan?.opening_gap && (comparing || d.trainer !== 'official') && d.validation !== 'holdout' && (
                 <>
                   {field('refit_days', '每隔多少交易日重训', 'number', 252)}
                   {d.validation !== 'expanding' &&
@@ -236,7 +241,7 @@ function Settings({
               <fieldset className="lab-choice">
                 <legend>同一组因子 · 多训练器对照</legend>
                 <p>
-                  勾选至少两种，固定训练窗口。按验证期预测误差最小选模型，同时核对各自的扣费收益。清空恢复单模型。
+                  勾选至少两种，共用相同时间窗口。按验证期预测误差最小选模型，同时核对各自的扣费收益。清空恢复单模型。
                 </p>
                 <div>
                   {Object.keys(trainers)
@@ -259,6 +264,26 @@ function Settings({
                 </div>
                 {d.compare.length === 1 && <small>请再选择一种训练器</small>}
               </fieldset>
+            )}
+            {canCompare && (
+              <>
+                {select('sizing', '仓位规则', {
+                  fixed: '沿用原规则',
+                  compare: '对照固定减仓与分级减仓',
+                  rd: 'RD 根据本轮证据设计规则',
+                })}
+                {d.sizing !== 'fixed' && (
+                  <small>
+                    {d.sizing === 'rd'
+                      ? '每轮额外调用一次模型，预登记最多三条规则。'
+                      : '对比原规则、留出 20 基点缓冲和分级减仓。'}
+                    使用同一组预测，只有验证期扣费增益为正、优于原规则且回撤不增加时才替换。
+                    {plan.opening_gap
+                      ? '仍仅在高开且预测为负时减仓，最多卖出组合权益的 2%。'
+                      : '只调整机动仓。'}
+                  </small>
+                )}
+              </>
             )}
             {plan?.scope?.ticker && !plan.opening_gap && (
               <>

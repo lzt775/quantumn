@@ -10,7 +10,7 @@ import pandas as pd
 
 from track_588170_gap import advance, minute_prices, read
 from rd_gap_history import TIMES, historical_bars
-from rd_feature_set import peer_features, describe, event_features
+from rd_feature_set import peer_features, research_inputs, event_features
 from track_etf_forward import ARCHIVE, CODES, PROJECT, ROOT, history
 from quantumn.strategies.etf_allocation import weights
 from quantumn.strategies.etf_forward_v1 import close_location_scores
@@ -109,7 +109,7 @@ def prepare(folder):
     assert np.isfinite(data.to_numpy()).all()
     data = data.join(peer_features(closes * mult, c, auction=True).astype("float32"))
     data = data.join(event_features(data.index, auction=True).astype("float32"))
-    extra = describe(data)
+    extra, coverage = research_inputs(data, c, periods["train"], auction=True)
     def account(day):
         row = start.loc[day]
         return dict(cash=row.cash, shares=[int(row["shares_"+code]) for code in CODES], equity=row.equity)
@@ -178,6 +178,7 @@ def prepare(folder):
         frame.to_hdf(path/"daily_pv.h5",key="data")
         (path/"README.md").write_text(DESCRIPTION+" "+json.dumps(extra),encoding="utf-8")
     protocol["extra_features"] = extra
+    protocol["feature_coverage"] = coverage
     for name,obj in (("etf_protocol",protocol),("gap_sessions",sessions)):
         (folder/(name+".json")).write_text(json.dumps(obj,allow_nan=False),encoding="utf-8")
 
@@ -197,6 +198,11 @@ def evaluate():
     scores=prediction[SYMBOL]
     scores.index=pd.to_datetime(scores.index).strftime("%Y-%m-%d")
     phase = "valid" if protocol.get("evaluation_version") == 2 else "test"
+    if phase == "valid":
+        from quantumn.rd_policies import compare_rules
+        choice = compare_rules(protocol,lambda i,rule: account_ledger(dict(protocol,rule=rule),sessions,scores,phase)[1])
+        if choice and choice["selected"]:
+            protocol["rule"] = choice["rows"][choice["selected"]]["rule"]
     ledger, metrics = account_ledger(protocol, sessions, scores, phase)
     from rd_factor_lab import publish
     label = pd.Series({day:s["current"]["quotes"]["588170"]["close"]/s["second"]-1
@@ -211,6 +217,7 @@ def evaluate():
 
 
 def account_ledger(protocol, sessions, scores, phase):
+    from quantumn.rd_policies import fraction
     begin, end = protocol["periods"][phase]
     days = [d for d in sorted(sessions) if begin <= d <= end]
     if not days or list(scores.index) != days or not np.isfinite(scores).all():
@@ -225,9 +232,10 @@ def account_ledger(protocol, sessions, scores, phase):
         high=q["open"]>prior
         row=dict(date=d,score=scores[d],gap=q["open"]/prior-1,label=q["close"]/s["second"]-1)
         for key in states:
-            trigger=high and (key=="all_high" or (key=="model" and scores[d]<0))
+            size = fraction(scores[d],protocol["rule"]) if key=="model" and protocol.get("rule") else 1.
+            trigger=high and (key=="all_high" or (key=="model" and scores[d]<0 and size>0))
             row[key+"_signal"] = bool(trigger)
-            state=advance(states[key],s["previous"],s["current"],s["first"],s["second"],trigger)
+            state=advance(states[key],s["previous"],s["current"],s["first"],s["second"],trigger,size)
             if key == "model":
                 # Keep the counterfactual on the model's own account path.
                 possible = state
@@ -248,7 +256,7 @@ def account_ledger(protocol, sessions, scores, phase):
              "1day.excess_return_with_cost.max_drawdown":draw(relative),"portfolio_net_pct":net.model,"baseline_net_pct":net.baseline,
              "gain_pp":net.model-net.baseline,"all_high_net_pct":net.all_high,"gain_over_all_high_pp":net.model-net.all_high,
              "max_drawdown_pct":-100*draw(np.r_[initial,ledger.model]),"triggers":int(ledger.model_order.ne(0).sum()),
-             "signal_days":int(ledger.model_signal.sum()),
+             "signal_days":int(ledger.model_signal.sum()), "changed_days":int(ledger.model_order.ne(0).sum()),
              "eligible_days":int(ledger.model_sellable_shares.gt(0).sum()),
              "blocked_days":int((ledger.model_signal & ledger.model_order.eq(0)).sum()),
              "cost_cny":ledger.model_cost.sum()}

@@ -39,6 +39,8 @@ def diagnose(features, label):
 def publish(plan, label, evaluate, selected=None, metrics=None):
     """Called in a single workspace. Labels and predictions indexed by ISO trading date."""
     report = dict(round=int(os.environ.get("RD_LAB_ROUND", "1")), factors=[], models=[])
+    if Path("strategy_choice.json").exists():
+        report["strategies"] = json.loads(Path("strategy_choice.json").read_bytes())
     path = Path("combined_factors_df.parquet")
     if path.exists():
         data = pd.read_parquet(path)["feature"].xs("SH"+plan["ticker"], level="instrument").sort_index()
@@ -65,7 +67,7 @@ def publish(plan, label, evaluate, selected=None, metrics=None):
         data = selected.to_frame(os.environ.get("RD_LAB_TRAINER","official"))
     else:
         return
-    if not actual.index.equals(expected.index) or not np.allclose(actual, expected, atol=2e-6, rtol=1e-5):
+    if not data.index.equals(expected.index) or not actual.index.equals(expected.index) or not np.allclose(actual, expected, atol=2e-6, rtol=1e-5):
         raise ValueError("模型验证标签与账户收益日期或口径不一致")
     errors = data.sub(actual, axis=0).pow(2).mean()
     if comparison:

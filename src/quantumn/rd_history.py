@@ -169,7 +169,7 @@ def matching_history(destination, ticker, market, horizon, *, cutoff=None, quest
             item.update(run_id=folder.name,round=entry["round"])
             if item["outcome"]!="plan_only":
                 item["training"] = {k:settings.get(k) for k in
-                                    ("trainer","validation","horizon","retain_pct","threshold_bp","tuning","compare")}
+                                    ("trainer","validation","horizon","retain_pct","threshold_bp","tuning","compare","sizing","refit_days","window_days")}
             basis = item["hypothesis"]+" "+" ".join(t["name"] for t in item["tasks"])
             related = _terms(basis)
             overlap = len(terms & related)/max(1,len(terms | related))

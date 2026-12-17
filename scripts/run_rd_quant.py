@@ -173,7 +173,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
     options = ResearchOptions.model_validate(training_options or {})
     options.check_scope("fin_quant", ticker)
     if opening_gap:
-        unsupported = options.model_dump(exclude_defaults=True).keys() - {"direction", "trainer", "tuning", "compare"}
+        unsupported = options.model_dump(exclude_defaults=True).keys() - {"direction", "trainer", "tuning", "compare","sizing"}
         if options.direction != "factor" or unsupported:
             raise ValueError("竞价实验固定使用因子分支和已登记的日内评估口径，训练器和超参数可选")
     config = config.resolve()
@@ -285,6 +285,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             if inputs.get("evaluation_version") == 2:
                 meta["review_period"] = "valid"
             meta["extra_features"] = inputs.get("extra_features", {})
+            meta["feature_coverage"] = inputs.get("feature_coverage", {})
             if "validation_end" in inputs:
                 meta["validation_end"] = inputs["validation_end"]
             if "coverage" in inputs:
@@ -370,6 +371,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             fields.append("amount")
             fields.extend(meta["extra_features"])
             instruction += "\nExtra daily_pv fields: " + json.dumps(meta["extra_features"])
+            instruction += "\nTraining coverage (exclude fields with reason): " + json.dumps(meta["feature_coverage"],ensure_ascii=False)
             if options.compare:
                 instruction += ("\nUse identical factors for every estimator. Select by lowest validation RMSE only. "
                                 "Account returns measure economic value separately. The final period is withheld.")
@@ -626,6 +628,21 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
 
         async def experiment(number, packet):
             os.environ["QUANTUMN_FACTOR_EVENTS"] = str(destination / "factor_events" / str(number))
+            if options.sizing != "fixed":
+                from quantumn.rd_policies import register
+                name = f"policies_{number}.json"
+                if resume_stage and number == inherited+1:
+                    shutil.copyfile(parent/name, destination/name)
+                else:
+                    meta["stage"] = "RD 预登记仓位规则"
+                    save()
+                    rules = register(options.sizing, opening_gap, instruction+"\n"+packet,
+                                     lambda context, prompt: APIBackend().build_messages_and_create_chat_completion(
+                                         context, prompt, json_mode=True))
+                    (destination/name).write_text(json.dumps(rules,ensure_ascii=False),encoding="utf8")
+                    packet += "\n本轮仓位对照方案（已登记）：" + json.dumps(rules,ensure_ascii=False)
+                meta["research_rounds"][-1]["sizing_rules"] = json.loads((destination/name).read_bytes())
+                save()
             if not resume_stage or number!=inherited+1:
                 loop.plan["user_instruction"] = instruction + "\n" + language_instruction
                 loop.plan["research_evidence"] = packet

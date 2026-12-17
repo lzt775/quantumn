@@ -71,7 +71,7 @@ function Models({ lab }: { lab: Data }) {
     <>
       {lab.winner && (
         <p>
-          固定训练窗口，按验证期均方根误差最小选择 <b>{trainers[lab.winner]}</b>。扣费收益单独核算，未参与选模。
+          按验证期均方根误差最小选择 <b>{trainers[lab.winner]}</b>。扣费收益单独核算，未参与选模。
         </p>
       )}
       <Table
@@ -86,6 +86,7 @@ function Models({ lab }: { lab: Data }) {
           '回撤 %': fmt(m.metrics.max_drawdown_pct),
           '成本 元': fmt(m.metrics.cost_cny),
           触发: m.metrics.triggers,
+          成交差异日: m.metrics.changed_days,
         }))}
       />
       <div className="trace-filter">
@@ -154,7 +155,40 @@ export function Lab({ run, round, coding }: { run: Data; round: number; coding: 
           <Factor key={lab.workspace + current.name} item={current} />
         </>
       ) : (
-        <Models key={lab.workspace} lab={lab} />
+        <>
+          {lab.strategies && (
+            <section>
+              <h4>固定模型 · 仓位规则对照</h4>
+              {lab.strategies.rows.every((r: Data) => r.changed_days === 0) && (
+                <p className="warning">所有规则都未改变基线成交，无法比较仓位规则的效果。</p>
+              )}
+              <p>
+                {lab.strategies.selected ? '采用第 ' + lab.strategies.selected + ' 个候选' : '保留原规则'}
+                。候选须跑赢基线和原规则，且最大回撤不高于原规则。
+              </p>
+              <Table
+                rows={lab.strategies.rows.map((r: Data, i: number) => ({
+                  方案: (i ? '候选 ' + i : '原规则') + (i === lab.strategies.selected ? ' · 采用' : ''),
+                  '阈值 bp': r.rule.threshold_bp,
+                  '上限占比 %': r.rule.size_pct,
+                  '分级宽度 bp': r.rule.ramp_bp,
+                  '扣费收益 %': fmt(r.portfolio_net_pct, 3),
+                  '增益 pp': fmt(r.gain_pp, 3),
+                  '回撤 %': fmt(r.max_drawdown_pct, 3),
+                  '成本 元': fmt(r.cost_cny),
+                  触发: r.triggers,
+                  成交差异日: r.changed_days,
+                }))}
+              />
+              <small>
+                宽度为 0 时固定减仓，否则按低于阈值的幅度逐步减仓。上限占比按
+                {run.protocol_type === 'opening_gap' ? '组合权益的 2%' : '机动仓'}
+                计算。下方各训练器统一使用采用的规则。
+              </small>
+            </section>
+          )}
+          <Models key={lab.workspace} lab={lab} />
+        </>
       )}
     </section>
   )

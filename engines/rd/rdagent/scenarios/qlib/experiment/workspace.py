@@ -71,7 +71,7 @@ class QlibFBWorkspace(FBWorkspace):
         qtde.prepare()
 
         if os.getenv("RD_ETF_PROTOCOL"):
-            for artifact in ("validation_predictions.parquet", "factor_lab.json", "validation_recorder.json"):
+            for artifact in ("validation_predictions.parquet", "factor_lab.json", "validation_recorder.json","strategy_choice.json"):
                 (self.workspace_path / artifact).unlink(missing_ok=True)
             # Each prediction belongs to one recorder. Stop immediately on failure so old metrics cannot be reused.
             run_env = {"PYTHONPATH": "./", **run_env, "etf_exp_name": "etf_" + uuid4().hex}

@@ -32,12 +32,13 @@ class ResearchOptions(BaseModel):
     threshold_bp: float = Field(0, ge=-10000, le=10000)
     retain_pct: float = Field(50, ge=0, le=100)
     tuning: EstimatorTuning = Field(default_factory=EstimatorTuning)
+    sizing: Literal["fixed","compare","rd"] = "fixed"
     compare: list[Literal["group", "linear", "ridge", "elastic", "logistic", "forest", "lightgbm"]] = Field(default_factory=list, max_length=7)
 
     @model_validator(mode="after")
     def compatible(self):
-        if self.compare and self.validation != "holdout":
-            raise ValueError("多训练器对照采用固定训练窗口，滚动和扩展窗口请使用单训练器")
+        if self.sizing != "fixed" and self.direction != "factor":
+            raise ValueError("仓位规则研究仅适用于因子方向")
         if self.compare and (self.direction != "factor" or self.trainer not in self.compare or
                              len(set(self.compare)) != len(self.compare) or len(self.compare) < 2):
             raise ValueError("对照实验需要仅因子方向，并列出至少两种不同训练器（含主训练器）")
@@ -50,7 +51,7 @@ class ResearchOptions(BaseModel):
         return self
 
     def check_scope(self, mode, ticker):
-        if self.compare and not ticker:
+        if (self.compare or self.sizing != "fixed") and not ticker:
             raise ValueError("账户对照需要选择账户 ETF")
         overrides = self.model_dump(exclude_defaults=True)
         if overrides and mode != "fin_quant":

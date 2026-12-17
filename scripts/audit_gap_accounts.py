@@ -10,7 +10,11 @@ from track_588170_gap import CODES, advance
 from track_etf_forward import ARCHIVE
 
 
-def reconcile(folder, ledger, trades, phase="test"):
+def reconcile(folder, ledger, trades, phase="test", workspace=None):
+    from quantumn.rd_policies import fraction
+    path = (workspace or folder/"frozen_evaluation")/"strategy_choice.json"
+    choice = json.loads(path.read_bytes()) if (phase=="test" or workspace) and path.exists() else None
+    rule = choice["rows"][choice["selected"]]["rule"] if choice and choice["selected"] else None
     protocol = json.loads((folder / "etf_protocol.json").read_bytes())
     sessions = json.loads((folder / "gap_sessions.json").read_bytes())
     first, last = protocol["periods"][phase]
@@ -33,9 +37,10 @@ def reconcile(folder, ledger, trades, phase="test"):
             s, row = sessions[day], ledger.loc[day]
             q = s["current"]["quotes"]["588170"]
             high = q["open"] > s.get("auction_prior_close", q["prior_close"])
-            sell = high and (model == "all_high" or (model == "model" and row.score < 0))
+            size = fraction(row.score,rule) if model=="model" and rule else 1.
+            sell = high and (model == "all_high" or (model == "model" and row.score < 0 and size>0))
             previous_equity = account["equity"]
-            account = advance(account, s["previous"], s["current"], s["first"], s["second"], sell)
+            account = advance(account, s["previous"], s["current"], s["first"], s["second"], sell, size)
             fills = [account["normal_fill"], account["overlay_fill"]]
             cost = sum(sum(fill["fees"]) + sum(fill["slippage"]) for fill in fills)
             cash_change = sum(np.array(fill["filled"]) @ np.array(fill["opening"]) for fill in fills)
@@ -89,12 +94,12 @@ def reconcile(folder, ledger, trades, phase="test"):
     execution = {}
     if "model_sellable_shares" in highs:
         execution["eligible_days"] = int(highs.model_sellable_shares.gt(0).sum())
-        execution["blocked_signal_dates"] = highs.index[highs.score.lt(0) & highs.model_order.eq(0)].tolist()
+        execution["blocked_signal_dates"] = highs.index[highs.model_signal & highs.model_order.eq(0)].tolist()
     return dict(accounts=accounts, sessions=len(days), high_opens=len(highs), **execution,
                 independently_verified_baseline_sessions=len(references.keys() & set(days)),
                 replayed_baseline_sessions=len(replayed),
                 missing_baseline_reference=[d for d in days if d not in references and d not in replayed],
-                signal_days=int(highs.score.lt(0).sum()), ic_all=correlation(ledger), ic_high_opens=correlation(highs),
+                signal_days=int(highs.model_signal.sum()), ic_all=correlation(ledger), ic_high_opens=correlation(highs),
                 gain_vs_baseline_pp=accounts["model"]["net_pct"]-accounts["baseline"]["net_pct"],
                 gain_vs_all_high_pp=accounts["model"]["net_pct"]-accounts["all_high"]["net_pct"],
                 changed_overlay_dates=ledger.index[ledger.model_order.ne(ledger.all_high_order)].tolist(),
@@ -118,7 +123,7 @@ if __name__ == "__main__":
         trades = []
         phase = "valid" if (path.parent/"validation_recorder.json").is_file() else "test"
         records[path.parent.name] = dict(phase=phase, with_new_factors=(path.parent/"combined_factors_df.parquet").is_file(),
-                                         **reconcile(folder, ledger, trades, phase))
+                                         **reconcile(folder, ledger, trades, phase, path.parent))
         if args.trades_dir:
             args.trades_dir.mkdir(parents=True, exist_ok=True)
             columns = ["date", "account", "phase", "ticker", "shares", "reference_price", "gross_cny", "commission", "slippage"]

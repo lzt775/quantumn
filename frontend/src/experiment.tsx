@@ -240,10 +240,27 @@ function Setup({ run }: { run: Data }) {
                 ? key.slice(4) + ' 最近完整交易日复权收盘价'
                 : key === 'uscpievent'
                   ? '美国 CPI 公布事件数'
-                  : '美联储利率决议事件数',
+                  : key === 'usrateevent'
+                    ? '美联储利率决议事件数'
+                    : run.extra_features[key],
             }))}
           />
           <small>事件按公开时间回建，仅部分覆盖。0 表示归档未匹配，不能推断当天没有事件。</small>
+          {run.feature_coverage && (
+            <>
+              <h4>训练期来源覆盖</h4>
+              <Table
+                rows={Object.entries<Data>(run.feature_coverage).map(([key, r]) => ({
+                  字段: key,
+                  来源: r.source,
+                  覆盖: r.count + ' / ' + r.total,
+                  开始: r.first,
+                  结束: r.last,
+                  状态: r.reason || '可用',
+                }))}
+              />
+            </>
+          )}
         </>
       )}
       <Table rows={Object.entries(training).map(([k, v]) => ({ 参数: k, 取值: v }))} />
@@ -406,6 +423,19 @@ function Study({ run, live, go }: { run: Data; live: boolean; go: Go }) {
           <Evidence status={status} round={round} link={link} back={() => change('team', false)} />
         )}
         {selected === 'progress' && <Hypothesis tasks={tasks} proposal={value('proposal')} />}
+        {selected === 'progress' && round.sizing_rules?.length > 0 && (
+          <>
+            <h4>预登记仓位规则</h4>
+            <Table
+              rows={round.sizing_rules.map((rule: Data) => ({
+                依据: rule.rationale,
+                '阈值 bp': rule.threshold_bp,
+                '减仓上限占比 %': rule.size_pct,
+                '分级宽度 bp': rule.ramp_bp,
+              }))}
+            />
+          </>
+        )}
         {selected === 'charts' && (
           <>
             <Measures

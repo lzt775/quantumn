@@ -44,8 +44,7 @@ class FactorLabTest(unittest.TestCase):
         ResearchOptions(**args).check_scope("fin_quant","588170")
         with self.assertRaises(ValueError):
             ResearchOptions(**args).check_scope("fin_quant",None)
-        with self.assertRaises(ValueError):
-            ResearchOptions(**args,validation="rolling")
+        ResearchOptions(**args,validation="rolling").check_scope("fin_quant","588170")
         with self.assertRaises(ValueError):
             ResearchOptions(**dict(args, compare=["ridge","ridge"]))
 

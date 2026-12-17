@@ -367,7 +367,7 @@ def rd_router(outputs, jobs, base_config, handlers=None):
                 raise HTTPException(409, "来源实验仍在运行或没有可恢复的查数批次")
         if req.opening_gap and (req.mode != "fin_quant" or req.ticker != "588170"
                                 or req.market or req.symbols or req.training.direction != "factor"
-                                or req.training.model_dump(exclude_defaults=True).keys() - {"direction", "trainer", "tuning", "compare"}):
+                                or req.training.model_dump(exclude_defaults=True).keys() - {"direction", "trainer", "tuning", "compare","sizing"}):
             raise HTTPException(422, "竞价专项需要 588170 官方因子研究和固定评估区间")
         if (req.resume_from or req.use_history) and req.mode != "fin_quant":
             raise HTTPException(422, "续跑和历史经验用于官方 RD 研究")

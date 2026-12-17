@@ -9,7 +9,7 @@ import pandas as pd
 
 from etf_explore_backtest import market_inputs, simulate
 from rebuild_etf_inputs import read_share_volume
-from rd_feature_set import peer_features, describe, event_features
+from rd_feature_set import peer_features, research_inputs, event_features
 from quantumn.strategies.etf_research_window import account_sessions
 
 
@@ -33,7 +33,7 @@ def prepare(folder, ticker):
     fields.update(volume=shares / adj, factor=adj, amount=q.amount_cny)
     frame = pd.DataFrame(fields).join(peer_features(level / 1000, ticker, auction=False)).astype("float32")
     frame = frame.join(event_features(frame.index, auction=False).astype("float32"))
-    extra = describe(frame)
+    extra, coverage = research_inputs(frame, ticker, periods["train"], auction=False)
     if not frame.index.is_unique or not frame.index.is_monotonic_increasing or frame[["open","close"]].isna().any().any():
         raise ValueError("ETF 日线索引或开收盘价不完整")
     symbol = "SH" + ticker
@@ -58,6 +58,7 @@ def prepare(folder, ticker):
     config = dict(ticker=ticker, periods=periods, cutoff=dates[b-1], end=dates[-1], candidates=[{"id":"RD"}],
                   horizon=horizon, threshold_bp=options.get("threshold_bp", 0), retain_pct=options.get("retain_pct", 50))
     config["extra_features"] = extra
+    config["feature_coverage"] = coverage
     if isolate:
         config.update(evaluation_version=2, validation_cutoff=dates[a-1], validation_end=dates[b-1])
     (folder / "etf_protocol.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
@@ -77,6 +78,13 @@ def evaluate():
     if valid:
         Path("validation_recorder.json").write_text(json.dumps(dict(
             experiment=recorders[0].experiment_id, recorder=recorders[0].id)), encoding="utf8")
+    if valid:
+        from quantumn.rd_policies import compare_rules
+        def replay(i, rule):
+            return account_metrics(dict(plan,rule=rule),scores,Path(f"rule_{os.environ['etf_exp_name']}_{i}"),True,False)
+        choice = compare_rules(plan, replay)
+        if choice and choice["selected"]:
+            plan["rule"] = choice["rows"][choice["selected"]]["rule"]
     account_metrics(plan, scores, Path("account_" + os.environ["etf_exp_name"]), valid)
 
 
@@ -104,6 +112,7 @@ def account_metrics(plan, scores, dest, valid, publish=True):
                "1day.excess_return_with_cost.max_drawdown":float((relative/relative.cummax()-1).min()),
                "portfolio_net_pct":rd["net_pct"], "baseline_net_pct":base["net_pct"], "gain_pp":rd["gain_pp"],
                "max_drawdown_pct":rd["max_drawdown_pct"], "triggers":rd["triggers"][ticker], "cost_cny":rd["cost_cny"]}
+    metrics["changed_days"] = rd["changed_days"]
     if publish:
         from rd_factor_lab import publish as publish_lab
         def compare(name, pred):

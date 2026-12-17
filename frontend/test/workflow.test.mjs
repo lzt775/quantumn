@@ -251,6 +251,10 @@ test('factor diagnostics and model comparison stay in their own stage and round'
     {
       round: 1,
       workspace: 'one',
+      strategies: {
+        selected: 0,
+        rows: [{ rule: { threshold_bp: 0, size_pct: 50, ramp_bp: 0 }, changed_days: 0 }],
+      },
       winner: 'ridge',
       factors: [{ name: 'history', valid: 2, total: 2, unique: 2, groups: [{ n: 2, mean_pct: -1 }], series }],
       models: [
@@ -268,6 +272,7 @@ test('factor diagnostics and model comparison stay in their own stage and round'
   d.querySelectorAll('.wf-track button')[4].click()
   await tick()
   assert.match(lab().textContent, /岭回归 · 入选/)
+  assert.match(lab().textContent, /无法比较仓位规则/)
   lab().querySelectorAll('.trace-filter button')[1].click()
   await tick()
   assert.equal(lab().querySelector('[aria-pressed=true]').textContent, '随机森林')
@@ -353,6 +358,10 @@ test('auction comparison needs at least two methods and submits the selected met
   assert.equal(d.querySelector('dialog footer button').disabled, true)
   methods[5].click()
   await tick()
+  const sizing = d.querySelector('dialog option[value="compare"]').parentElement
+  sizing.value = 'rd'
+  sizing.dispatchEvent(new w.Event('change', { bubbles: true }))
+  await tick()
   d.querySelector('dialog footer button').click()
   await new Promise((resolve) => setTimeout(resolve, 390))
   assert.match(d.querySelector('.composer').textContent, /2 种训练器对照/)
@@ -364,7 +373,12 @@ test('auction comparison needs at least two methods and submits the selected met
   }
   d.querySelector('.composer button.primary').click()
   await tick()
-  assert.deepEqual(sent.training, { direction: 'factor', trainer: 'ridge', compare: ['ridge', 'forest'] })
+  assert.deepEqual(sent.training, {
+    direction: 'factor',
+    trainer: 'ridge',
+    compare: ['ridge', 'forest'],
+    sizing: 'rd',
+  })
 })
 
 test('home, settings, tools, history and deep link work through React', async (t) => {

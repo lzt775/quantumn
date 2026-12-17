@@ -51,6 +51,8 @@ def freeze_candidate(experiments, folder, python):
         script.parent.mkdir()
         script.write_bytes(code.encode())
     config = json.loads((folder/"etf_protocol.json").read_bytes())
+    if (ws/"strategy_choice.json").exists():
+        shutil.copyfile(ws/"strategy_choice.json",frozen/"strategy_choice.json")
     manifest = dict(round=number, developer_accepted=bool(feedback.decision), period=config["periods"]["test"],
                     validation_period=config["periods"]["valid"], frozen_at=datetime.now(timezone.utc).isoformat(),
                     formula_sources=list(implementations), recorder=recorder, hypothesis=str(exp.hypothesis),
@@ -133,10 +135,14 @@ def evaluate_frozen(folder):
     model = pickle.loads((frozen/"params.pkl").read_bytes())
     scores = model.predict(dataset)
     protocol = json.loads((folder/"etf_protocol.json").read_bytes())
+    if (frozen/"strategy_choice.json").exists():
+        choice = json.loads((frozen/"strategy_choice.json").read_bytes())
+        if choice["selected"]:
+            protocol["rule"] = choice["rows"][choice["selected"]]["rule"]
     if "validation_cutoff" in protocol:
         from rd_etf_native import account_metrics
         os.environ["RD_ETF_PROTOCOL"] = str(folder/"etf_protocol.json")
-        result = account_metrics(protocol, scores.unstack("instrument"), frozen/"account_final", False)
+        result = account_metrics(protocol, scores.unstack("instrument"), frozen/"account_final", False, publish=False)
         (frozen/"results.json").write_text(pd.Series(result).to_json(), encoding="utf8")
         return
     scores = scores.xs(SYMBOL, level="instrument")

@@ -18,7 +18,7 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
-def advance(state, previous, current, first_close, next_open, trigger):
+def advance(state, previous, current, first_close, next_open, trigger, fraction=1.):
     quotes = current["quotes"]
     op = np.array([quotes[c]["open"] for c in CODES])
     close = np.array([quotes[c]["close"] for c in CODES])
@@ -34,7 +34,9 @@ def advance(state, previous, current, first_close, next_open, trigger):
     eq = cash + held @ op
     known_equity = eq + held[0]*(first_close-op[0])
     floor = max(np.ceil(.10*eq/op[0]/LOT), np.ceil(.10*known_equity/first_close/LOT))*LOT
-    qty = int(min(np.floor(.02*eq/op[0]/LOT)*LOT, overnight[0], max(0,held[0]-floor))) if trigger else 0
+    if not 0 <= fraction <= 1:
+        raise ValueError("减仓比例超出竞价上限")
+    qty = int(min(np.floor(.02*fraction*eq/op[0]/LOT)*LOT, overnight[0], max(0,held[0]-floor))) if trigger else 0
     mark = op.copy()
     mark[0] = next_open
     cash, held, extra = settle(cash,held,np.array([-qty,0,0]),mark)

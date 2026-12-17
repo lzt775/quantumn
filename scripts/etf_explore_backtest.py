@@ -146,19 +146,27 @@ def simulate(plan, dest, phase, predictions=None):
     for spec in [{"id": "baseline"}, *plan["candidates"]]:
         key = spec["id"]
         cut = cohort & False
+        reductions = None
         if key != "baseline":
             try:
                 if predictions is None:
                     cut = cohort & signal(spec["expression"], fields)
                 else:
-                    cut = cohort & predictions.reindex(index=gain.index, columns=gain.columns).lt(plan.get("threshold_bp", 0)/10000)
+                    forecast = predictions.reindex(index=gain.index, columns=gain.columns)
+                    if plan.get("rule"):
+                        from quantumn.rd_policies import fraction
+                        reductions = forecast.apply(lambda col: col.map(lambda score: fraction(score, plan["rule"])))
+                        cut = cohort & reductions.gt(0)
+                    else:
+                        cut = cohort & forecast.lt(plan.get("threshold_bp", 0)/10000)
             except (SyntaxError, ValueError, ArithmeticError) as exc:
                 report.append({"id": key, "error": str(exc)})
                 continue
 
         def policy(values, i, core):
             base = weights("A", gain.iloc[i].gt(0).to_numpy(), ranks.iloc[i].to_numpy(), core)
-            return np.where(cut.iloc[i], core + (base - core) * (plan.get("retain_pct", 50)/100), base)
+            retained = 1-reductions.iloc[i].to_numpy() if reductions is not None else plan.get("retain_pct", 50)/100
+            return np.where(cut.iloc[i], core + (base - core) * retained, base)
 
         if archived:
             daily, fills, targets = run_account(key, .10, nav, opening, closing, days, policy, band=.05)
@@ -190,6 +198,11 @@ def simulate(plan, dest, phase, predictions=None):
         equity = period.equity
         start_amount = INITIAL_CASH if phase == "development" else ledger.equity.loc[:plan["cutoff"]].iloc[-1]
         orders = fills.loc[fills.execution_date.isin(period.index)]
+        quantities = orders.groupby(["execution_date","etf"]).shares.sum()
+        if key == "baseline":
+            baseline_quantities = quantities
+        differences = quantities.sub(baseline_quantities, fill_value=0)
+        changed_days = differences[differences.ne(0)].index.get_level_values("execution_date").nunique()
         contributions = {}
         for code in CODES:
             trades = orders.loc[orders.etf == code]
@@ -208,7 +221,7 @@ def simulate(plan, dest, phase, predictions=None):
         source = CORE if archived else SNAPSHOT
         if archived and end >= FIRST_EXTENSION:
             source = CORE.parents[1] / "etf_market/closed.json"
-        row = dict(id=key, data_source=str(source), from_day=period.index[0], to_day=period.index[-1],
+        row = dict(id=key, changed_days=int(changed_days), data_source=str(source), from_day=period.index[0], to_day=period.index[-1],
                    net_pct=float(100*(equity.iloc[-1]/start_amount-1)),
                    max_drawdown_pct=float(100*(1-equity/equity.cummax().clip(lower=start_amount)).max()),
                    avg_invested_pct=float(100*(1-period.cash_weight.mean())), cost_cny=float((period.fees+period.slippage).sum()),
