@@ -201,6 +201,42 @@ function data(current = 'coding') {
   }
 }
 
+test('shared receipt, field citation, RD drilldown and return to role', async (t) => {
+  const run = data()
+  const r = run.research_rounds[0]
+  r.trading_queries[0].role = 'market'
+  r.trading_team.receipt_uses = { 'E-abc': [{ role: 'index', trigger: 'model' }] }
+  r.rd_queries = [
+    {
+      purpose: '按日期核对',
+      request: { tool: 'read_evidence', arguments: { evidence_id: 'E-abc' } },
+      result: { row_page: [{ date: '2026-01-02' }] },
+    },
+    { request: { tool: 'market_query' }, result: { status: 'failed', error: '来源超时' } },
+  ]
+  r.rd_search.relied_on = ['E-abc:close']
+  const { d } = await fixture(t, run)
+  const click = async (selector, pattern) => {
+    ;[...d.querySelectorAll(selector)].find((el) => pattern.test(el.textContent)).click()
+    await tick()
+  }
+  d.querySelector('.wf-track button').click()
+  await tick()
+  assert.match(d.querySelector('.team article').textContent, /共享读取 1/)
+  await click('.team button', /本节依据/)
+  assert.match(d.querySelector('.trace-detail').textContent, /RD 已引用/)
+  await click('.trace-children button', /后续核查/)
+  assert.match(d.querySelector('.trace-detail').textContent, /按日期核对/)
+  await click('.stage-content button', /返回上一级/)
+  await click('.stage-content button', /返回/)
+  assert.ok(d.querySelector('.team'))
+  d.querySelectorAll('.wf-track button')[1].click()
+  await tick()
+  await click('.trace-filter button', /失败与缺口/)
+  assert.equal(d.querySelectorAll('.trace-list button').length, 1)
+  assert.match(d.querySelector('.trace-list').textContent, /来源超时/)
+})
+
 test('seven stages, manual selection, citations, follow and settings', async (t) => {
   const { d, update } = await fixture(t, data())
   const view = () => d.querySelector('.stage-content').dataset.view
@@ -244,6 +280,24 @@ test('interrupted run, recovery button and return to list do not trigger jobs', 
   assert.equal(d.querySelector('.continue button').textContent, '从训练继续')
   assert.equal(d.querySelector('.stage-content').dataset.view, 'charts')
   assert.equal(d.querySelector('.wf-follow'), null)
+  if (process.env.WORKFLOW_TEST_RUN) {
+    d.querySelectorAll('.wf-track button')[0].click()
+    await tick()
+    const roles = d.querySelectorAll('.team > nav button')
+    assert.equal(roles.length, run.research_rounds[0].trading_team.expected_roles.length)
+    for (const role of roles) {
+      role.click()
+      await tick()
+      assert.equal(role.getAttribute('aria-pressed'), 'true')
+      assert.ok(d.querySelector('.team article'))
+    }
+    d.querySelectorAll('.wf-track button')[1].click()
+    await tick()
+    assert.equal(d.querySelectorAll('.trace-list button').length, run.research_rounds[0].rd_queries.length)
+    d.querySelector('.trace-list button').click()
+    await tick()
+    assert.ok(d.querySelector('.trace-detail .packet'))
+  }
   d.querySelector('#controls button').click()
   await tick()
   assert.ok(d.querySelector('.records'))

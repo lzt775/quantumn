@@ -360,7 +360,9 @@ function Study({ run, live, go }: { run: Data; live: boolean; go: Go }) {
             read={read}
           />
         )}
-        {selected === 'evidence' && <Evidence round={round} link={link} back={() => change('team', false)} />}
+        {selected === 'evidence' && (
+          <Evidence status={status} round={round} link={link} back={() => change('team', false)} />
+        )}
         {selected === 'progress' && <Hypothesis tasks={tasks} proposal={value('proposal')} />}
         {selected === 'charts' && (
           <>

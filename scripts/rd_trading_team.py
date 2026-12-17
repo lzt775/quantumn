@@ -21,6 +21,11 @@ def record_team_event(record, event):
             team.setdefault("role_timing", {}).setdefault(event["role"], []).append(
                 {"start": datetime.now(timezone.utc).isoformat()})
         team["active_role"] = event["role"]
+    elif kind == "usage":
+        uses = team.setdefault("receipt_uses", {}).setdefault(event["evidence_id"], [])
+        use = dict(role=event["role"], trigger=event["trigger"])
+        if use not in uses:
+            uses.append(use)
     elif kind == "fact_review":
         audit = team.setdefault("research_audit", {})
         audit.setdefault("fact_reviews", {}).setdefault(event["role"], []).append(event["review"])
@@ -79,7 +84,7 @@ def trading_team(python, fork, credentials, brief, execute, observe=None):
                     if observe:
                         observe(dict(type="query", entry=audit[-1]))
                     send(entry["result"])
-                elif kind in ("roster", "role", "report", "delivery", "fact_review"):
+                elif kind in ("roster", "role", "report", "delivery", "fact_review", "usage"):
                     if kind == "roster":
                         roster = message["roles"]
                     if observe:

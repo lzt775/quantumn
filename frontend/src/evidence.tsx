@@ -1,6 +1,7 @@
+import { trace, planning, type TraceRow } from './investigation'
 import { useState } from 'react'
 import { ArrowLeft, Search } from 'lucide-react'
-import { roleNames, roleGroups, toolNames, time, type Data, labels } from './core'
+import { roleNames, roleGroups, toolNames, time, type Data } from './core'
 import { Reading, Inline, Status, Raw, Table, Curve } from './ui'
 
 export function Packet({ packet, repeat }: { packet: Data; repeat?: (p: Data) => void }) {
@@ -118,50 +119,140 @@ export function Packet({ packet, repeat }: { packet: Data; repeat?: (p: Data) =>
   )
 }
 export const queryName = (q: Data) => {
-  const a = q.request?.arguments || {}
+  const a = q.request?.arguments || q.request || {}
   const tool = q.request?.tool
   return [
     q.result?.dataset_title || toolNames[tool] || tool,
     a.dataset,
-    a.symbol,
-    a.day || a.event_day,
+    a.symbol || a.fund,
+    a.day || a.event_day || [a.start, a.end].filter(Boolean).join(' 至 '),
+    Number.isInteger(a.row_offset) && '从第 ' + (a.row_offset + 1) + ' 行',
+    Number.isInteger(a.page) && '页码 ' + a.page,
     a.evidence_id,
   ]
     .filter(Boolean)
     .join(' · ')
 }
 type Link = { index: number; role: string }
-export function Evidence({ round, link, back }: { round: Data; link?: Link; back: () => void }) {
-  const [source, setSource] = useState(round.rd_queries?.length ? 'rd' : 'trading')
-  const [term, setTerm] = useState('')
-  const plan = round.rd_search || {}
-  const attempts = new Map<string, Data>()
-  for (const event of plan.events || []) {
-    const key = event.batch + '-' + event.attempt
-    const start = attempts.get(key)?.start || event.at
-    attempts.set(key, { ...event, start })
-  }
-  const queries: Data[] = round[source + '_queries'] || []
-  const errors = queries.filter((q) =>
-    ['invalid_parameters', 'failed', 'permission_denied', 'unavailable'].includes(q.result?.status),
+function TraceSummary({ row }: { row: TraceRow }) {
+  const { health, q, users, cited, relied } = row
+  return (
+    <div className="trace-summary">
+      <span className={health.issue ? 'trace-issue' : 'trace-ok'}>
+        {health.label} {health.count}
+      </span>
+      {q.batch && <span>第 {q.batch} 批</span>}
+      {q.role && <span>首查 · {roleNames[q.role] || q.role}</span>}
+      {users.length > 1 && <span>共享给 {users.length - 1} 个角色</span>}
+      {row.parent && <span>追查 {row.parent}</span>}
+      {!!cited.length && <span>{cited.length} 个角色引用</span>}
+      {relied && <span>RD 已引用</span>}
+      {Number.isFinite(q.duration_ms) && (
+        <span>{q.duration_ms < 1000 ? q.duration_ms + ' ms' : (q.duration_ms / 1000).toFixed(1) + ' 秒'}</span>
+      )}
+    </div>
   )
-  const types = new Map<string, number>()
-  for (const q of queries) {
-    const key = q.result?.dataset_title || toolNames[q.request?.tool] || q.request?.tool
-    types.set(key, (types.get(key) || 0) + 1)
+}
+function TraceDetail({ row, all, go }: { row: TraceRow; all: TraceRow[]; go: (key: string) => void }) {
+  const { q, users, cited, via, purpose } = row
+  const parents = all.filter((x) => x.id && x.id === row.parent)
+  const children = all.filter((x) => row.id && x.parent === row.id)
+  return (
+    <article className="trace-detail" key={row.key}>
+      <small>
+        {row.source === 'rd' ? 'RD 补查' : 'Trading 查数'}　{row.id}
+      </small>
+      <h3>{queryName(q)}</h3>
+      <TraceSummary row={row} />
+      <p>{purpose || '未单独记录查询目的'}</p>
+      <div className="trace-relations">
+        {users.map((r) => (
+          <span key={r}>
+            {r === q.role ? '首查' : '共享读取'} · {roleNames[r] || r} {via(r)}
+          </span>
+        ))}
+        {cited.map((r) => (
+          <span key={'cite' + r}>正文引用 · {roleNames[r] || r}</span>
+        ))}
+        {parents.map((p) => (
+          <button key={p.key} onClick={() => go(p.key)}>
+            上游回执 · {p.id}
+          </button>
+        ))}
+      </div>
+      {children.length > 0 && (
+        <div className="trace-children" aria-label="后续核查">
+          {children.map((p) => (
+            <button key={p.key} onClick={() => go(p.key)}>
+              <b>后续核查 · {p.id}</b>
+              <span>{queryName(p.q)}</span>
+              <small className={p.health.issue ? 'trace-issue' : 'trace-ok'}>
+                {p.health.label} {p.health.count}
+              </small>
+            </button>
+          ))}
+        </div>
+      )}
+      <Packet packet={q} />
+    </article>
+  )
+}
+export function Evidence({
+  round,
+  link,
+  back,
+  status,
+}: {
+  round: Data
+  link?: Link
+  back: () => void
+  status: string
+}) {
+  const [source, setSource] = useState(
+    round.rd_queries?.length || round.rd_search?.planning_batches || round.rd_search?.actions
+      ? 'rd'
+      : 'trading',
+  )
+  const [term, setTerm] = useState('')
+  const [filter, filterBy] = useState('全部')
+  const [path, navigate] = useState<string[]>([])
+  const plan = round.rd_search || {}
+  const attempts = planning(plan.events)
+  const all = trace(round)
+  const queries = all.filter((r) => r.source === source)
+  const selected = all.find((r) => r.key === (path.at(-1) ?? (link ? 'trading' + link.index : '')))
+  const groups: Record<string, TraceRow[]> = {
+    全部: queries,
+    失败与缺口: queries.filter((r) => r.health.issue),
+    已引用: queries.filter((r) => r.relied || r.cited.length),
+    下钻: queries.filter((r) => r.parent || r.q.followup || r.q.request?.tool === 'read_evidence'),
   }
-  const selected = link && round.trading_queries?.[link.index]
-  if (selected && link)
+  const found = groups[filter].filter((r) =>
+    [
+      queryName(r.q),
+      r.id,
+      r.purpose,
+      r.parent,
+      r.health.reason,
+      ...[...r.users, ...r.cited].map((k) => roleNames[k] || k),
+    ]
+      .join(' ')
+      .toLowerCase()
+      .includes(term.trim().toLowerCase()),
+  )
+  if (selected)
     return (
       <>
-        <button onClick={back}>
+        <button onClick={() => (path.length ? navigate(path.slice(0, -1)) : back())}>
           <ArrowLeft />
-          返回{roleNames[link.role] || link.role}
+          返回
+          {path.length > 1 || (path.length && link)
+            ? '上一级回执'
+            : link
+              ? roleNames[link.role] || link.role
+              : '查数列表'}
         </button>
-        <h3>
-          证据 {link.index + 1} · {queryName(selected)}
-        </h3>
-        <Packet packet={selected} />
+        <TraceDetail row={selected} all={all} go={(key) => navigate([...path, key])} />
       </>
     )
   return (
@@ -174,6 +265,7 @@ export function Evidence({ round, link, back }: { round: Data; link?: Link; back
               aria-pressed={source === k}
               onClick={() => {
                 setSource(k)
+                filterBy('全部')
                 setTerm('')
               }}
             >
@@ -183,11 +275,42 @@ export function Evidence({ round, link, back }: { round: Data; link?: Link; back
         </nav>
         <label className="search">
           <Search />
-          <input value={term} onChange={(e) => setTerm(e.target.value)} placeholder="工具、角色或证据编号" />
+          <input
+            value={term}
+            onChange={(e) => setTerm(e.target.value)}
+            placeholder="查目的、角色、工具或编号"
+          />
         </label>
       </div>
       {source === 'rd' && (
         <>
+          {plan.active_batch && (
+            <div className="note">
+              <b>
+                第 {plan.active_batch.batch} 批 · {status === 'running' ? '等待工具回执' : '未收到整批回执'}
+              </b>
+              {plan.active_batch.requests.map((r: Data, i: number) => (
+                <p key={i}>
+                  {queryName(r)}　{r.purpose}
+                </p>
+              ))}
+            </div>
+          )}
+          {plan.relied_on?.length > 0 && (
+            <div className="trace-relations">
+              RD 明确引用{' '}
+              {plan.relied_on.map((id: string) => {
+                const match = all.find((r) => r.id === id.split(':')[0])
+                return match ? (
+                  <button key={id} onClick={() => navigate([match.key])}>
+                    {id}
+                  </button>
+                ) : (
+                  <span key={id}>{id}</span>
+                )
+              })}
+            </div>
+          )}
           {plan.stop && (
             <p className="note">
               {plan.stop}　{plan.remaining?.reason}
@@ -195,20 +318,42 @@ export function Evidence({ round, link, back }: { round: Data; link?: Link; back
           )}
           {plan.reason && <p>{plan.reason}</p>}
           {plan.report && <Reading text={plan.report} />}
-          {plan.actions?.length > 0 && (
-            <Raw
-              title="深度调查计划与分派记录"
-              value={{ actions: plan.actions, todos: plan.todos, delegations: round.delegations }}
+          {plan.todos?.length > 0 && (
+            <Table
+              rows={plan.todos.map((todo: Data) => ({
+                调查任务: todo.content,
+                状态:
+                  ({ pending: '待查', in_progress: '调查中', completed: '已完成' } as Record<string, string>)[
+                    todo.status
+                  ] || todo.status,
+              }))}
             />
           )}
-          {!!attempts.size && (
+          {plan.actions?.length > 0 && (
+            <>
+              <Table
+                rows={plan.actions.map((a: Data) => ({
+                  操作:
+                    ({ query: '查询', reuse: '复用', delegate: '委派' } as Record<string, string>)[a.action] ||
+                    a.action,
+                  工具: toolNames[a.tool] || a.tool,
+                  目的: a.purpose || '未记录',
+                  回执: a.evidence_id,
+                }))}
+              />
+              <Raw
+                title="深度调查计划与分派记录"
+                value={{ actions: plan.actions, todos: plan.todos, delegations: round.delegations }}
+              />
+            </>
+          )}
+          {!!attempts.length && (
             <details>
               <summary>
-                规划请求 {attempts.size} 次 ·{' '}
-                {[...attempts.values()].filter((e) => e.status === '已回复').length} 次已回复
+                规划请求 {attempts.length} 次 · {attempts.filter((e) => e.status === '已回复').length} 次已回复
               </summary>
               <Table
-                rows={[...attempts.values()].map((e) => ({
+                rows={attempts.map((e) => ({
                   批次: e.batch,
                   尝试: e.attempt,
                   开始: time(e.start),
@@ -223,28 +368,26 @@ export function Evidence({ round, link, back }: { round: Data; link?: Link; back
           )}
         </>
       )}
-      <p className="muted">{[...types].map(([k, n]) => k + ' × ' + n).join('　')}</p>
-      {!!errors.length && (
-        <div className="warning">
-          {errors.length} 次调用未成功
-          <ul>
-            {errors.map((q, i) => (
-              <li key={i}>
-                {queryName(q)} · {q.result.detail || q.result.gap || labels[q.result.status]}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {!queries.length && <p>该阶段还没有工具记录。</p>}
-      {queries.map((q, i) => {
-        const title = [q.batch ? '第 ' + q.batch + ' 批' : '', roleNames[q.role], queryName(q), q.evidence_id]
-          .filter(Boolean)
-          .join(' · ')
-        return title.toLowerCase().includes(term.toLowerCase()) ? (
-          <Receipt key={source + i} title={i + 1 + '　' + title} packet={q} />
-        ) : null
-      })}
+
+      <nav className="trace-filter" aria-label="筛选回执">
+        {Object.entries(groups).map(([name, list]) => (
+          <button key={name} aria-pressed={filter === name} onClick={() => filterBy(name)}>
+            {name} · {list.length}
+          </button>
+        ))}
+      </nav>
+      {!found.length && <p>{queries.length ? '没有符合筛选的回执。' : '该阶段还没有工具记录。'}</p>}
+      <div className="trace-list">
+        {found.map((row) => (
+          <button key={row.key} onClick={() => navigate([row.key])}>
+            <b>{queryName(row.q)}</b>
+            <small>{row.id}</small>
+            {row.purpose && <p>{row.purpose}</p>}
+            {row.health.reason && <p>{row.health.reason}</p>}
+            <TraceSummary row={row} />
+          </button>
+        ))}
+      </div>
     </>
   )
 }
@@ -346,10 +489,11 @@ export function Team({
   const s = entries[index] || entries[0]
   const report = team.reports?.[current] || ''
   const ids = queries.map((q) => q.evidence_id)
-  const cited = new Set(entries.flatMap((x) => x.evidence_ids || []).map((id) => id.split(':')[0]))
-  const related = queries
-    .map((q, i) => ({ q, i }))
-    .filter(({ q }) => q.role === current || cited.has(q.evidence_id))
+  const reviews: Data[] = team.research_audit?.fact_reviews?.[current] || []
+  const refs = new Set<string>((s?.evidence_ids || []).map((id: string) => id.split(':')[0]))
+  const related = trace(round).filter(
+    (r) => r.source === 'trading' && (r.users.includes(current) || r.cited.includes(current)),
+  )
   const jump = (i: number) => open({ index: i, role: current })
   const assessment = d.assessment?.state
   const groupSet = new Set(Object.values(roleGroups).flatMap(Object.keys))
@@ -383,7 +527,9 @@ export function Team({
           <span>{roleState(team, current, status)}</span>
         </header>
         <small>
-          {d.facts?.length || 0} 条登记事实　{related.length} 份相关回执　{d.pending?.length || 0} 个待查问题
+          {d.facts?.length || 0} 条登记事实　首查 {related.filter((r) => r.q.role === current).length}　共享读取{' '}
+          {related.filter((r) => r.q.role !== current && r.users.includes(current)).length}　正文引用{' '}
+          {related.filter((r) => r.cited.includes(current)).length}　{d.pending?.length || 0} 个待查问题
         </small>
         {assessment && assessment !== 'linked' && (
           <p className="warning">
@@ -420,6 +566,17 @@ export function Team({
           reading={reading}
           read={read}
         />
+        <div className="trace-relations">
+          {[...refs].map((id) =>
+            ids.includes(id) ? (
+              <button key={id} onClick={() => jump(ids.indexOf(id))}>
+                本节依据 · {queryName(queries[ids.indexOf(id)])} ↗
+              </button>
+            ) : (
+              <span key={id}>{id} · 无对应回执</span>
+            ),
+          )}
+        </div>
         {d.pending?.length > 0 && (
           <div className="warning">
             <h4>待查问题</h4>
@@ -453,13 +610,34 @@ export function Team({
         {!!related.length && (
           <details>
             <summary>本角色查询与引用 · {related.length}</summary>
-            {related.map(({ q, i }) => (
-              <button key={i} onClick={() => jump(i)}>
-                {i + 1} · {queryName(q)}
-              </button>
-            ))}
+            <div className="trace-list">
+              {related.map(({ q, i, via, users, cited, health }) => (
+                <button key={i} onClick={() => jump(i)}>
+                  <b>{queryName(q)}</b>
+                  <small>{health.label}</small>
+                  <p>
+                    {q.role === current ? '首查' : users.includes(current) ? '共享读取' : '引用他人回执'}　
+                    {via(current)}　{cited.includes(current) && '正文引用'}
+                  </p>
+                </button>
+              ))}
+            </div>
           </details>
         )}
+        {reviews.map((r, i) => (
+          <section key={i} className={r.unresolved?.length ? 'warning' : 'note'}>
+            <h4>
+              第 {i + 1} 次复核 · {r.unresolved?.length ? '仍有未解决项' : '未记录遗留问题'}
+            </h4>
+            {r.issues?.map((issue: string, j: number) => (
+              <p key={j}>{issue}</p>
+            ))}
+            {r.unresolved?.map((issue: string, j: number) => (
+              <p key={j}>待解决 · {issue}</p>
+            ))}
+            {r.correction_error && <p>{r.correction_error}</p>}
+          </section>
+        ))}
         {report && <Raw value={report} title="归档交付原文" />}
         {team.earlier_reports?.[current] && <Raw value={team.earlier_reports[current]} title="复核前原文" />}
         {team.research_audit?.fact_reviews?.[current] && (

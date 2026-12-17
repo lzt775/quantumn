@@ -1,3 +1,100 @@
+.trace-summary,
+.trace-filter,
+.trace-relations {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.trace-summary {
+  grid-column: 1/-1;
+}
+.trace-filter,
+.trace-relations:not(:empty) {
+  margin: 14px 0;
+}
+.trace-relations:empty {
+  display: none;
+}
+.trace-relations span,
+.trace-relations button,
+.trace-filter button {
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: var(--soft);
+  font-size: 13px;
+}
+.trace-relations button,
+.trace-ok {
+  color: var(--brand);
+}
+.trace-filter button[aria-pressed='true'] {
+  background: var(--ink);
+  color: white;
+}
+.trace-list {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.trace-list > button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 14px 16px;
+  width: 100%;
+  height: auto;
+}
+.trace-list > button:hover {
+  background: var(--soft);
+  border-color: var(--brand);
+}
+.trace-list p {
+  grid-column: 1/-1;
+  color: var(--muted);
+  font-size: 14px;
+}
+.trace-children {
+  display: grid;
+  max-height: 230px;
+  overflow: auto;
+  gap: 4px;
+}
+.trace-children button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-size: 13px;
+  text-align: left;
+}
+.trace-children small {
+  margin-left: auto;
+}
+.trace-children .trace-issue,
+.trace-summary .trace-issue {
+  color: #934114;
+  background: #fff1de;
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+.trace-detail {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .trace-list > button {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 :root {
   font:
     15px/1.6 Inter,

@@ -162,6 +162,8 @@ def analyze(bundle, mode, complete, debate_rounds=1, risk_rounds=1, rebuild_anal
         use = {"role": role, "trigger": trigger}
         if use not in record["uses"]:
             record["uses"].append(use)
+            if quant_tools:
+                quant_tools.emit("usage", evidence_id=key, **use)
         if quant_tools:
             recent = recent_queries.setdefault(role, {})
             recent.pop(key, None)

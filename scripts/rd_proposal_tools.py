@@ -1,5 +1,6 @@
 """Read-only, training-window tools for Trading and RD research proposals."""
 import json
+from time import perf_counter
 from datetime import date
 from pathlib import Path
 import subprocess
@@ -300,7 +301,7 @@ def choose_rd_queries(context, backend, observe):
     from rdagent.oai.backend.base import EmptyChatCompletionError
 
     instruction = (
-        '你是 RD 研究员。用目录中的工具核对 Trading 提案。只返回 {"queries":[{"tool":"工具名","arguments":{}}]}。'
+        '你是 RD 研究员。用目录中的工具核对 Trading 提案。只返回 {"queries":[{"tool":"工具名","arguments":{},"purpose":"要核实的具体事实或反例"}]}。'
         "从已交付的观察、经理提案与各角色 handoffs 选择当前需要验证的主张，确定对应的标的、训练时段和字段。"
         "先核对已有回执的字段和实际日期覆盖；要比较分组时用同一日的配对数据。只用目录中的工具和参数。"
         "经理提案与角色意见是待检验主张。优先检查提案引用的原始数据、反方证据及角色未解决的交接项。"
@@ -400,7 +401,7 @@ def usable_receipt(entry):
     return True
 
 
-def collect_evidence(brief, choose, execute, *, search_log=None, on_batch=None, initial_entries=(), completed_batches=0):
+def collect_evidence(brief, choose, execute, *, search_log=None, on_batch=None, on_plan=None, initial_entries=(), completed_batches=0):
     """Let RD use each tool result to choose its next query within the research window."""
     audit = list(initial_entries)
     funds = brief.get("funds", [])
@@ -420,6 +421,7 @@ def collect_evidence(brief, choose, execute, *, search_log=None, on_batch=None, 
                       if row.get("evidence_id") and usable_receipt(row)]
         if search_log is not None:
             search_log["planning_batches"] = batch
+            search_log.pop("active_batch", None)
         context = dict(brief, prior_tool_results=prompt_evidence(audit)) if audit else brief
         answer = choose(context)
         reuse = {}
@@ -435,7 +437,7 @@ def collect_evidence(brief, choose, execute, *, search_log=None, on_batch=None, 
             queries = decode(answer)
         except ValueError:
             correction = ("请重新选择查询并只返回 JSON 对象，格式为 "
-                          '{"queries":[{"tool":"目录中的名称","arguments":{}}]}。'
+                          '{"queries":[{"tool":"目录中的名称","arguments":{},"purpose":"要核实的事实"}]}。'
                           "每条包含字符串 tool，本批最多四条。失败、空结果、未覆盖和分页均不能充当行情依据。"
                           "请引用有效原始编号，或更换参数与来源。可用编号：" + "、".join(sorted(known_ids)))
             queries = decode(choose(dict(context, format_correction=correction)))
@@ -446,12 +448,16 @@ def collect_evidence(brief, choose, execute, *, search_log=None, on_batch=None, 
                                   relied_on=reuse.get("ids", []), reason=reuse.get("reason"))
             break
         fresh = []
+        purposes = []
+        lead = None
         for query in queries:
+            purpose = query.pop("purpose", None)
             query = auction_query(query, available)
             key = request_key(query, fund)
             if key not in seen:
                 seen.add(key)
                 fresh.append(query)
+                purposes.append(purpose.strip() if isinstance(purpose, str) else "")
                 if len(fresh) == 4:
                     break
         if not fresh:
@@ -460,19 +466,26 @@ def collect_evidence(brief, choose, execute, *, search_log=None, on_batch=None, 
                 if search_log is not None:
                     search_log.update(batches=batch - 1, stop="没有新增查询或尚待跟进的工具线索")
                 break
-            entry, = execute([lead["request"]])
-            entry["followup"] = dict(reason=lead["reason"], parent=lead["parent"])
+            fresh = [lead["request"]]
+            purposes = [lead["reason"]]
             seen.add(request_key(lead["request"], fund))
-            entries = [entry]
-        else:
-            entries = execute(fresh)
-            for entry in entries:
-                link = evidence_link(audit, entry["request"])
-                if link:
-                    entry["followup"] = link
+        if search_log is not None:
+            search_log["active_batch"] = dict(batch=batch, requests=[
+                dict(request=q, purpose=p) for q, p in zip(fresh, purposes)])
+            if on_plan:
+                on_plan()
+        entries = execute(fresh)
+        for entry, purpose in zip(entries, purposes, strict=True):
+            if purpose:
+                entry["purpose"] = purpose
+            link = (dict(reason=lead["reason"], parent=lead["parent"]) if lead
+                    else evidence_link(audit, entry["request"]))
+            if link:
+                entry["followup"] = link
         audit.extend(entries)
         if search_log is not None:
             search_log["batches"] = batch
+            search_log.pop("active_batch", None)
         if on_batch:
             on_batch(batch, entries)
     else:
@@ -574,6 +587,7 @@ def query_tools(requests, catalog, *, provider, python, database, tickers, symbo
         raise ValueError("查数计划需要一至四个工具请求")
     audit = []
     for query in requests:
+        started = perf_counter()
         if not isinstance(query, dict):
             raise ValueError("工具请求格式无效")
         name = query.get("tool")
@@ -665,5 +679,5 @@ def query_tools(requests, catalog, *, provider, python, database, tickers, symbo
         except (ValueError, TypeError, subprocess.SubprocessError) as exc:
             result = {"status": "invalid_parameters" if isinstance(exc, (ValueError, TypeError)) else "failed",
                       "gap": str(exc) if isinstance(exc, ValueError) else type(exc).__name__}
-        audit.append({"request": query, "result": result})
+        audit.append({"request": query, "result": result, "duration_ms": round((perf_counter() - started) * 1000)})
     return audit

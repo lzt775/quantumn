@@ -540,7 +540,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                 meta["stage"] = f"RD 已完成第 {batch} 批查数，共 {len(record['rd_queries'])} 条"
                 save()
             record["rd_queries"] = collect_evidence(brief, rd_plan,
-                                                    execute_queries, search_log=record["rd_search"], on_batch=save_batch,
+                                                    execute_queries, search_log=record["rd_search"], on_batch=save_batch, on_plan=save,
                                                     initial_entries=list(record["rd_queries"]),
                                                     completed_batches=record["rd_search"].get("batches", 0))
             save()

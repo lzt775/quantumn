@@ -19,7 +19,7 @@ def supervise(brief, record, execute, save, *, prompt, digest, usable, model_fac
             for i, row in enumerate(record[group],1):
                 yield dict(row, evidence_id=row.get("evidence_id") or f"{prefix}-{i}")
 
-    def check(tool: str, arguments: dict) -> dict:
+    def check(tool: str, arguments: dict, purpose: str = "") -> dict:
         """执行当前研究目录里的工具，参数为对象。read_evidence 可按编号分页。ask_analyst 可定向请 Trading 核实争议。"""
         if tool not in brief["tools"]:
             return {"error":"只能使用本轮研究目录中的工具"}
@@ -30,12 +30,15 @@ def supervise(brief, record, execute, save, *, prompt, digest, usable, model_fac
             if existing is None:
                 row, = execute([query])
                 existing = dict(row,evidence_id=row.get("evidence_id") or f"RD-{len(audit)+1}")
+                if purpose:
+                    existing["purpose"] = purpose
                 audit.append(existing)
                 search["batches"] = search.get("batches",0)+1
                 action = "delegate" if tool=="ask_analyst" else "query"
             else:
                 action = "reuse"
-            journal.append(dict(action=action,tool=tool,evidence_id=existing["evidence_id"]))
+            journal.append(dict(action=action,tool=tool,evidence_id=existing["evidence_id"],
+                                **({"purpose": purpose} if purpose else {})))
             save()
             return digest([existing])[0]
 
@@ -51,7 +54,7 @@ def supervise(brief, record, execute, save, *, prompt, digest, usable, model_fac
             return dict(accepted=search["relied_on"])
 
     instructions = RULES + ("\n你负责 RD 实验前调研。仅使用 check 访问本轮目录和回执。"
-        "arguments 是该工具的参数对象。例如查回执用 check(tool='read_evidence',arguments={'evidence_id':'实际编号'})。"
+        "arguments 是该工具的参数对象。用 purpose 简述要核实的具体事实。例如 check(tool='read_evidence',arguments={'evidence_id':'实际编号'},purpose='核对原文日期')。"
         "优先复用 Trading 回执。争议需要分析师解释时调用 ask_analyst。"
         "严守训练窗口，不读取验证期和评估期。只提出可证伪的假设，不编造训练结果。"
         "最终调用 cite 登记依据；无证据则明确写出缺口。")
