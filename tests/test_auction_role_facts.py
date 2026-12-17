@@ -4,6 +4,15 @@ from quantumn.auction_role_facts import render_report, report_conflicts, role_fa
 
 
 class AuctionRoleFactsTest(unittest.TestCase):
+    def test_matching_examples_and_explicit_pair_denominator(self):
+        facts = role_facts({"E-aa":dict(request=dict(tool="auction_segments"),result=dict(summary=dict(
+            window=["2025-05-12","2026-08-21"],aligned=315, high_opens=121,down_then_up_days=30,
+            matched_examples={"2026-02-03":dict(gap_pct=2.17,after_pct=1.67)})))})
+        self.assertFalse(report_conflicts("先跌后涨高开日 30 日（分母 121）。[E-aa:matched_examples]",facts))
+        self.assertTrue(report_conflicts("先跌后涨高开日 30 日（分母 120）。",facts))
+        self.assertTrue(report_conflicts("先跌后涨高开日 31 日（分母 121）。",facts))
+        self.assertTrue(report_conflicts("参见 [E-bb:matched_examples]。",facts))
+
     def setUp(self):
         stats = dict(window=["2025-05-12", "2026-08-21"], aligned=315, high_opens=121,
                      before_pct={"median": -0.1459854, "down": 67}, after_pct={"median": 0.1238646, "down": 58})

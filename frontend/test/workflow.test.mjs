@@ -279,6 +279,20 @@ test('factor diagnostics and model comparison stay in their own stage and round'
   assert.equal(lab().querySelectorAll('figure').length, 3)
 })
 
+test('bare proposal formula renders inside report prose', async (t) => {
+  const run = data()
+  run.progress.events.push({
+    stage: 'direct_exp_gen',
+    round: 1,
+    kind: 'proposal',
+    value: { text: '假设：研究量能。\n公式：G_t × ln( V_{t-1} / mean(V_{t-2}…V_{t-21}) )，再 z60。' },
+  })
+  const { d } = await fixture(t, run)
+  d.querySelectorAll('.wf-track button')[2].click()
+  await tick()
+  assert.ok(d.querySelector('.hypothesis p math msub'))
+})
+
 test('seven stages, manual selection, citations, follow and settings', async (t) => {
   const { d, update } = await fixture(t, data())
   const view = () => d.querySelector('.stage-content').dataset.view

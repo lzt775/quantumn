@@ -150,6 +150,18 @@ export function Formula({ source }: { source: string }) {
 }
 type Citation = { ids?: string[]; open?: (i: number) => void }
 export function Inline({ text = '', ids = [], open }: { text: string } & Citation) {
+  // Some hypotheses provide bare mathematical notation outside the structured task.
+  text = text.replace(/((?:^|\n)\s*(?:计算)?公式[：:]\s*)([^。\n，；]+)/g, (line, label, raw) => {
+    if (!/[_{}×÷]/.test(raw) || /[\u4e00-\u9fff$\\]/.test(raw)) return line
+    const tex = raw
+      .replaceAll('×', '\\times ')
+      .replaceAll('÷', '\\div ')
+      .replaceAll('−', '-')
+      .replaceAll('…', '\\ldots ')
+      .replace(/\b(ln|log|exp)\s*\(/g, '\\$1(')
+      .replace(/\b(mean|std|max|min)\s*\(/g, '\\operatorname{$1}(')
+    return label + '\\[' + tex + '\\]'
+  })
   const result: ReactNode[] = []
   let offset = 0
   for (const m of text.matchAll(

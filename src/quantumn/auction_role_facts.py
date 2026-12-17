@@ -39,6 +39,11 @@ def role_facts(records):
             if paired is not None:
                 facts[f"{receipt}:down_then_up_days"] = dict(kind="paired", symbol=result.get("symbol"),
                     window=summary["window"], high_opens=summary["high_opens"], count=paired)
+            examples = summary.get("matched_examples")
+            if isinstance(examples,dict) and examples and all(
+                    isinstance(row,dict) and row.get("gap_pct") is not None and row.get("after_pct") is not None
+                    for row in examples.values()):
+                facts[f"{receipt}:matched_examples"] = dict(kind="examples", rows=examples)
         if tool == "macro_events":
             for i, row in enumerate(result.get("events", [])):
                 facts[f"{receipt}:event{i + 1}"] = dict(kind="event",event_day=row["session"],
@@ -54,6 +59,10 @@ def role_facts(records):
 
 
 def fact_text(key, fact):
+    if fact["kind"] == "examples":
+        return f"[{key}] 高开日对照样本（仅限所列日期）：" + "；".join(
+            f"{day} 缺口 {row['gap_pct']:+.4f}%，约09:35至收盘 {row['after_pct']:+.4f}%"
+            for day,row in fact["rows"].items())
     if fact["kind"] == "paired":
         return (f"[{key}] {fact['window'][0]} 至 {fact['window'][1]} 的 {fact['high_opens']} 个高开日中，"
                 f"开盘至约09:35下跌且同日约09:35至收盘上涨的有 {fact['count']} 日。")
@@ -110,7 +119,7 @@ def receipt_observations(receipt_id, record):
     return [{"id": receipt_id, "text": f"[{receipt_id}] " + "，".join(parts)}]
 
 
-FACT_REF = re.compile(r"\[(E-[a-fA-F0-9]+:(?:before_pct|after_pct|down_then_up_days|event\d+))\]")
+FACT_REF = re.compile(r"\[(E-[a-fA-F0-9]+:(?:before_pct|after_pct|down_then_up_days|matched_examples|event\d+))\]")
 MEASURE = r"[+＋\-−]?\d+(?:\.\d+)?\s*(?:%|％|bps?(?![a-z])|个?基点)"
 STAT_LABEL = r"中位数?|均值|平均(?:收益率?)?"
 STAT_VALUE = r"\s*(?:约等于|约为|约|为|是|达到|高达|低至|达|[:：=])?\s*"
@@ -130,7 +139,7 @@ PAIRED_COUNT = re.compile(r"(?:先跌后涨(?:的?高开日)?|down_then_up_days(
 PAIRED_LEADING = re.compile(r"(\d+)(?:\s*/\s*(\d+))?\s*(?:个高开日|天|日)(?:属|为|呈现)?[“\"]?先跌后涨")
 PERIOD_MARKER = "|".join(PERIODS.values())
 CLAIM_BREAK = re.compile(rf"[，,]|(?:、|以及|但在|而在|而|但)\s*(?={PERIOD_MARKER}|先跌后涨|down_then_up_days)")
-RECEIPT_REF = re.compile(r"\b(E-[a-fA-F0-9]+)(?::(?:before_pct|after_pct|down_then_up_days|event\d+))?(?![a-zA-Z0-9])", re.ASCII)
+RECEIPT_REF = re.compile(r"\b(E-[a-fA-F0-9]+)(?::(?:before_pct|after_pct|down_then_up_days|matched_examples|event\d+))?(?![a-zA-Z0-9])", re.ASCII)
 POPULATION_COUNT = re.compile(r"(\d+)\s*个?\s*高开(?:交易)?日|高开日\s*(\d+)\s*[个天日]")
 OTHER_POPULATION = re.compile(r"扣费|净收益|低开日|平开日|指数收益|超额收益|子样本|子组|分组|阈值|超过|大于|小于|低于|高于|筛选|验证期|评估期|样本外|[<>≥≤]")
 
@@ -164,7 +173,11 @@ def verify_paired(claim, raw_claim, context, paired, matched):
         end = len(context) - len(claim) + max(m.end() for m in counts)
         population = context[:end] + re.split(r"是否|能否", context[end:], maxsplit=1)[0]
     population = PAIRED_LEADING.sub("", population)
+    # “先跌后涨高开日 30 日” is a numerator, not a second population of 30.
+    population = PAIRED_COUNT.sub("", population)
+    denominators = re.findall(r"分母\s*(?:为|是|[:：=])?\s*(\d+)", population)
     if (any(int(m[1]) != path["count"] or (m[2] and int(m[2]) != path["high_opens"]) for m in counts)
+            or any(int(n) != path["high_opens"] for n in denominators)
             or any(int(a or b) != path["high_opens"] for a, b in POPULATION_COUNT.findall(population))
             or OTHER_POPULATION.search(population)
             or (majority and 2 * path["count"] <= path["high_opens"] and not re.search(r"不能|不足以|并非|是否|无法", claim))):
