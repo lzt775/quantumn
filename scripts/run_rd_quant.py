@@ -112,8 +112,11 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                                      remember_round, memory_prompt, MEMORY_RULE)
     previous = {}
     from quantumn.rd_resume import partial_checkpoint, carry_stage, isolate_workspaces
+    from quantumn.rd_archive import summary, export_round
     if resume_stage and (not resume_from or checkpoint_round is None):
         raise ResumeError("阶段恢复需要来源实验和轮次")
+    if resume_stage and rounds != 1:
+        raise ResumeError("阶段恢复只补完当前轮")
     batch_source = None
     recheck = None
     if recheck_trading_from:
@@ -606,9 +609,17 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
                 save()
                 loop = QuantRDLoop.load(saved, checkout=destination / "trace")
                 if resume_stage:
-                    isolate_workspaces(loop,inherited,resume_stage,destination)
-                if len(loop.trace.hist) != inherited:
+                    try:
+                        isolate_workspaces(loop,inherited,resume_stage,destination,parent)
+                    except ValueError as exc:
+                        raise ResumeError(str(exc)) from exc
+                if len(loop.trace.hist) != inherited+int(resume_stage=="4_record"):
                     raise ResumeError("检查点归档轮数与实验历史不一致")
+                meta["experiments"] = [summary(exp,fb,i) for i,(exp,fb) in enumerate(loop.trace.hist[:inherited],1)]
+                for i in range(1,inherited+1):
+                    archive = parent/"reviews"/f"{i}.json"
+                    if archive.is_file():
+                        meta["experiments"][i-1]["source_run"] = parent.name
             else:
                 loop = QuantRDLoop(QUANT_PROP_SETTING)
                 loop._init_base_features(None)
@@ -631,9 +642,7 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             if options.sizing != "fixed":
                 from quantumn.rd_policies import register
                 name = f"policies_{number}.json"
-                if resume_stage and number == inherited+1:
-                    shutil.copyfile(parent/name, destination/name)
-                else:
+                if not (resume_stage and number == inherited+1):
                     meta["stage"] = "RD 预登记仓位规则"
                     save()
                     rules = register(options.sizing, opening_gap, instruction+"\n"+packet,
@@ -646,13 +655,18 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
             if not resume_stage or number!=inherited+1:
                 loop.plan["user_instruction"] = instruction + "\n" + language_instruction
                 loop.plan["research_evidence"] = packet
-            await loop.run(loop_n=number)
+            if resume_stage!="4_record":
+                await loop.run(loop_n=number)
             if len(loop.trace.hist) != number:
                 raise RuntimeError(f"RD did not archive round {number}")
             completed, feedback = loop.trace.hist[-1]
             result = getattr(completed,"result",None)
             remember_round(destination, meta, meta["research_rounds"][-1], str(completed.hypothesis),
                            feedback_record(feedback), "" if result is None else str(result))
+            meta["experiments"].append(summary(completed,feedback,number))
+            meta["stage"] = f"归档第 {number} 轮研究评审"
+            save()
+            export_round(destination,meta,number)
             save()
             return str(completed.hypothesis), feedback
 
@@ -673,28 +687,23 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         finally:
             logger.remove(sink)
             rdagent_logger.other_storages.remove(progress)
-        for experiment, feedback in loop.trace.hist:
-            hypothesis = getattr(experiment, "hypothesis", None)
-            result = getattr(experiment, "result", None)
-            row = dict(hypothesis=str(hypothesis or ""), decision=feedback.decision,
-                       reason=feedback.reason, feedback=feedback_record(feedback), metrics="" if result is None else str(result))
-            if ticker and result is not None:
-                row["account"] = {k:float(result[k]) for k in ("portfolio_net_pct","baseline_net_pct","gain_pp","triggers","cost_cny",
-                                  "eligible_days", "signal_days", "blocked_days")
-                                  if k in result}
-            meta["experiments"].append(row)
         new_rows = meta["experiments"][meta.get("inherited_rounds", 0):]
         if ticker and meta.get("review_period") == "valid" and any(row["metrics"] for row in new_rows):
             from rd_gap_freeze import freeze_candidate
             meta["stage"] = "冻结验证候选并独立评估后段账户"
+            meta["freeze_status"] = "running"
             save()
             meta["frozen_evaluation"] = freeze_candidate(loop.trace.hist, destination, exe)
+            export_round(destination,meta,meta["frozen_evaluation"]["round"])
+            meta["freeze_status"] = "completed"
         if any(row["metrics"] for row in new_rows):
             meta["status"] = "completed"
         else:
             meta["status"] = "no_valid_candidate" if new_rows else "incomplete"
         meta["stage"] = "研究结束"
     except Exception as exc:
+        if meta.get("freeze_status") == "running":
+            meta["freeze_status"] = "failed"
         abstained = "Trading 研究图中断：研究经理依据不足，主动弃权"
         if isinstance(exc, RuntimeError) and (str(exc) == abstained or str(exc).startswith(abstained + "：")):
             meta.update(status="abstained", stage="Trading 研究经理主动弃权",
@@ -705,7 +714,9 @@ def run(destination, rounds, question, config, strategy_mode="joint", trading_py
         cause = type(exc).__name__
         if isinstance(exc, RuntimeError) and str(exc) == "apikey_quota_exhausted":
             cause = "模型服务额度已用尽（HTTP 429，apikey_quota_exhausted），请在服务商恢复额度后从来源实验继续。"
-        if isinstance(exc, ResumeError) or (os.name == "nt" and cause == "LocalQlibConfigurationError"):
+        if cause == "UntrustedArtifactError":
+            cause = "检查点签名验证失败，请核对来源实验与本机签名密钥。"
+        elif isinstance(exc, ResumeError) or (os.name == "nt" and cause == "LocalQlibConfigurationError"):
             cause = str(exc)
         elif meta.get("stage") == "自动更新 ETF 的 Trading 报告" and isinstance(exc, ValueError):
             cause = str(exc)
@@ -734,7 +745,7 @@ if __name__ == "__main__":
     parser.add_argument("--research-from")
     parser.add_argument("--recheck-trading-from")
     parser.add_argument("--checkpoint-round", type=int)
-    parser.add_argument("--resume-stage", choices=("0_direct_exp_gen","1_coding"))
+    parser.add_argument("--resume-stage", choices=("0_direct_exp_gen","1_coding","2_running","3_feedback","4_record"))
     parser.add_argument("--use-history", action="store_true")
     parser.add_argument("--opening-gap", action="store_true")
     parser.add_argument("--strategy-mode", choices=("joint",), default="joint")

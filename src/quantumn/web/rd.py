@@ -20,7 +20,7 @@ import psutil
 from quantumn.runtime import ROOT, interpreter
 from quantumn.rd_options import ResearchOptions
 from quantumn.rd_history import RUN_ID, checkpoint
-from quantumn.rd_resume import partial_checkpoint
+from quantumn.rd_resume import partial_checkpoint, runner_exited
 from quantumn.research_followups import evidence_brief
 from quantumn.web.rd_progress import snapshot as research_progress
 from quantumn.web.rd_timeline import timeline
@@ -49,7 +49,7 @@ class ResearchRequest(BaseModel):
     planner: Literal["native","deepagents"] = "native"
     opening_gap: bool = False
     resume_from: str | None = None
-    resume_stage: Literal["0_direct_exp_gen","1_coding"] | None = None
+    resume_stage: Literal["0_direct_exp_gen","1_coding","2_running","3_feedback","4_record"] | None = None
     research_from: str | None = None
     use_history: bool = False
     training: ResearchOptions = Field(default_factory=ResearchOptions)
@@ -225,6 +225,8 @@ def rd_router(outputs, jobs, base_config, handlers=None):
                     pass
         elif item["status"] in ("running", "unfinished", "incomplete"):
             proc = external_runner(item["mode"], folder)
+            if not proc and item["status"]=="running" and runner_exited(folder):
+                item.update(status="failed", error="研究进程已退出，已保留退出前写入的检查点。")
         paused = read(folder / "paused.json", {})
         if proc:
             item["status"] = "paused" if paused.get("root") == identity(proc) else "running"
@@ -270,6 +272,13 @@ def rd_router(outputs, jobs, base_config, handlers=None):
             raise HTTPException(404, "本轮尚无该记录")
         return FileResponse(path, media_type="application/json")
 
+    @router.get("/runs/fin_quant/{rid}/reviews/{number}")
+    def review_archive(rid: str, number: int):
+        path = directory("fin_quant",rid)/"reviews"/f"{number}.json"
+        if number < 1 or not path.is_file():
+            raise HTTPException(404,"本轮评审尚未导出")
+        return FileResponse(path,media_type="application/json",filename=f"{rid}-round-{number}.json")
+
     @router.get("/runs/{mode}/{rid}")
     def result(mode: Kind, rid: str):
         task = jobs.active_rd_jobs().get((mode, rid))
@@ -278,6 +287,18 @@ def rd_router(outputs, jobs, base_config, handlers=None):
         with controls:
             control_state(result, folder, task)
         if mode == "fin_quant":
+            from quantumn.rd_archive import holdout_summary, evidence_status
+            if result.get("status") in ("failed","cancelled") and result.get("freeze_status")=="running":
+                result["freeze_status"]="failed"
+            frozen = result.get("frozen_evaluation") or {}
+            for n, row in enumerate(result.get("experiments",[]),1):
+                if row.get("account"):
+                    row["verification"] = evidence_status(row["account"])
+                if frozen.get("round")==n:
+                    row["holdout"] = holdout_summary(frozen)
+                    row["holdout_status"] = evidence_status(row["holdout"])
+                if (folder/"reviews"/f"{n}.json").is_file():
+                    row["archive_url"] = f"/api/rd/runs/fin_quant/{rid}/reviews/{n}"
             result["timeline"] = timeline(folder, result)
             saved = partial_checkpoint(folder,result)
             if saved and not (result["can_stop"] or result["can_resume"]):
@@ -378,6 +399,8 @@ def rd_router(outputs, jobs, base_config, handlers=None):
                 raise HTTPException(422, "续跑沿用原实验设置，只需指定追加轮数")
             source = directory("fin_quant", req.resume_from)
             if req.resume_stage:
+                if req.rounds != 1:
+                    raise HTTPException(422,"阶段恢复只补完当前轮，归档后可单独追加轮次")
                 selected_checkpoint = partial_checkpoint(source,read(source/"run.json",{}))
                 if (not selected_checkpoint or selected_checkpoint.name!=req.resume_stage
                         or external_runner("fin_quant",source) or ("fin_quant",req.resume_from) in jobs.active_rd_jobs()):

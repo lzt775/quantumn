@@ -415,6 +415,44 @@ test('home, settings, tools, history and deep link work through React', async (t
   assert.equal(d.querySelectorAll('.wf-track button').length, 7)
   assert.ok(!posted.includes('/api/research/jobs'))
 })
+test('review separates acceptance from the frozen outcome and links the round export', async (t) => {
+  const run = data('feedback')
+  run.review_period = 'valid'
+  run.frozen_evaluation = { round: 1, developer_accepted: true }
+  run.experiments = [
+    {
+      decision: true,
+      metrics: 'test',
+      feedback: { decision: true, reason: '验证改善', new_hypothesis: '核对成交' },
+      account: { gain_pp: 1 },
+      verification: '扣费后跑赢基线',
+      holdout: { gain_pp: -0.5 },
+      holdout_status: '扣费后落后基线',
+      archive_url: '/reviews/1',
+    },
+  ]
+  const { d } = await fixture(t, run)
+  const review = d.querySelector('.rd-review')
+  assert.match(review.textContent, /评审采纳/)
+  assert.match(review.textContent, /后段|冻结后/)
+  assert.match(review.textContent, /扣费后落后基线/)
+  assert.match(review.textContent, /核对成交/)
+  assert.equal(review.querySelector('a[download]').getAttribute('href'), '/reviews/1')
+})
+for (const [stage, label] of [
+  ['2_running', '从评审继续'],
+  ['3_feedback', '从归档继续'],
+  ['4_record', '补完评估与导出'],
+]) {
+  test('late recovery ' + stage, async (t) => {
+    const run = { ...data('feedback'), status: 'failed', can_stop: false }
+    run.timeline.resume_stage = stage
+    const { d, posted } = await fixture(t, run)
+    assert.equal(d.querySelector('.continue button').textContent, label)
+    assert.equal(d.querySelector('.continue input'), null)
+    assert.deepEqual(posted, [])
+  })
+}
 test('completed run keeps the comparison in training and the model decision in review', async (t) => {
   const run = data('record')
   Object.assign(run, { status: 'completed', can_stop: false })

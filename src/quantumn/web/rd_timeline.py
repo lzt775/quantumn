@@ -71,6 +71,12 @@ def timeline(folder, run):
     for point in snapshots:
         if point["round"]==number:
             done.add(point["stage"])
+    if run.get("resume_stage") and snapshots and snapshots[-1]["round"]==number:
+        done.update(STEPS[:STEPS.index(snapshots[-1]["stage"])+1])
+    if run.get("freeze_status") in ("running","failed"):
+        began.add("record")
+        done.discard("record")
+        ends.pop("record",None)
     current = next((step for step in reversed(STEPS) if step in began or step in done),None)
     stopped = run.get("stopped_at")
     marker = folder / "cancelled"

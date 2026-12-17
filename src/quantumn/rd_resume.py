@@ -1,13 +1,33 @@
-"""Resume completed RD design/coding steps without replaying the team or reusing a partial fit."""
+"""Branch from an RD checkpoint without replaying completed work or sharing writable output."""
+import json
 from pathlib import Path
 from uuid import uuid4
 import shutil
+import psutil
 
-STEPS = ("0_direct_exp_gen", "1_coding")
+STEPS = ("0_direct_exp_gen", "1_coding", "2_running", "3_feedback", "4_record")
+
+
+def signed_header(path):
+    # Never deserialize a worker checkpoint in the server. The worker verifies the full MAC.
+    with path.open("rb") as stream:
+        return stream.readline(32) == b"RDAGENT_SIGNED_PICKLE_V1\n" and len(stream.read(33)) == 33
+
+
+def runner_exited(folder):
+    """A missing PID or a reused one is conclusive. Missing metadata is not."""
+    try:
+        identity = json.loads((folder/"runner.json").read_bytes())
+        return psutil.Process(identity["pid"]).create_time() != identity["started"]
+    except psutil.NoSuchProcess:
+        return True
+    except (KeyError, TypeError, ValueError, OSError, psutil.Error):
+        return False
 
 
 def partial_checkpoint(folder, meta):
-    if not (meta.get("status") in ("failed","cancelled") or (folder/"cancelled").is_file()):
+    if not (meta.get("status") in ("failed","cancelled") or (folder/"cancelled").is_file()
+            or (meta.get("status")=="running" and runner_exited(folder))):
         return None
     rounds = meta.get("research_rounds") or []
     if not rounds or not rounds[-1].get("proposal") or not meta.get("training_effective"):
@@ -16,11 +36,15 @@ def partial_checkpoint(folder, meta):
         return None
     n = rounds[-1]["round"]-1
     directory = folder/"trace"/"__session__"/str(n)
-    if any((directory/k).is_file() and (directory/k).stat().st_size for k in ("2_running","3_feedback","4_record")):
-        return None
     for name in reversed(STEPS):
         path=directory/name
         if path.is_file() and path.stat().st_size:
+            if name in STEPS[2:] and not signed_header(path):
+                return None
+            if name=="4_record" and (meta.get("freeze_status")=="completed" or n+1 != meta.get("rounds",n+1)):
+                return None
+            if (meta.get("training_requested") or {}).get("sizing","fixed")!="fixed" and not (folder/f"policies_{n+1}.json").is_file():
+                return None
             return path
     return None
 
@@ -32,7 +56,7 @@ def carry_stage(source, destination, saved, previous, meta):
         raise ValueError("不支持的阶段检查点")
     meta["resume_stage"]=stage
     meta["research_rounds"]=previous["research_rounds"]
-    for key in ("partner_proposal","research_memory","research_context","workflow_events"):
+    for key in ("partner_proposal","research_memory","research_context","workflow_events","history_evidence"):
         if key in previous:
             meta[key]=previous[key]
     target=destination/"progress"
@@ -42,10 +66,14 @@ def carry_stage(source, destination, saved, previous, meta):
         if sep and n.isdigit() and (int(n)<index or (int(n)==index and
                 any(rest.startswith(name[2:]+"-") for name in STEPS[:STEPS.index(stage)+1]))):
             shutil.copy2(path,target/path.name)
-    if stage=="1_coding":
-        events=source/"factor_events"/str(index+1)
+    for number in range(1,index+1+int(stage!="0_direct_exp_gen")):
+        events=source/"factor_events"/str(number)
         if events.is_dir():
-            shutil.copytree(events,destination/"factor_events"/str(index+1))
+            shutil.copytree(events,destination/"factor_events"/str(number))
+    for number in range(1,index+2):
+        rules=source/f"policies_{number}.json"
+        if rules.is_file():
+            shutil.copy2(rules,destination/rules.name)
     archived=destination/"trace"/"__session__"/str(index)
     archived.mkdir(exist_ok=True,parents=True)
     tmp=archived/"checkpoint.tmp"
@@ -53,10 +81,35 @@ def carry_stage(source, destination, saved, previous, meta):
     tmp.replace(archived/stage)
 
 
-def isolate_workspaces(loop, index, stage, destination):
-    """Only rebuild the checkpoint's injected source, never copy a half-written MLflow run."""
-    if loop.step_idx[index] != STEPS.index(stage)+1 or len(loop.trace.hist)!=index:
+def isolate_workspaces(loop, index, stage, destination, source=None):
+    """Restore code before fitting, or isolate the finished workspace after fitting."""
+    if loop.step_idx[index] != STEPS.index(stage)+1 or len(loop.trace.hist)!=index+int(stage=="4_record"):
         raise ValueError("检查点与轮次或阶段不匹配")
+    if stage in STEPS[2:]:
+        # Only completed experiment results are needed for feedback, export and freezing.
+        # Never promote a partial fit. Branch into a separate directory before any writes.
+        experiments = [exp for exp,_ in loop.trace.hist]
+        if stage!="4_record":
+            experiments.append(loop.loop_prev_out[index].get("running"))
+        roots = {}
+        for exp in experiments:
+            ws = getattr(exp,"experiment_workspace",None)
+            if ws is None or getattr(exp,"result",None) is None:
+                continue
+            origin = Path(ws.workspace_path).resolve()
+            if origin.parent == (destination/"workspaces").resolve():
+                continue
+            local = source/"workspaces"/origin.name
+            if local.is_dir():
+                origin = local.resolve()
+            if not origin.is_dir() or not origin.is_relative_to(source.parent.resolve()) or origin.parent.name!="workspaces":
+                raise ValueError("已完成训练的工作区缺失，不能复用该检查点")
+            if origin not in roots:
+                target = destination/"workspaces"/origin.name
+                shutil.copytree(origin,target,ignore=shutil.ignore_patterns("daily_pv.h5","__pycache__",".git"))
+                roots[origin] = target
+            ws.workspace_path=roots[origin]
+        return
     state=loop.loop_prev_out[index]
     pending=[state["direct_exp_gen"]["exp_gen"]]
     if stage=="1_coding":

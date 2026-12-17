@@ -182,9 +182,7 @@ export function Workflow(p: Props) {
           {p.live && p.roles.length > 0 ? ' · 运行中 ' + p.roles.join('、') : ''}
         </div>
       )}
-      {(p.selected === 'charts' || p.selected === 'review') && (
-        <Performance report={p.performance} review={p.selected === 'review'} />
-      )}
+      {p.selected === 'charts' && <Performance report={p.performance} review={false} />}
       {p.selected === 'coding' && (
         <>
           <div className="wf-meta">

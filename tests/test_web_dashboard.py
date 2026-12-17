@@ -418,6 +418,27 @@ class WebDashboardTest(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("--checkpoint-round")+1],"1")
             self.assertNotEqual(job["run_id"],rid)
 
+    def test_review_export_and_late_resume(self):
+        rid = "20261217T080000Z_abcddcba"
+        root = self.root/"outputs/rdagent_fin_quant"/rid
+        session = root/"trace/__session__/0"
+        session.mkdir(parents=True)
+        (session/"3_feedback").write_bytes(b"RDAGENT_SIGNED_PICKLE_V1\n"+b"x"*40)
+        meta=dict(status="failed",training_effective={"trainer":"ridge"},
+                  research_rounds=[dict(round=1,proposal={"idea":"x"})],
+                  experiments=[dict(decision=True,account={"gain_pp":1})])
+        (root/"run.json").write_text(json.dumps(meta))
+        url="/api/rd/runs/fin_quant/"+rid
+        self.assertEqual(self.client.get(url+"/reviews/1").status_code,404)
+        self.assertEqual(self.client.get(url).json()["timeline"]["resume_stage"],"3_feedback")
+        (root/"reviews").mkdir()
+        (root/"reviews/1.json").write_text('{"round":1}')
+        meta.update(status="completed",frozen_evaluation=dict(round=1,gain_pp=-1))
+        (root/"run.json").write_text(json.dumps(meta))
+        item=self.client.get(url).json()["experiments"][0]
+        self.assertEqual(item["holdout_status"],"扣费后落后基线")
+        self.assertEqual(self.client.get(item["archive_url"]).json(),{"round":1})
+
     def test_resume_pins_completed_round_and_rejects_changed_settings(self):
         from subprocess import CompletedProcess
         rid = "20251124T010000Z_eeeeeeee"

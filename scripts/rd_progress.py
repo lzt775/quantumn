@@ -35,7 +35,8 @@ class ProgressStorage:
             kind, value = "tasks", [dict(name=t.name, description=t.description,
                                          formula=getattr(t, "factor_formulation", None)) for t in obj]
         elif name == "feedback":
-            kind, value = "review", dict(decision=bool(obj.decision), reason=str(obj.reason))
+            kind, value = "review", dict(decision=bool(obj.decision), reason=str(obj.reason),
+                **{key:str(getattr(obj,key,None) or "") for key in ("observations","hypothesis_evaluation","new_hypothesis")})
         elif name == "time_info":
             kind, value = "timing", {k: obj[k].isoformat() for k in ("start_time", "end_time")}
         elif name == "runner result":

@@ -4,11 +4,19 @@ import { Session, type Config } from './session'
 import { duration, navigation, nextSelection } from './navigation'
 import { Workflow } from './workflow'
 import { performanceData } from './charts'
+import { Performance } from './performance'
 import { Measures } from './measures'
 import { Team, Evidence, rolesFor, roleState } from './evidence'
-import { api, labels, message, roleNames, stamp, time, type Data, type Go } from './core'
+import { api, labels, message, roleNames, stamp, time, fmt, type Data, type Go } from './core'
 import { Formula, Raw, Reading, Inline, Table, ErrorBox } from './ui'
 
+const recovery: Record<string, string[]> = {
+  '0_direct_exp_gen': ['假设', '从编写继续', '沿用团队调查与假设，重新编写和校验因子。'],
+  '1_coding': ['代码', '从训练继续', '沿用已校验代码，重新训练，不读取中断时的半成品。'],
+  '2_running': ['训练与回测', '从评审继续', '复用已有预测、成交和账本，只补评审和归档。'],
+  '3_feedback': ['研究评审', '从归档继续', '保留已有评审，补齐归档及适用的后段评估。'],
+  '4_record': ['轮次记录', '补完评估与导出', '复用完整轮次，重新导出结果。适用时重做冻结后评估。'],
+}
 function Resume({ run, go }: { run: Data; go: Go }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
@@ -17,6 +25,7 @@ function Resume({ run, go }: { run: Data; go: Go }) {
     saved = run.checkpoint_round,
     batch = run.saved_query_batches && !saved
   if (run.mode !== 'fin_quant' || run.can_stop || run.can_resume || (!stage && !saved && !batch)) return null
+  const point = recovery[stage]
   async function submit() {
     setBusy(true)
     setError('')
@@ -38,12 +47,15 @@ function Resume({ run, go }: { run: Data; go: Go }) {
       <div>
         <b>
           {stage
-            ? '第 ' + run.timeline.round + ' 轮 · 已保存' + (stage === '1_coding' ? '代码' : '假设')
+            ? '第 ' + run.timeline.round + ' 轮 · 已保存' + point[0]
             : batch
               ? '已保存 ' + run.saved_query_batches + ' 批查数'
               : '已归档 ' + saved + ' 轮'}
         </b>
-        <small>将在新实验中继续并调用模型，保留原记录。</small>
+        <small>
+          {point?.[2]} 在新实验中继续，保留原记录。
+          {['3_feedback', '4_record'].includes(stage) ? '无需再次调用研究模型。' : '可能调用模型并产生费用。'}
+        </small>
       </div>
       {!stage && !batch && (
         <label className="flex">
@@ -52,7 +64,7 @@ function Resume({ run, go }: { run: Data; go: Go }) {
         </label>
       )}
       <button className="primary" disabled={busy || !Number.isInteger(n) || n < 1} onClick={submit}>
-        {stage === '1_coding' ? '从训练继续' : stage ? '从编写继续' : batch ? '继续查数' : '继续研究'}
+        {point?.[1] || (batch ? '继续查数' : '继续研究')}
       </button>
       <ErrorBox error={error} />
     </div>
@@ -120,17 +132,122 @@ function Hypothesis({ tasks, proposal }: { tasks: Data[]; proposal?: Data }) {
   )
 }
 
-function Memory({ run, go }: { run: Data; go: Go }) {
+function Review({ run, n, review, experiment }: { run: Data; n: number; review: Data; experiment?: Data }) {
+  const frozen = run.frozen_evaluation?.round === n ? run.frozen_evaluation : undefined
+  const actual = experiment?.holdout
+  const current = experiment?.account
+  const phase = run.review_period === 'valid' ? '开发验证期' : '评估期'
+  const periods = run.periods || {}
+  const verdict = experiment?.metrics === '' ? '无有效回测结果' : review.decision ? '评审采纳' : '评审未采纳'
+  return (
+    <article className="rd-review">
+      <header className="between">
+        <h3>
+          第 {n} 轮 · {verdict}
+        </h3>
+        {experiment?.archive_url && (
+          <a download href={experiment.archive_url}>
+            下载本轮归档 ↓
+          </a>
+        )}
+      </header>
+      {current && (
+        <div className="rd-verdicts">
+          {[
+            [phase, current, experiment?.verification, periods[run.review_period || 'test']],
+            ...(actual
+              ? [
+                  [
+                    frozen?.developer_accepted === false ? '后段诊断 · 未采纳' : '冻结后评估',
+                    actual,
+                    experiment?.holdout_status,
+                    frozen?.period,
+                  ],
+                ]
+              : []),
+          ].map(([title, result, check, range]) => (
+            <section key={title}>
+              <small>
+                {title} · {range?.join(' — ')}
+              </small>
+              <b>
+                {check}{' '}
+                {Number.isFinite(result.gain_pp)
+                  ? (result.gain_pp > 0 ? '+' : '') + fmt(result.gain_pp, 3) + ' 个百分点'
+                  : ''}
+              </b>
+              <small>
+                扣费收益 {fmt(result.portfolio_net_pct, 3)}%　基线 {fmt(result.baseline_net_pct, 3)}%
+              </small>
+              <small>
+                成交差异 {result.changed_days ?? '—'} 天　成本 {fmt(result.cost_cny)} 元
+              </small>
+            </section>
+          ))}
+        </div>
+      )}
+      {actual && review.decision && !(actual.gain_pp > 0) && (
+        <p className="warning">评审在开发阶段采纳了候选，冻结后的账户没有跑赢基线。</p>
+      )}
+      {run.review_period === 'valid' && !actual && (
+        <small>
+          {frozen
+            ? '等待导出后段数据'
+            : run.frozen_evaluation
+              ? '本轮未选作冻结候选。'
+              : run.freeze_status === 'failed'
+                ? '后段评估未完成，开发期结果仍可查看。'
+                : '本轮尚无独立后段结果。'}
+        </small>
+      )}
+      {(
+        [
+          ['reason', '评审理由'],
+          ['observations', '关键观察'],
+          ['hypothesis_evaluation', '假设检验'],
+          ['new_hypothesis', '下一轮建议'],
+        ] as const
+      ).map(
+        ([key, title]) =>
+          typeof review[key] === 'string' &&
+          review[key].trim() && (
+            <section key={key}>
+              <h4>{title}</h4>
+              <Reading text={review[key]} />
+            </section>
+          ),
+      )}
+      <Raw value={review} title="评审原文" />
+    </article>
+  )
+}
+
+function Memory({ run, go, n }: { run: Data; go: Go; n: number }) {
   const t = run.timeline || {},
-    saved = t.last_saved
+    saved =
+      t.checkpoints?.filter((s: Data) => s.round === n).at(-1) ||
+      (t.last_saved?.round === n ? t.last_saved : undefined)
   const label = t.stages?.find((s: Data) => s.stage === saved?.stage)?.title
   return (
     <>
       <h3>{saved ? '最近保存 · 第 ' + saved.round + ' 轮 · ' + label : '尚未记录阶段检查点'}</h3>
-      {t.resume_stage && (
-        <p>可从{t.resume_stage === '1_coding' ? '训练与回测' : '编写与校验'}继续，启动时验证签名。</p>
+      {t.round === n && t.resume_stage && <p>{recovery[t.resume_stage]?.[2]}启动时验证检查点签名。</p>}
+      {run.experiments?.[n - 1]?.archive_url && (
+        <a download href={run.experiments[n - 1].archive_url}>
+          下载第 {n} 轮归档 · JSON ↓
+        </a>
       )}
-      {t.stages && (
+      {run.freeze_status && n === (run.frozen_evaluation?.round ?? t.round) && (
+        <p className={run.freeze_status === 'failed' ? 'warning' : 'note'}>
+          冻结后评估 ·{' '}
+          {run.frozen_evaluation
+            ? '已完成'
+            : run.freeze_status === 'failed' || run.status === 'cancelled'
+              ? '未完成，保留开发期评审'
+              : '评估中'}
+        </p>
+      )}
+      {t.stages && t.round === n && (
         <Table
           rows={t.stages.map((s: Data) => ({
             阶段: s.title,
@@ -294,11 +411,12 @@ function Study({ run, live, go }: { run: Data; live: boolean; go: Go }) {
   const value = (kind: string) => trials.find((x) => x.kind === kind)?.value
   const tasks: Data[] = value('tasks') || []
   const experiment = run.experiments?.[n - 1]
-  const review = value('review') || experiment
+  const review = experiment?.feedback || value('review') || experiment || round.feedback
   const performance = useMemo(() => {
     const p = run.progress
     if (!p?.labs?.length) return performanceData(run)
     const workspaces = new Set(p.labs.filter((l: Data) => l.round === n).map((l: Data) => l.workspace))
+    if (run.experiments?.[n - 1]?.workspace) workspaces.add(run.experiments[n - 1].workspace)
     if (run.frozen_evaluation?.round === n) workspaces.add('frozen_evaluation')
     const subset = (items: Data = {}) =>
       Object.fromEntries(Object.entries(items).filter(([key]) => workspaces.has(key)))
@@ -448,14 +566,13 @@ function Study({ run, live, go }: { run: Data; live: boolean; go: Go }) {
         {selected === 'review' &&
           (review ? (
             <>
-              <h3>{review.decision ? '评审采纳' : '评审未采纳'}</h3>
-              <Reading text={review.reason || ''} />
-              <Raw value={review} title="评审原文" />
+              <Review review={review} run={run} n={n} experiment={experiment} />
+              <Performance report={performance} review={true} />
             </>
           ) : (
             <p>还没有研究评审。完成训练与回测后会显示采纳决定和理由。</p>
           ))}
-        {selected === 'memory' && <Memory run={run} go={go} />}
+        {selected === 'memory' && <Memory run={run} go={go} n={n} />}
         {selected === 'settings' && <Setup run={run} />}
       </div>
     </>

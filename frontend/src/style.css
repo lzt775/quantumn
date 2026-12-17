@@ -1,3 +1,31 @@
+.rd-review,
+.rd-verdicts {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.rd-verdicts {
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+}
+.rd-verdicts section {
+  display: grid;
+  gap: 6px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--soft);
+  border-left: 4px solid var(--muted);
+}
+.rd-verdicts section + section {
+  background: var(--tint);
+  border-left-color: var(--brand);
+}
+.rd-verdicts b {
+  font-size: 17px;
+}
+.rd-review h4 {
+  color: var(--brand);
+  margin-bottom: 6px;
+}
 .lab-choice,
 .factor-lab {
   padding: 18px;
